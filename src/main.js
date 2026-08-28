@@ -600,7 +600,7 @@ function createGrid(size = 260, segments = window.innerWidth < 700 ? 190 : 340) 
 }
 
 function writeOceanUniforms() {
-  const data = new Float32Array(44);
+  const data = new Float32Array(48);
   data.set(viewProjection.elements, 0);
   data.set([camera.position.x, camera.position.y, camera.position.z, 1], 16);
   data.set([sunDirection.x, sunDirection.y, sunDirection.z, 1], 20);
@@ -651,7 +651,7 @@ async function initWebGPU() {
   device.queue.writeBuffer(indexBuffer, 0, grid.indices);
   indexCount = grid.indices.length;
 
-  oceanUniformBuffer = device.createBuffer({ size: 44 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  oceanUniformBuffer = device.createBuffer({ size: 48 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   skyUniformBuffer = device.createBuffer({ size: 24 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
   const oceanModule = device.createShaderModule({ code: oceanShader });
