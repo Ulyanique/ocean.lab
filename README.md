@@ -33,9 +33,11 @@ npm run build
 
 - `F` / `FOCUS` — чистый режим без overlay-элементов.
 - `C` / `CONTROLS` — открыть или закрыть единственную панель настроек.
-- Left drag — orbit камеры.
-- Right drag или `Shift` + drag — pan камеры.
+- Left drag — свободный look камеры.
+- Right drag или `Shift` + drag — strafe / pan без orbit cage.
+- `W A S D` — полёт вперёд, назад и в стороны; `Q / E` — вертикальный набор высоты.
 - Wheel — move forward/back along the view direction.
+- `Shift` во время полёта — ускорение; `PageUp / PageDown` — вертикальное движение.
 - Click по поверхности — disturbance, когда physics field включён.
 - Drag по компасу — направление ветра.
 - Вкладка `MODULES` — независимо отключает physics, displacement, chop, reflections, micro normals, foam, subsurface, sky и grain.

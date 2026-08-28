@@ -304,7 +304,10 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   let deepWater = vec3<f32>(0.006, 0.052, 0.075);
   let bodyWater = vec3<f32>(0.012, 0.19, 0.215);
   var water = mix(deepWater, bodyWater, clamp(0.26 + horizonLift * 0.4 + fresnel * 0.7, 0.0, 1.0));
-  water = water + vec3<f32>(0.0, 0.045, 0.037) * (0.5 + 0.5 * sin(input.worldPosition.x * 0.045 + u.params0.x * 0.15));
+  let waterNoise = noise2(input.worldPosition.xz * 0.035 + vec2<f32>(u.params0.x * 0.006, -u.params0.x * 0.004));
+  let waterDetail = noise2(input.worldPosition.xz * 0.12 + vec2<f32>(-u.params0.x * 0.02, u.params0.x * 0.014));
+  water = water + vec3<f32>(0.0, 0.032, 0.026) * (waterNoise - 0.42);
+  water = water + vec3<f32>(0.0, 0.012, 0.009) * (waterDetail - 0.46);
   var color = mix(water, reflectedSky, clamp(fresnel * 0.84 + 0.035, 0.0, 0.94) * reflectionsEnabled);
 
   let shoreDistance = distance(input.worldPosition.xz, u.environment.xy);
@@ -367,6 +370,7 @@ struct LandUniforms {
   viewProj: mat4x4<f32>,
   cameraPos: vec4<f32>,
   sunDir: vec4<f32>,
+  timeFlags: vec4<f32>, // time, underwater, reserved
 };
 
 @group(0) @binding(0) var<uniform> u: LandUniforms;
@@ -405,7 +409,11 @@ fn landFragment(input: LandVertexOutput) -> @location(0) vec4<f32> {
   let sun = max(dot(n, normalize(u.sunDir.xyz)), 0.0);
   var color = input.color * (0.44 + sun * 0.72);
   let underwater = select(0.0, 1.0, u.cameraPos.y < 0.0);
-  color = mix(color, color * vec3<f32>(0.12, 0.52, 0.56), underwater * 0.62);
+  let causticA = abs(sin(input.worldPosition.x * 0.72 + input.worldPosition.z * 1.13 + u.timeFlags.x * 0.34));
+  let causticB = abs(sin(input.worldPosition.x * -1.08 + input.worldPosition.z * 0.46 - u.timeFlags.x * 0.27));
+  let caustics = pow(causticA * causticB, 2.0);
+  color = color + vec3<f32>(0.025, 0.18, 0.14) * caustics * underwater * smoothstep(-11.0, -1.0, -input.worldPosition.y);
+  color = mix(color, color * vec3<f32>(0.12, 0.52, 0.56), underwater * 0.52);
   let fog = smoothstep(90.0, 220.0, input.distanceToCamera);
   color = mix(color, vec3<f32>(0.24, 0.38, 0.4), fog * 0.65);
   return vec4<f32>(displayColor(color), 1.0);
@@ -513,8 +521,20 @@ fn skyFragment(input: SkyVertexOutput) -> @location(0) vec4<f32> {
       + u.cameraUp.xyz * input.ndc.y * tanHalfFov
   );
   if (u.flags.y > 0.5) {
-    let caustic = abs(sin(input.ndc.x * 18.0 + u.timeMood.x * 0.7) * sin(input.ndc.y * 22.0 - u.timeMood.x * 0.43));
-    let underwaterColor = vec3<f32>(0.002, 0.075, 0.09) + vec3<f32>(0.01, 0.11, 0.08) * pow(caustic, 1.7);
+    // Underwater rays above the horizon form the bright Snell window; rays
+    // below it dissolve into blue-green volume instead of showing a flat sky.
+    let surfaceWindow = smoothstep(-0.16, 0.42, ray.y);
+    let depth = clamp(-u.cameraPos.y, 0.0, 30.0);
+    let absorption = exp(-depth * 0.028);
+    let deepVolume = vec3<f32>(0.0015, 0.026, 0.043);
+    let windowVolume = vec3<f32>(0.012, 0.18, 0.22);
+    var underwaterColor = mix(deepVolume, windowVolume, surfaceWindow * (0.66 + absorption * 0.34));
+    let sunVector = normalize(vec3<f32>(u.sunDir.x * 0.32, max(u.sunDir.y, 0.16), u.sunDir.z * 0.32));
+    let shafts = pow(max(dot(ray, sunVector), 0.0), 8.0);
+    let animatedRays = 0.72 + 0.28 * sin(input.ndc.x * 9.0 + input.ndc.y * 4.0 + u.timeMood.x * 0.18);
+    underwaterColor = underwaterColor + vec3<f32>(0.012, 0.15, 0.12) * shafts * animatedRays * surfaceWindow;
+    let suspended = 0.5 + 0.5 * sin(input.ndc.x * 43.0 + input.ndc.y * 31.0 + u.timeMood.x * 0.4);
+    underwaterColor = underwaterColor + vec3<f32>(0.002, 0.014, 0.015) * suspended * (1.0 - surfaceWindow * 0.5);
     return vec4<f32>(displayColor(underwaterColor), 1.0);
   }
   return vec4<f32>(displayColor(skyRadiance(ray)), 1.0);
@@ -547,7 +567,7 @@ const state = {
   cameraX: 0,
   cameraZ: 28,
   yaw: 0,
-  pitch: -0.16,
+  pitch: 0.10,
   focusMode: false,
   simulationTime: 0,
 };
@@ -558,7 +578,7 @@ const impulses = Array.from({ length: 4 }, () => new Vector4(0, 0, -100, 0));
 const camera = new PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 600);
 camera.position.set(0, 10.5, 28);
 camera.rotation.order = 'YXZ';
-camera.rotation.set(-0.16, 0, 0);
+camera.rotation.set(0.10, 0, 0);
 const viewProjection = new Matrix4();
 const raycaster = new Raycaster();
 const pointer = new Vector2();
@@ -670,7 +690,7 @@ function resetView() {
   state.cameraX = 0;
   state.cameraZ = 28;
   state.yaw = 0;
-  state.pitch = -0.16;
+  state.pitch = 0.10;
   state.cameraFov = 48;
   state.cameraHeight = 10.5;
   state.moveSpeed = 8;
@@ -755,6 +775,7 @@ ui.cameraHeight.addEventListener('input', () => { state.cameraHeight = Number(ui
 ui.cameraSpeed.addEventListener('input', () => { state.moveSpeed = Number(ui.cameraSpeed.value); syncUI(); });
 ui.cameraPresets.forEach((button) => button.addEventListener('click', () => {
   state.cameraHeight = Number(button.dataset.cameraHeight);
+  state.pitch = Number(button.dataset.cameraPitch || state.pitch);
   ui.cameraPresets.forEach((item) => item.classList.toggle('active', item === button));
   syncUI();
 }));
@@ -948,6 +969,23 @@ function createIslandGeometry() {
     }
   }
 
+  // A broad, low-poly seabed gives the underwater view a real depth cue.
+  const floorSegments = 18;
+  const floorSize = 260;
+  const floorY = -12;
+  for (let z = 0; z < floorSegments; z += 1) {
+    for (let x = 0; x < floorSegments; x += 1) {
+      const x0 = -floorSize * 0.5 + x / floorSegments * floorSize;
+      const x1 = -floorSize * 0.5 + (x + 1) / floorSegments * floorSize;
+      const z0 = -floorSize * 0.5 + z / floorSegments * floorSize;
+      const z1 = -floorSize * 0.5 + (z + 1) / floorSegments * floorSize;
+      const variation = 0.82 + 0.18 * Math.sin(x * 1.71 + z * 0.83);
+      const floorColor = [0.018 * variation, 0.095 * variation, 0.11 * variation];
+      pushLandTriangle(vertices, [x0, floorY, z0], [x1, floorY, z0], [x0, floorY, z1], [0, 1, 0], floorColor);
+      pushLandTriangle(vertices, [x0, floorY, z1], [x1, floorY, z0], [x1, floorY, z1], [0, 1, 0], floorColor);
+    }
+  }
+
   function addCylinder(x, z, baseY, height, radius, color) {
     const sides = 8;
     for (let i = 0; i < sides; i += 1) {
@@ -1041,10 +1079,11 @@ function writeOceanUniforms() {
   skyData.set([state.sky ? 1 : 0, camera.position.y < 0 ? 1 : 0, 0, 0], 24);
   device.queue.writeBuffer(skyUniformBuffer, 0, skyData);
 
-  const landData = new Float32Array(24);
+  const landData = new Float32Array(28);
   landData.set(viewProjection.elements, 0);
   landData.set([camera.position.x, camera.position.y, camera.position.z, 1], 16);
   landData.set([sunDirection.x, sunDirection.y, sunDirection.z, 1], 20);
+  landData.set([state.simulationTime, camera.position.y < 0 ? 1 : 0, 0, 0], 24);
   device.queue.writeBuffer(landUniformBuffer, 0, landData);
 }
 
@@ -1100,7 +1139,7 @@ async function initWebGPU() {
   landVertexCount = islandVertices.length / 9;
 
   oceanUniformBuffer = device.createBuffer({ size: 60 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  landUniformBuffer = device.createBuffer({ size: 24 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  landUniformBuffer = device.createBuffer({ size: 28 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   skyUniformBuffer = device.createBuffer({ size: 28 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   fieldTexture = device.createTexture({
     size: [FIELD_SIZE, FIELD_SIZE, 1],
