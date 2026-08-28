@@ -31,6 +31,7 @@ export const F = {
   swell2:    true,          // secondary swell system in the spectrum
   island:    true,          // procedural island + seabed (off → infinite open ocean)
   buoys:     true,          // GPU-buoyancy buoys
+  boat:      true,          // circling boat with analytic Kelvin wake
   ssr:       !IS_PHONE,     // screen-space reflections
   sss:       true,          // subsurface scattering through crests
   refraction:true,          // screen-space refraction + absorption
@@ -107,6 +108,7 @@ export const P = {
   // foam
   foamThreshold: 0.62, foamStrength: 1.05, foamDecay: 0.42, foamAmount: 0.90,
   foamDrift: 1.0, shoreWidth: 2.6, surf: 1.0, sprayAmount: 1.0, marineSnow: 0.6,
+  boatSpeed: 7.0, wakeAmp: 1.0,
   // interaction (ripple physics)
   rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0,
   // sky / sun

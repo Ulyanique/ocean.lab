@@ -21,8 +21,9 @@ import { GL_SKY_CORE } from './sky/core.js';
 import { GL_NOISE } from './noise.js';
 import { GL_DEPTH } from './depth.js';
 import { GL_RIPPLE } from './ripple.js';
+import { GL_WAKE } from './wake.js';
 
-export { GL_HEAD, GL_DISPERSION, GL_NOISE, GL_DEPTH, GL_RIPPLE };
+export { GL_HEAD, GL_DISPERSION, GL_NOISE, GL_DEPTH, GL_RIPPLE, GL_WAKE };
 
 /* full sky: uniforms + clouds + night + core (order matters) */
 export const GL_SKY = GL_SKY_UNIFORMS + GL_SKY_CLOUDS + GL_SKY_NIGHT + GL_SKY_CORE;

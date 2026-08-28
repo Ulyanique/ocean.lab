@@ -1,0 +1,93 @@
+/* ══════════════════════════════════════════════════════════════════════
+   BOAT — a small cruiser circling the island, riding the FFT wave field
+   exactly like the buoys (GPU buoyancy in the vertex shader).  Its wake
+   is NOT rendered here: the ocean surface shader carries the analytic
+   Kelvin-wedge solution, fed by this boat's arc state (see surface.js).
+   ══════════════════════════════════════════════════════════════════════ */
+import * as THREE from 'three';
+import { CASC_L } from './config.js';
+import { SKY_U, SUN, mix2 } from './sky.js';
+import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
+
+export const BOAT_R = 330;                 // circle radius, m (clear of the shelf)
+
+export const boatState = { angle: 0, x: BOAT_R, z: 0, fx: 0, fz: 1 };
+
+export function updateBoat(dt, speed){
+  boatState.angle += (speed / BOAT_R) * dt;
+  const a = boatState.angle;
+  boatState.x  =  Math.cos(a) * BOAT_R;
+  boatState.z  =  Math.sin(a) * BOAT_R;
+  boatState.fx = -Math.sin(a);             // tangent = travel direction
+  boatState.fz =  Math.cos(a);
+}
+
+/* hull + cabin share one material (one uniforms object) */
+const hullGeo = new THREE.SphereGeometry(1, 28, 18);
+hullGeo.scale(1.5, 0.8, 4.2); hullGeo.translate(0, 0.25, 0);
+const cabGeo = new THREE.BoxGeometry(1.7, 1.1, 2.4);
+cabGeo.translate(0, 1.15, -0.6);
+
+export const boatU = mix2(SKY_U, {
+  uCamPos:{ value: new THREE.Vector3() }, uSunColor:{ value: SUN.color },
+  uPos:{ value: new THREE.Vector2(BOAT_R, 0) },
+  uFwd:{ value: new THREE.Vector2(0, 1) },
+  uD0:{ value: null }, uD1:{ value: null }, uD2:{ value: null },
+  uV0:{ value: null }, uV1:{ value: null }, uV2:{ value: null },
+  uL0:{ value: CASC_L[0] }, uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] }
+});
+
+const boatMat = new THREE.RawShaderMaterial({
+  glslVersion: THREE.GLSL3, uniforms: boatU,
+  vertexShader: `${GL_HEAD}
+in vec3 position; in vec3 normal;
+uniform mat4 viewMatrix, projectionMatrix;
+uniform sampler2D uD0,uD1,uD2,uV0,uV1,uV2;
+uniform vec2 uPos, uFwd;
+uniform float uL0,uL1,uL2;
+out vec3 vW; out vec3 vN; out vec3 vL;
+void main(){
+  vec2 p = uPos;
+  for (int i = 0; i < 3; i++){
+    vec3 d = texture(uD0, p/uL0).xyz + texture(uD1, p/uL1).xyz + texture(uD2, p/uL2).xyz;
+    p = uPos - d.xz;
+  }
+  vec3 disp = texture(uD0, p/uL0).xyz + texture(uD1, p/uL1).xyz + texture(uD2, p/uL2).xyz;
+  vec4 dv = texture(uV0, p/uL0) + texture(uV1, p/uL1) + texture(uV2, p/uL2);
+  /* a hull averages the slope over its length: soften the wave tilt */
+  vec3 upW = normalize(vec3(-dv.x/(1.0 + dv.z), 1.0, -dv.y/(1.0 + dv.w)));
+  vec3 up  = normalize(mix(vec3(0.0, 1.0, 0.0), upW, 0.55));
+  vec3 fwd = normalize(vec3(uFwd.x, 0.0, uFwd.y));
+  vec3 rt  = normalize(cross(up, fwd));
+  vec3 fw  = cross(rt, up);
+  vec3 anchorPos = vec3(uPos.x, 0.0, uPos.y) + disp;
+  vW = anchorPos + mat3(rt, up, fw)*position + vec3(0.0, 0.30, 0.0);
+  vN = normalize(mat3(rt, up, fw)*normal);
+  vL = position;
+  gl_Position = projectionMatrix*viewMatrix*vec4(vW, 1.0);
+}`,
+  fragmentShader: `${GL_HEAD}${GL_SKY}
+in vec3 vW; in vec3 vN; in vec3 vL;
+uniform vec3 uCamPos, uSunColor;
+layout(location=0) out vec4 oC;
+void main(){
+  vec3 N = normalize(vN);
+  vec3 V = normalize(uCamPos - vW);
+  vec3 alb = vec3(0.90, 0.91, 0.93);                    // topsides
+  if (vL.y < -0.05) alb = vec3(0.48, 0.10, 0.08);       // antifouling red
+  else if (vL.y < 0.14) alb = vec3(0.08, 0.10, 0.14);   // boot stripe
+  if (vL.y > 0.7) alb = vec3(0.72, 0.74, 0.78);         // cabin
+  float ndl = sat(dot(N, uSunDir));
+  vec3 amb = skyAmbient(normalize(N*0.6 + vec3(0.0,1.0,0.0)))*1.1;
+  vec3 col = alb*(uSunColor*ndl*0.9 + amb*0.75);
+  vec3 H = normalize(uSunDir + V);
+  col += uSunColor*pow(sat(dot(N,H)), 90.0)*0.4;
+  oC = vec4(min(col, vec3(900.0)), 1.0);
+}`
+});
+
+export const boatMeshes = [hullGeo, cabGeo].map(g => {
+  const m = new THREE.Mesh(g, boatMat);
+  m.frustumCulled = false;
+  return m;
+});

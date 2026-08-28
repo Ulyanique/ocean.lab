@@ -21,6 +21,7 @@ import { skyMesh, SUN } from './sky.js';
 import { updateAstro } from './astro.js';
 import { terrainMat, terrainMesh, rebuildTerrain } from './terrain.js';
 import { buoyMeshes } from './buoys.js';
+import { boatMeshes, boatU, boatState, updateBoat } from './boat.js';
 import { simulate, resRT, foamRT, clearFoam, probeHeight } from './ocean/sim.js';
 import * as SIM from './ocean/sim.js';
 import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './ocean/ripples.js';
@@ -57,17 +58,23 @@ buoyMeshes.forEach(m => {
     m.material.uniforms['uV' + c].value = resRT[c].textures[1];
   }
 });
+for (let c = 0; c < CASC; c++){
+  boatU['uD' + c].value = resRT[c].textures[0];
+  boatU['uV' + c].value = resRT[c].textures[1];
+}
 
 /* ── scenes ──────────────────────────────────────────────────────────── */
 const sceneA = new THREE.Scene();          // sky + island + buoys
 sceneA.add(skyMesh, terrainMesh);
 buoyMeshes.forEach(b => sceneA.add(b));
+boatMeshes.forEach(b => sceneA.add(b));
 const sceneO = new THREE.Scene();          // water surface
 sceneO.add(oceanMesh, sprayMesh, rainMesh);
 
 function syncSceneToggles(){
   terrainMesh.visible = F.island;
   buoyMeshes.forEach(b => { b.visible = F.buoys; });
+  boatMeshes.forEach(b => { b.visible = F.boat; });
 }
 syncSceneToggles();
 
@@ -176,6 +183,17 @@ function loop(now){
     sprayU.uAmbient.value.set(0.30 * na, 0.40 * na, 0.52 * na);
     sprayU.uPixRatio.value = T.RH / 1080;
   }
+
+  /* ---- circling boat + Kelvin wake ---- */
+  if (F.boat){
+    if (running) updateBoat(dt * P.timeScale, P.boatSpeed);
+    boatU.uPos.value.set(boatState.x, boatState.z);
+    boatU.uFwd.value.set(boatState.fx, boatState.fz);
+    boatU.uCamPos.value.copy(camera.position);
+    oceanU.uWakeAmp.value = P.wakeAmp;
+    oceanU.uBoatPhase.value = boatState.angle;
+    oceanU.uBoatU.value = Math.max(P.boatSpeed, 2.0);
+  } else oceanU.uWakeAmp.value = 0;
 
   /* ---- falling rain (streak pool; density = the splash-ring knob) ---- */
   rainMesh.visible = F.ripples && P.rain > 0.5 && !under;

@@ -9,7 +9,7 @@ import { OCEAN_RMIN, OCEAN_RMAX, CASC_L, TERRAIN_SIZE, RIP_SIZE, Q } from '../co
 import { camera, step } from '../gfx.js';
 import { SKY_U, SUN, mix2 } from '../sky.js';
 import { terrainTex } from '../terrain.js';
-import { GL_HEAD, GL_SKY, GL_NOISE, GL_DEPTH, GL_RIPPLE } from '../shaders/chunks.js';
+import { GL_HEAD, GL_SKY, GL_NOISE, GL_DEPTH, GL_RIPPLE, GL_WAKE } from '../shaders/chunks.js';
 
 step('building ocean grid…');
 
@@ -72,12 +72,15 @@ export const oceanU = mix2(SKY_U, {
   /* 1×1 per-frame zenith ambient cache (see app/zenith.js) */
   uZenith:{ value: null },
   /* parametric shoaling breaker on the island shelf (0 = off) */
-  uSurf:{ value: 1.0 }
+  uSurf:{ value: 1.0 },
+  /* Kelvin wake of the circling boat (see shaders/wake.js, boat.js) */
+  uWakeAmp:{ value: 0.0 }, uBoatPhase:{ value: 0.0 },
+  uBoatR:{ value: 330.0 }, uBoatU:{ value: 7.0 }
 });
 
 export const oceanMat = new THREE.RawShaderMaterial({
   glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms: oceanU,
-  vertexShader: `${GL_HEAD}${GL_RIPPLE}
+  vertexShader: `${GL_HEAD}${GL_RIPPLE}${GL_WAKE}
 in vec3 position;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos;
@@ -140,13 +143,15 @@ void main(){
   }
   /* interactive ripples ride on top of the spectral field */
   if (uUseRip > 0.5) disp.y += rippleAt(p.xz).x;
+  /* Kelvin wake of the circling boat */
+  if (uWakeAmp > 0.001) disp.y += wakeH(p.xz);
   p += disp;
   vW = p; vDisp = disp; vShoal = shoal; vDist = d;
   vec4 mv = viewMatrix*vec4(p, 1.0);
   vViewZ = -mv.z;
   gl_Position = projectionMatrix*mv;
 }`,
-  fragmentShader: `${GL_HEAD}${GL_SKY}${GL_NOISE}${GL_DEPTH}${GL_RIPPLE}
+  fragmentShader: `${GL_HEAD}${GL_SKY}${GL_NOISE}${GL_DEPTH}${GL_RIPPLE}${GL_WAKE}
 in vec3 vW; in vec3 vDisp; in float vDist; in float vShoal; in float vViewZ;
 in vec3 vSurf;
 uniform mat4 viewMatrix, projectionMatrix;
@@ -183,8 +188,24 @@ void main(){
     rip = rippleAt(vW.xz);
     rw  = (1.0 - smoothstep(30.0, 90.0, dist));
   }
-  vec3 N = normalize(vec3(-(dv.x*sn + rip.y*rw*1.6)/(1.0 + dv.z), 1.0,
-                          -(dv.y*sn + rip.z*rw*1.6)/(1.0 + dv.w)));
+  /* Kelvin wake: numerical gradient bends the normal so the wedge reads
+     in reflections even where the vertex grid is coarse */
+  vec2 wakeG = vec2(0.0);
+  float wakeF = 0.0;
+  if (uWakeAmp > 0.001 && dist < 900.0){
+    float e = 0.55;
+    float w0 = wakeH(vW.xz);
+    wakeG = vec2(wakeH(vW.xz + vec2(e, 0.0)) - w0,
+                 wakeH(vW.xz + vec2(0.0, e)) - w0)/e;
+    /* churned water along the wedge arms and close behind the stern */
+    vec2 sq = wakeCoords(vW.xz);
+    float arm = exp(-pow((abs(sq.y) - 0.36397*sq.x)*0.30, 2.0));
+    float stern = exp(-sq.x*0.04)*exp(-sq.y*sq.y*0.06);
+    if (sq.x > 1.0 && sq.x < 420.0)
+      wakeF = sat(uWakeAmp*(arm*0.5*exp(-sq.x*0.007) + stern*1.4));
+  }
+  vec3 N = normalize(vec3(-(dv.x*sn + rip.y*rw*1.6 + wakeG.x)/(1.0 + dv.z), 1.0,
+                          -(dv.y*sn + rip.z*rw*1.6 + wakeG.y)/(1.0 + dv.w)));
   float facing = dot(V, N);
 
   /* microfacet roughness rises as we lose cascades to distance --------- */
@@ -221,6 +242,8 @@ void main(){
     }
     /* splash rings whiten slightly */
     foam = sat(foam + abs(rip.x)*rw*4.5);
+    /* propeller wash + wedge-arm whitening */
+    foam = sat(foam + wakeF*(0.55 + 0.45*fbm(vW.xz*0.7 + vec2(uTime*0.05), 3)));
   }
 
   /* ---- refraction, absorption, in-scattering ------------------------- */
