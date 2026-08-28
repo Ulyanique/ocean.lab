@@ -63,50 +63,54 @@ void main(){
 upPass.mat.blending = THREE.AdditiveBlending;
 upPass.mat.transparent = true;
 
-/* ── underwater god rays: radial scattering of scene brightness ───────
-   Classic crepuscular-ray post (GPU Gems 3): march from each pixel
-   toward the projected sun, accumulating bright pixels — the Snell
-   window and the sun disc seen through the surface become the light
-   source, so the shafts wobble naturally with the waves.             */
-export const raysPass = makePass(`${GL_HEAD}${GL_NOISE}
+/* ── underwater god rays: separable radial scatter ────────────────────
+   Classic crepuscular-ray post done properly: bright-pass prefilter at
+   half res, then TWO iterative radial blurs of 16 taps each toward the
+   projected sun (≈256 effective taps) — smooth shafts, no banding, no
+   per-pixel white-noise dither.                                        */
+export const raysPrePass = makePass(`${GL_HEAD}
 in vec2 vUv;
 uniform sampler2D uScene;
-uniform vec2  uSunUV;          // projected sun position in screen space
-uniform float uSunVis;         // 0 when the sun is behind the camera
-uniform float uAspect;
-uniform float uTime, uStrength;
+uniform vec2  uSunUV;
+uniform vec2  uTexel;
+uniform float uSunVis, uStrength, uAspect;
 uniform vec3  uTint;
 layout(location=0) out vec4 oC;
-const int TAPS = 32;
-
-vec3 bright(vec2 uv){
-  vec3 c = texture(uScene, clamp(uv, vec2(0.001), vec2(0.999))).rgb;
-  float lum = dot(c, vec3(0.299, 0.587, 0.114));
-  /* keep only the bright transmission through the surface (Snell window,
-     sun disc); soft knee so shafts fade smoothly */
-  return c*smoothstep(0.35, 1.6, lum);
-}
+vec3 tap(vec2 o){ return texture(uScene, clamp(vUv + o*uTexel, vec2(0.001), vec2(0.999))).rgb; }
 void main(){
-  vec2 d = uSunUV - vUv;
-  vec2 stepv = d/float(TAPS);
-  float dither = vhash(vUv*913.7 + fract(uTime)*7.31);
-  vec2 p = vUv + stepv*dither;
+  /* 4-tap box: stabilises the half-res source */
+  vec3 c = (tap(vec2(-0.5,-0.5)) + tap(vec2(0.5,-0.5))
+          + tap(vec2(-0.5, 0.5)) + tap(vec2(0.5, 0.5)))*0.25;
+  float lum = dot(c, vec3(0.299, 0.587, 0.114));
+  /* keep only bright transmission through the surface (Snell window, sun) */
+  vec3 b = c*smoothstep(0.30, 1.5, lum);
+  float dist = length((uSunUV - vUv)*vec2(uAspect, 1.0));
+  float fall = exp(-dist*0.8);
+  oC = vec4(b*uTint*(fall*uSunVis*uStrength*2.2), 1.0);
+}`, { uScene:{ value: null }, uSunUV:{ value: new THREE.Vector2(0.5, 0.8) },
+      uTexel:{ value: new THREE.Vector2() }, uSunVis:{ value: 0 },
+      uStrength:{ value: 0.8 }, uAspect:{ value: 1 },
+      uTint:{ value: new THREE.Vector3(0.25, 0.65, 0.7) } });
+
+export const raysBlurPass = makePass(`${GL_HEAD}
+in vec2 vUv;
+uniform sampler2D uTex;
+uniform vec2  uSunUV;
+uniform float uRange;          // fraction of the path to the sun per pass
+layout(location=0) out vec4 oC;
+void main(){
+  /* interleaved gradient noise: ordered dither, no white-noise sparkle */
+  float ign = fract(52.9829189*fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   vec3 acc = vec3(0.0);
   float w = 1.0, tot = 0.0;
-  for (int i = 0; i < TAPS; i++){
-    acc += bright(p)*w;
-    tot += w; w *= 0.94;
-    p += stepv;
+  for (int j = 0; j < 16; j++){
+    float t = (float(j) + ign)*uRange*(1.0/16.0);
+    acc += texture(uTex, mix(vUv, uSunUV, t)).rgb*w;
+    tot += w; w *= 0.93;
   }
-  acc /= tot;
-  float dist = length(d*vec2(uAspect, 1.0));
-  float fall = exp(-dist*0.9);
-  float flick = 0.85 + 0.30*fbm(vUv*3.5 + vec2(uTime*0.35, -uTime*0.22), 3);
-  oC = vec4(acc*uTint*(fall*flick*uStrength*uSunVis*2.4), 1.0);
-}`, { uScene:{ value: null }, uSunUV:{ value: new THREE.Vector2(0.5, 0.8) },
-      uSunVis:{ value: 0 }, uAspect:{ value: 1 }, uTime:{ value: 0 },
-      uStrength:{ value: 0.8 },
-      uTint:{ value: new THREE.Vector3(0.25, 0.65, 0.7) } });
+  oC = vec4(acc/tot, 1.0);
+}`, { uTex:{ value: null }, uSunUV:{ value: new THREE.Vector2(0.5, 0.8) },
+      uRange:{ value: 1.0 } });
 
 /* ── final composite: supersample resolve, underwater fog + rays, ACES ─ */
 export const finalPass = makePass(`${GL_HEAD}${GL_DEPTH}

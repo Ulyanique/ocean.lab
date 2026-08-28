@@ -16,7 +16,7 @@ import { simulate, resRT, foamRT, clearFoam, probeHeight } from './ocean/sim.js'
 import * as SIM from './ocean/sim.js';
 import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './ocean/ripples.js';
 import { oceanU, oceanMat, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
-import { blitPass, brightPass, downPass, upPass, raysPass, finalPass } from './post.js';
+import { blitPass, brightPass, downPass, upPass, raysPrePass, raysBlurPass, finalPass } from './post.js';
 import { buildUI, refreshUI } from './ui.js';
 
 /* ── static uniform wiring ───────────────────────────────────────────── */
@@ -48,18 +48,20 @@ syncSceneToggles();
 
 /* ── framebuffers ────────────────────────────────────────────────────── */
 const MAX_BLOOM = 5;
-let RW = 1, RH = 1, sceneRT = null, mainRT = null, raysRT = null, bloomRT = [];
+let RW = 1, RH = 1, sceneRT = null, mainRT = null, raysRTA = null, raysRTB = null, bloomRT = [];
 
 function allocTargets(){
   const { w, h } = viewSize();
   RW = Math.max(2, Math.round(w * Q.scale));
   RH = Math.max(2, Math.round(h * Q.scale));
   [sceneRT, mainRT].forEach(rt => { if (rt){ if (rt.depthTexture) rt.depthTexture.dispose(); rt.dispose(); } });
-  if (raysRT) raysRT.dispose();
+  if (raysRTA) raysRTA.dispose();
+  if (raysRTB) raysRTB.dispose();
   bloomRT.forEach(rt => rt.dispose());
   sceneRT = colorRT(RW, RH, true);
   mainRT  = colorRT(RW, RH, true);
-  raysRT  = colorRT(Math.max(2, RW >> 1), Math.max(2, RH >> 1), false);
+  raysRTA = colorRT(Math.max(2, RW >> 1), Math.max(2, RH >> 1), false);
+  raysRTB = colorRT(Math.max(2, RW >> 1), Math.max(2, RH >> 1), false);
   bloomRT = [];
   for (let i = 0; i < MAX_BLOOM; i++)
     bloomRT.push(colorRT(Math.max(2, RW >> (i + 1)), Math.max(2, RH >> (i + 1)), false));
@@ -113,9 +115,8 @@ function syncUniforms(t){
   finalPass.u.uGrain.value     = F.vignette ? 1.0 : 0.0;
   finalPass.u.uTime.value      = t;
   /* keep the ray tint bright even for murky scatter colours */
-  raysPass.u.uTint.value.set(0.35 + _c.r * 1.2, 0.45 + _c.g * 1.2, 0.50 + _c.b * 1.2);
-  raysPass.u.uStrength.value   = P.godRays;
-  raysPass.u.uTime.value       = t;
+  raysPrePass.u.uTint.value.set(0.35 + _c.r * 1.2, 0.45 + _c.g * 1.2, 0.50 + _c.b * 1.2);
+  raysPrePass.u.uStrength.value = P.godRays;
 }
 
 /* ── splash: unproject a double-click onto the y=0 plane ─────────────── */
@@ -229,18 +230,27 @@ function loop(now){
   renderer.setRenderTarget(mainRT);
   renderer.render(sceneO, camera);
 
-  /* ---- underwater god rays (half-res radial scatter of scene light) ---- */
+  /* ---- underwater god rays: bright-pass + 2 iterative radial blurs ---- */
   const wantRays = under && F.godRays && P.godRays > 0.001;
   if (wantRays){
     _sunView.copy(SUN.dir).transformDirection(camera.matrixWorldInverse);
     const front = _sunView.z < 0.15;                 // generous: sun near/ahead of view
     _sunPt.copy(camera.position).addScaledVector(SUN.dir, 1000).project(camera);
-    if (front) raysPass.u.uSunUV.value.set(_sunPt.x * 0.5 + 0.5, _sunPt.y * 0.5 + 0.5);
+    if (front) raysPrePass.u.uSunUV.value.set(_sunPt.x * 0.5 + 0.5, _sunPt.y * 0.5 + 0.5);
     const vis = front ? Math.min(1, 1.2 - _sunView.z) : Math.max(0, 1 + _sunView.z * 2) * 0.3;
-    raysPass.u.uSunVis.value = vis * Math.max(0, Math.min(1, SUN.dir.y * 8 + 0.35));
-    raysPass.u.uScene.value  = mainRT.texture;       // scene brightness is the source
-    raysPass.u.uAspect.value = RW / RH;
-    raysPass.to(raysRT);
+    raysPrePass.u.uSunVis.value = vis * Math.max(0, Math.min(1, SUN.dir.y * 8 + 0.35));
+    raysPrePass.u.uScene.value  = mainRT.texture;
+    raysPrePass.u.uAspect.value = RW / RH;
+    raysPrePass.u.uTexel.value.set(1 / raysRTA.width, 1 / raysRTA.height);
+    raysPrePass.to(raysRTA);
+    /* two radial passes: 16×16 = 256 effective taps, silky shafts */
+    raysBlurPass.u.uSunUV.value.copy(raysPrePass.u.uSunUV.value);
+    raysBlurPass.u.uTex.value = raysRTA.texture;
+    raysBlurPass.u.uRange.value = 0.5;
+    raysBlurPass.to(raysRTB);
+    raysBlurPass.u.uTex.value = raysRTB.texture;
+    raysBlurPass.u.uRange.value = 0.22;
+    raysBlurPass.to(raysRTA);
   }
   finalPass.u.uRaysOn.value = wantRays ? 1.0 : 0.0;
 
@@ -267,7 +277,7 @@ function loop(now){
   finalPass.u.uBloom.value = nBloom > 0 ? bloomRT[0].texture : null;
   finalPass.u.uBloomStr.value = nBloom > 0 ? P.bloom : 0.0;
   finalPass.u.uDepth.value = mainRT.depthTexture;
-  finalPass.u.uRays.value  = raysRT.texture;
+  finalPass.u.uRays.value  = raysRTA.texture;
   finalPass.u.uTexel.value.set(1 / RW, 1 / RH);
   finalPass.u.uNear.value = camera.near; finalPass.u.uFar.value = camera.far;
   finalPass.to(null);
