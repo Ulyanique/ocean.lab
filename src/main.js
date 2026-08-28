@@ -468,6 +468,7 @@ const state = {
   grain: true,
   quality: 'auto',
   renderScale: 1,
+  adaptiveScale: 1,
   cameraFov: 48,
   cameraHeight: 10.5,
   cameraDistance: 28,
@@ -651,6 +652,7 @@ function rebuildGrid() {
 
 function setQuality(name) {
   state.quality = name;
+  state.adaptiveScale = 1;
   document.querySelectorAll('.quality-option').forEach((button) => button.classList.toggle('active', button.dataset.quality === name));
   rebuildGrid();
   resize();
@@ -842,7 +844,8 @@ function resize() {
   const height = window.innerHeight;
   const profile = currentQuality();
   if (gridSegments !== profile.segments) rebuildGrid();
-  const pixelRatio = Math.min(2.0, profile.pixelRatio * state.renderScale, window.devicePixelRatio * state.renderScale);
+  const targetScale = state.renderScale * state.adaptiveScale;
+  const pixelRatio = Math.min(2.0, profile.pixelRatio * targetScale, window.devicePixelRatio * targetScale);
   const pixelWidth = Math.max(1, Math.floor(width * pixelRatio));
   const pixelHeight = Math.max(1, Math.floor(height * pixelRatio));
   canvas.width = pixelWidth;
@@ -995,7 +998,17 @@ function animate(now) {
   frameAccumulator += delta;
   frameCount += 1;
   if (frameAccumulator > 0.5) {
-    ui.fpsValue.textContent = String(Math.min(99, Math.round(frameCount / frameAccumulator)));
+    const fps = Math.round(frameCount / frameAccumulator);
+    ui.fpsValue.textContent = String(Math.min(99, fps));
+    if (state.quality === 'auto') {
+      if (fps < 48 && state.adaptiveScale > 0.78) {
+        state.adaptiveScale = Math.max(0.78, state.adaptiveScale - 0.05);
+        resize();
+      } else if (fps > 58 && state.adaptiveScale < 1) {
+        state.adaptiveScale = Math.min(1, state.adaptiveScale + 0.025);
+        resize();
+      }
+    }
     frameAccumulator = 0;
     frameCount = 0;
   }
