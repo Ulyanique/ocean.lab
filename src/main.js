@@ -112,7 +112,8 @@ function syncUniforms(t){
   finalPass.u.uVignette.value  = F.vignette ? 0.34 : 0.0;
   finalPass.u.uGrain.value     = F.vignette ? 1.0 : 0.0;
   finalPass.u.uTime.value      = t;
-  raysPass.u.uTint.value.set(_c.r * 1.4, _c.g * 1.4, _c.b * 1.4);
+  /* keep the ray tint bright even for murky scatter colours */
+  raysPass.u.uTint.value.set(0.35 + _c.r * 1.2, 0.45 + _c.g * 1.2, 0.50 + _c.b * 1.2);
   raysPass.u.uStrength.value   = P.godRays;
   raysPass.u.uTime.value       = t;
 }
@@ -221,16 +222,17 @@ function loop(now){
   renderer.setRenderTarget(mainRT);
   renderer.render(sceneO, camera);
 
-  /* ---- underwater god rays (half-res, sun projected to screen) ---- */
+  /* ---- underwater god rays (half-res radial scatter of scene light) ---- */
   const wantRays = under && F.godRays && P.godRays > 0.001;
   if (wantRays){
     _sunView.copy(SUN.dir).transformDirection(camera.matrixWorldInverse);
-    const front = _sunView.z < -0.05;
+    const front = _sunView.z < 0.15;                 // generous: sun near/ahead of view
     _sunPt.copy(camera.position).addScaledVector(SUN.dir, 1000).project(camera);
     if (front) raysPass.u.uSunUV.value.set(_sunPt.x * 0.5 + 0.5, _sunPt.y * 0.5 + 0.5);
-    const vis = front ? 1 : Math.max(0, 1 + _sunView.z * 4) * 0.4;
-    raysPass.u.uSunVis.value = vis * Math.max(0, Math.min(1, SUN.dir.y * 6 + 0.2));
-    raysPass.u.uDepthTex.value = mainRT.depthTexture;
+    const vis = front ? Math.min(1, 1.2 - _sunView.z) : Math.max(0, 1 + _sunView.z * 2) * 0.3;
+    raysPass.u.uSunVis.value = vis * Math.max(0, Math.min(1, SUN.dir.y * 8 + 0.35));
+    raysPass.u.uScene.value  = mainRT.texture;       // scene brightness is the source
+    raysPass.u.uAspect.value = RW / RH;
     raysPass.to(raysRT);
   }
   finalPass.u.uRaysOn.value = wantRays ? 1.0 : 0.0;
