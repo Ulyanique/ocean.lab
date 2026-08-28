@@ -124,6 +124,7 @@ export function buildUI(hooks){
     check(b, F, 'island',     'Остров (выкл = открытый океан)', onIslandChange);
     check(b, F, 'buoys',      'Буи', onIslandChange);
     check(b, F, 'boat',       'Катер (след Кельвина)', onIslandChange);
+    check(b, F, 'birds',      'Морские птицы');
     check(b, F, 'sky',        'Аналитическое небо');
     check(b, F, 'taa',        'TAA (временное сглаживание)');
     check(b, F, 'starsCat',   'Звёзды: каталог (Йель)');

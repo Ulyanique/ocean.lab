@@ -28,6 +28,7 @@ import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './
 import { oceanU, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
 import { sprayMesh, sprayU } from './app/spray.js';
 import { rainMesh, rainU } from './app/rain.js';
+import { birdsMesh, birdsU } from './app/birds.js';
 import { blitPass, finalPass } from './post.js';
 import { buildUI, refreshUI, refreshAstroUI } from './ui.js';
 import { T, allocTargets as allocTargetsBase } from './app/targets.js';
@@ -65,7 +66,7 @@ for (let c = 0; c < CASC; c++){
 
 /* ── scenes ──────────────────────────────────────────────────────────── */
 const sceneA = new THREE.Scene();          // sky + island + buoys
-sceneA.add(skyMesh, terrainMesh);
+sceneA.add(skyMesh, terrainMesh, birdsMesh);
 buoyMeshes.forEach(b => sceneA.add(b));
 boatMeshes.forEach(b => sceneA.add(b));
 const sceneO = new THREE.Scene();          // water surface
@@ -199,6 +200,17 @@ function loop(now){
     const na = 1 - SUN.night * 0.93;
     sprayU.uAmbient.value.set(0.30 * na, 0.40 * na, 0.52 * na);
     sprayU.uPixRatio.value = T.RH / 1080;
+  }
+
+  /* ---- seabirds: procedural flock near the island shore, day only ---- */
+  birdsMesh.visible = F.birds && SUN.night < 0.85 && !under;
+  if (birdsMesh.visible){
+    birdsU.uTime.value = simTime;
+    birdsU.uCenter.value.set(F.island ? 120 : camera.position.x,
+                             F.island ? -80 : camera.position.z);
+    birdsU.uDay.value = (1 - SUN.night) * (P.rain > 20 ? 0.3 : 1); // storms ground most birds
+    const ba = 1 - SUN.night * 0.9;
+    birdsU.uAmbient.value.set(0.38 * ba, 0.43 * ba, 0.50 * ba);
   }
 
   /* ---- falling rain (streak pool; density = the splash-ring knob) ---- */

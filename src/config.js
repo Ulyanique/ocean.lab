@@ -32,6 +32,7 @@ export const F = {
   island:    true,          // procedural island + seabed (off → infinite open ocean)
   buoys:     true,          // GPU-buoyancy buoys
   boat:      true,          // circling boat with analytic Kelvin wake
+  birds:     true,          // procedural seabird flock (day only)
   ssr:       !IS_PHONE,     // screen-space reflections
   sss:       true,          // subsurface scattering through crests
   refraction:true,          // screen-space refraction + absorption
