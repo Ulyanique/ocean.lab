@@ -30,8 +30,8 @@ const ui = {
   cameraFovValue: document.querySelector('#camera-fov-value'),
   cameraHeight: document.querySelector('#camera-height'),
   cameraHeightValue: document.querySelector('#camera-height-value'),
-  cameraDistance: document.querySelector('#camera-distance'),
-  cameraDistanceValue: document.querySelector('#camera-distance-value'),
+  cameraSpeed: document.querySelector('#camera-speed'),
+  cameraSpeedValue: document.querySelector('#camera-speed-value'),
   cameraPresets: document.querySelectorAll('[data-camera-height]'),
   panelTabs: document.querySelectorAll('.panel-tab'),
   controlViews: document.querySelectorAll('.control-view'),
@@ -543,13 +543,13 @@ const state = {
   adaptiveScale: 1,
   cameraFov: 48,
   cameraHeight: 10.5,
-  cameraDistance: 28,
-  panX: 0,
-  panY: 0,
+  moveSpeed: 8,
+  cameraX: 0,
+  cameraZ: 28,
+  yaw: 0,
+  pitch: -0.16,
   focusMode: false,
   simulationTime: 0,
-  orbitX: 0,
-  orbitY: 0,
 };
 
 const sunDirection = new Vector3(-0.28, 0.26, -0.925).normalize();
@@ -557,7 +557,8 @@ const ISLAND = { x: 0, z: -55, radius: 25, waterline: 0 };
 const impulses = Array.from({ length: 4 }, () => new Vector4(0, 0, -100, 0));
 const camera = new PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 600);
 camera.position.set(0, 10.5, 28);
-camera.lookAt(0, 0, -36);
+camera.rotation.order = 'YXZ';
+camera.rotation.set(-0.16, 0, 0);
 const viewProjection = new Matrix4();
 const raycaster = new Raycaster();
 const pointer = new Vector2();
@@ -632,13 +633,13 @@ function syncUI() {
   ui.cameraFovValue.innerHTML = `${state.cameraFov.toFixed(0)} <small>°</small>`;
   ui.cameraHeight.value = state.cameraHeight;
   ui.cameraHeightValue.innerHTML = `${state.cameraHeight.toFixed(1)} <small>m</small>`;
-  ui.cameraDistance.value = state.cameraDistance;
-  ui.cameraDistanceValue.innerHTML = `${state.cameraDistance.toFixed(0)} <small>m</small>`;
+  ui.cameraSpeed.value = state.moveSpeed;
+  ui.cameraSpeedValue.innerHTML = `${state.moveSpeed.toFixed(1)} <small>m/s</small>`;
   ui.cameraPresets.forEach((button) => button.classList.toggle('active', Math.abs(Number(button.dataset.cameraHeight) - state.cameraHeight) < 0.1));
   setRangeFill(ui.renderScale);
   setRangeFill(ui.cameraFov);
   setRangeFill(ui.cameraHeight);
-  setRangeFill(ui.cameraDistance);
+  setRangeFill(ui.cameraSpeed);
   const profile = QUALITY_PROFILES[state.quality];
   ui.qualityOptions.forEach((button) => button.classList.toggle('active', button.dataset.quality === state.quality));
   ui.qualityReadout.textContent = `${profile.label} / ${profile.segments} GRID`;
@@ -666,13 +667,13 @@ function setPaused(paused) {
 }
 
 function resetView() {
-  state.orbitX = 0;
-  state.orbitY = 0;
-  state.panX = 0;
-  state.panY = 0;
+  state.cameraX = 0;
+  state.cameraZ = 28;
+  state.yaw = 0;
+  state.pitch = -0.16;
   state.cameraFov = 48;
   state.cameraHeight = 10.5;
-  state.cameraDistance = 28;
+  state.moveSpeed = 8;
   updateCameraSettings();
   setPreset('open');
   syncUI();
@@ -701,6 +702,7 @@ function setFocusMode(active) {
   if (active) setControlsOpen(false);
 }
 ui.focusButton.addEventListener('click', () => setFocusMode(!state.focusMode));
+const pressedKeys = new Set();
 
 document.querySelectorAll('[data-module]').forEach((input) => input.addEventListener('change', () => {
   state[input.dataset.module] = input.checked;
@@ -750,7 +752,7 @@ function updateCameraSettings() {
 }
 ui.cameraFov.addEventListener('input', () => { state.cameraFov = Number(ui.cameraFov.value); updateCameraSettings(); syncUI(); });
 ui.cameraHeight.addEventListener('input', () => { state.cameraHeight = Number(ui.cameraHeight.value); syncUI(); });
-ui.cameraDistance.addEventListener('input', () => { state.cameraDistance = Number(ui.cameraDistance.value); syncUI(); });
+ui.cameraSpeed.addEventListener('input', () => { state.moveSpeed = Number(ui.cameraSpeed.value); syncUI(); });
 ui.cameraPresets.forEach((button) => button.addEventListener('click', () => {
   state.cameraHeight = Number(button.dataset.cameraHeight);
   ui.cameraPresets.forEach((item) => item.classList.toggle('active', item === button));
@@ -780,13 +782,15 @@ window.addEventListener('keydown', (event) => {
   if (event.key.toLowerCase() === 'r') resetView();
   if (event.key.toLowerCase() === 'f') setFocusMode(!state.focusMode);
   if (event.key.toLowerCase() === 'c') setControlsOpen(!ui.controlPanel.classList.contains('is-open'));
-  if (event.key.toLowerCase() === 'q') { state.cameraHeight = MathUtils.clamp(state.cameraHeight - 1, -12, 28); syncUI(); }
-  if (event.key.toLowerCase() === 'e') { state.cameraHeight = MathUtils.clamp(state.cameraHeight + 1, -12, 28); syncUI(); }
+  pressedKeys.add(event.code);
   if (event.code === 'Space') {
     event.preventDefault();
     setPaused(state.running);
   }
+  if (event.code.startsWith('Key') || event.code.startsWith('Arrow') || event.code === 'ShiftLeft' || event.code === 'ShiftRight' || event.code === 'PageUp' || event.code === 'PageDown') event.preventDefault();
 });
+window.addEventListener('keyup', (event) => pressedKeys.delete(event.code));
+window.addEventListener('blur', () => pressedKeys.clear());
 
 let compassDragging = false;
 function updateCompassFromPointer(event) {
@@ -809,14 +813,14 @@ ui.compass.addEventListener('pointercancel', () => { compassDragging = false; })
 
 let pointerDown = false;
 let pointerMoved = false;
-let pointerMode = 'orbit';
+let pointerMode = 'look';
 let lastPointer = { x: 0, y: 0 };
 canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 canvas.addEventListener('pointerdown', (event) => {
   if (event.button !== 0 && event.button !== 2) return;
   pointerDown = true;
   pointerMoved = false;
-  pointerMode = event.button === 2 || event.shiftKey ? 'pan' : 'orbit';
+  pointerMode = event.button === 2 || event.shiftKey ? 'strafe' : 'look';
   lastPointer = { x: event.clientX, y: event.clientY };
   canvas.setPointerCapture(event.pointerId);
 });
@@ -825,18 +829,20 @@ canvas.addEventListener('pointermove', (event) => {
   const dx = event.clientX - lastPointer.x;
   const dy = event.clientY - lastPointer.y;
   if (Math.abs(dx) + Math.abs(dy) > 2) pointerMoved = true;
-  if (pointerMode === 'pan') {
-    const panScale = state.cameraDistance / 28;
-    state.panX = MathUtils.clamp(state.panX - dx * 0.018 * panScale, -36, 36);
-    state.panY = MathUtils.clamp(state.panY + dy * 0.014 * panScale, -13, 13);
+  if (pointerMode === 'strafe') {
+    const rightX = Math.cos(state.yaw);
+    const rightZ = Math.sin(state.yaw);
+    state.cameraX -= rightX * dx * 0.024;
+    state.cameraZ -= rightZ * dx * 0.024;
+    state.cameraHeight += dy * 0.024;
   } else {
-    state.orbitX = MathUtils.clamp(state.orbitX - dx * 0.0021, -0.98, 0.98);
-    state.orbitY = MathUtils.clamp(state.orbitY + dy * 0.0015, -0.62, 0.62);
+    state.yaw -= dx * 0.003;
+    state.pitch = MathUtils.clamp(state.pitch - dy * 0.003, -Math.PI * 0.5 + 0.02, Math.PI * 0.5 - 0.02);
   }
   lastPointer = { x: event.clientX, y: event.clientY };
 });
 canvas.addEventListener('pointerup', (event) => {
-  if (pointerDown && pointerMode === 'orbit' && event.button === 0 && !pointerMoved && state.physics) {
+  if (pointerDown && pointerMode === 'look' && event.button === 0 && !pointerMoved && state.physics) {
     pointer.set((event.clientX / window.innerWidth) * 2 - 1, -(event.clientY / window.innerHeight) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
     if (raycaster.ray.intersectPlane(waterPlane, impactPoint) && Math.abs(impactPoint.x) < 122 && Math.abs(impactPoint.z) < 122) {
@@ -850,25 +856,42 @@ canvas.addEventListener('pointerup', (event) => {
 canvas.addEventListener('pointercancel', () => { pointerDown = false; pointerMoved = false; });
 canvas.addEventListener('wheel', (event) => {
   event.preventDefault();
-  state.cameraDistance = MathUtils.clamp(state.cameraDistance + event.deltaY * 0.035, 16, 62);
+  const forward = getForwardDirection();
+  const distance = -event.deltaY * 0.035;
+  state.cameraX += forward.x * distance;
+  state.cameraHeight += forward.y * distance;
+  state.cameraZ += forward.z * distance;
   syncUI();
 }, { passive: false });
 
+function getForwardDirection() {
+  const cosine = Math.cos(state.pitch);
+  return new Vector3(Math.sin(state.yaw) * cosine, -Math.sin(state.pitch), -Math.cos(state.yaw) * cosine);
+}
+
+function updateFreeFlight(delta) {
+  if (pressedKeys.size === 0) return;
+  const forward = getForwardDirection();
+  const right = new Vector3(Math.cos(state.yaw), 0, Math.sin(state.yaw));
+  const speed = state.moveSpeed * (pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight') ? 3 : 1) * delta;
+  let moved = false;
+  if (pressedKeys.has('KeyW') || pressedKeys.has('ArrowUp')) { state.cameraX += forward.x * speed; state.cameraHeight += forward.y * speed; state.cameraZ += forward.z * speed; moved = true; }
+  if (pressedKeys.has('KeyS') || pressedKeys.has('ArrowDown')) { state.cameraX -= forward.x * speed; state.cameraHeight -= forward.y * speed; state.cameraZ -= forward.z * speed; moved = true; }
+  if (pressedKeys.has('KeyA') || pressedKeys.has('ArrowLeft')) { state.cameraX -= right.x * speed; state.cameraZ -= right.z * speed; moved = true; }
+  if (pressedKeys.has('KeyD') || pressedKeys.has('ArrowRight')) { state.cameraX += right.x * speed; state.cameraZ += right.z * speed; moved = true; }
+  if (pressedKeys.has('KeyQ') || pressedKeys.has('PageDown')) { state.cameraHeight -= speed; moved = true; }
+  if (pressedKeys.has('KeyE') || pressedKeys.has('PageUp')) { state.cameraHeight += speed; moved = true; }
+  if (moved) syncUI();
+}
+
 function applyCamera() {
-  const radius = state.cameraDistance;
   camera.fov = state.cameraFov;
   camera.updateProjectionMatrix();
-  desiredCamera.set(
-    state.panX + Math.sin(state.orbitX) * radius * 1.25,
-    state.cameraHeight + state.orbitY * 17,
-    Math.cos(state.orbitX) * radius,
-  );
-  camera.position.lerp(desiredCamera, 0.075);
-  lookTarget.set(state.panX + state.orbitX * 3.2, state.panY + 0.15 + state.orbitY * 1.5, -36);
-  camera.lookAt(lookTarget);
+  camera.position.set(state.cameraX, state.cameraHeight, state.cameraZ);
+  camera.rotation.order = 'YXZ';
+  camera.rotation.set(state.pitch, state.yaw, 0);
   camera.updateMatrixWorld();
   viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-
 }
 
 function islandHeight(radius) {
@@ -1208,6 +1231,7 @@ function animate(now) {
   const delta = Math.min((now - lastFrame) / 1000, 0.08);
   lastFrame = now;
   if (state.running && state.physics) state.simulationTime += delta;
+  updateFreeFlight(delta);
   applyCamera();
   writeOceanUniforms();
   render();

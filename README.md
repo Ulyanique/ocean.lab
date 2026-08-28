@@ -35,12 +35,12 @@ npm run build
 - `C` / `CONTROLS` — открыть или закрыть единственную панель настроек.
 - Left drag — orbit камеры.
 - Right drag или `Shift` + drag — pan камеры.
-- Wheel — zoom / orbit distance.
+- Wheel — move forward/back along the view direction.
 - Click по поверхности — disturbance, когда physics field включён.
 - Drag по компасу — направление ветра.
 - Вкладка `MODULES` — независимо отключает physics, displacement, chop, reflections, micro normals, foam, subsurface, sky и grain.
 - Вкладка `QUALITY` — runtime render scale и Adaptive / Draft / Balanced / High / Ultra grid budgets. Adaptive плавно уменьшает только render target при просадке FPS и восстанавливает его обратно; simulation field не меняется.
-- Вкладка `CAMERA` — FOV, высота и orbit distance.
+- Вкладка `CAMERA` — FOV, высота и flight speed.
 - `R` — reset view; `Space` ставит simulation clock на паузу.
 
 ## Архитектурное решение
