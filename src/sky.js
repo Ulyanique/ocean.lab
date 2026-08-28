@@ -73,11 +73,18 @@ export function updateSun(){
   const moonI = 0.045 * phase * SUN.night * P.sunPower * moonUp;
   SUN.moonColor.set(0.62 * moonI, 0.74 * moonI, 1.0 * moonI);
 
-  /* while night rules, the shading "sun" becomes the moon */
-  if (SUN.night > 0.02){
-    const k = SUN.night;
-    SUN.color.lerp(SUN.moonColor, k);
-    SUN.dir.lerp(SUN.moonDir, k).normalize();
+  /* while night rules, the shading light becomes the moon.
+     Blend by RELATIVE LUMINANCE of the two sources, not by the night
+     factor itself: once the sun is below the horizon its colour is
+     zero, so the direction must be purely lunar — otherwise the
+     glitter path points between the set sun and the moon and shifts
+     with 'Глубина ночи' (user-reported bug). */
+  if (SUN.night > 0.001){
+    const sunL  = 0.2126 * SUN.color.x + 0.7152 * SUN.color.y + 0.0722 * SUN.color.z;
+    const moonL = 0.2126 * SUN.moonColor.x + 0.7152 * SUN.moonColor.y + 0.0722 * SUN.moonColor.z;
+    const w = moonL / (moonL + sunL + 1e-7);
+    SUN.color.lerp(SUN.moonColor, w);
+    SUN.dir.lerp(SUN.moonDir, w).normalize();
   }
 }
 updateSun();
