@@ -3,7 +3,7 @@
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { P, ASTRO } from './config.js';
-import { astroNow } from './astro.js';
+import { astroNow, starMatrix } from './astro.js';
 import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
 
 export const SUN = {
@@ -14,7 +14,8 @@ export const SUN = {
   /* night state */
   night: 0,                                  // 0 day … 1 deep night
   moonDir: new THREE.Vector3(0, 1, 0),
-  moonColor: new THREE.Vector3(0, 0, 0)      // shading light from the moon
+  moonColor: new THREE.Vector3(0, 0, 0),     // shading light from the moon
+  trueDir: new THREE.Vector3(0, 1, 0)        // real sun dir, no moon crossfade
 };
 const MIE_K = [0.686, 0.678, 0.666];
 const MIE_CONST = 1.8399918514433978e14;
@@ -29,6 +30,7 @@ export function updateSun(){
   }
   const el = P.sunElev * Math.PI / 180, az = P.sunAzim * Math.PI / 180;
   SUN.dir.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).normalize();
+  SUN.trueDir.copy(SUN.dir);                 // kept before any moon crossfade
 
   const fade = 1.0 - Math.min(1, Math.max(0, 1.0 - Math.exp(SUN.dir.y)));
   const rc   = P.rayleigh - (1.0 - fade);
@@ -93,8 +95,10 @@ export const SKY_U = {
   uSunDir:{ value: SUN.dir }, uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
   uSunE:{ value: SUN.E }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
   uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
-  uMoonDir:{ value: SUN.moonDir }, uNight:{ value: 0 }, uMoonPhase:{ value: 1 }
+  uMoonDir:{ value: SUN.moonDir }, uNight:{ value: 0 }, uMoonPhase:{ value: 1 },
+  uStarRot:{ value: new THREE.Matrix3() }, uSunTrue:{ value: SUN.trueDir }
 };
+const _sm = new Float64Array(9);
 export function refreshSkyUniforms(skySimple, cloudCover, t){
   updateSun();
   SKY_U.uSunE.value = SUN.E;
@@ -105,6 +109,9 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
   SKY_U.uCloudTime.value = t;
   SKY_U.uNight.value = SUN.night;
   SKY_U.uMoonPhase.value = P.moonPhase;
+  /* celestial orientation: stars wheel with sidereal time */
+  const m = starMatrix(_sm);
+  SKY_U.uStarRot.value.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
 }
 export const mix2 = (...o) => Object.assign({}, ...o);
 

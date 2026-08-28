@@ -46,6 +46,8 @@ uniform float uCloudTime;
 uniform vec3  uMoonDir;
 uniform float uNight;          // 0 day … 1 deep night (crossfade factor)
 uniform float uMoonPhase;      // 0 new … 1 full
+uniform mat3  uStarRot;        // world (horizon) → celestial (equatorial) frame
+uniform vec3  uSunTrue;        // real sun direction (uSunDir crossfades to moon)
 const float RAY_ZENITH = 8.4e3;
 const float MIE_ZENITH = 1.25e3;
 const float SUN_COS    = 0.9999566769464484;
@@ -110,24 +112,41 @@ float shash3(vec3 p){
 }
 vec3 nightSky(vec3 dir){
   if (uNight < 0.003 || dir.y < -0.02) return vec3(0.0);
-  /* stars: cell-hashed points on the dome, twinkle-free (stable) */
-  vec3 sd = dir*340.0;
+
+  /* twilight gradient: the sky darkens first OPPOSITE the set sun.
+     nl = local darkness for this view direction (0 bright … 1 dark) */
+  vec2 sh = uSunTrue.xz;
+  float shl = length(sh);
+  float anti = shl > 1e-4 ? 0.5 - 0.5*dot(normalize(dir.xz + vec2(1e-5, 0.0)), sh/shl) : 0.5;
+  /* asymmetry peaks mid-twilight and vanishes by deep night, when the
+     whole dome is equally dark */
+  float nl = sat(uNight + anti*uNight*(1.0 - uNight)*1.8);
+
+  /* celestial frame: the star pattern is fixed on the rotating sphere —
+     it wheels around the celestial pole with sidereal time */
+  vec3 cd = uStarRot*dir;
+
+  /* stars: cell-hashed points, brightest ones surface first at dusk */
+  vec3 sd = cd*340.0;
   vec3 cell = floor(sd);
   float h = shash3(cell);
   float star = smoothstep(0.985, 1.0, h);              // sparse bright ones
   vec3 fp = fract(sd) - 0.5;
   star *= smoothstep(0.42, 0.05, length(fp));          // round point profile
   float mag = 0.4 + 0.6*shash3(cell + 7.31);           // magnitude variation
+  /* rank 0 = brightest → appears first as nl grows */
+  float rank = 1.0 - mag;
+  star *= smoothstep(rank*0.75, rank*0.75 + 0.22, nl);
   vec3 scol = mix(vec3(0.75, 0.82, 1.0), vec3(1.0, 0.92, 0.78), shash3(cell + 3.7));
   vec3 res = scol*star*mag*2.2;
-  /* faint dense field */
-  float dust = smoothstep(0.962, 1.0, shash3(floor(dir*900.0)))*0.25;
-  res += vec3(0.8, 0.85, 1.0)*dust;
-  /* Milky Way: soft band across the dome, fbm-modulated */
+  /* faint dense field — only once twilight is well advanced */
+  float dust = smoothstep(0.962, 1.0, shash3(floor(cd*900.0)))*0.25;
+  res += vec3(0.8, 0.85, 1.0)*dust*smoothstep(0.5, 0.9, nl);
+  /* Milky Way: fixed to the celestial sphere too, last to appear */
   vec3 mwN = normalize(vec3(0.45, 0.25, 0.86));        // band plane normal
-  float band = exp(-pow(dot(dir, mwN)*3.4, 2.0));
-  float mw = band*(0.35 + 0.65*cfbm(dir.xz*6.0 + dir.y*4.0 + 13.7));
-  res += vec3(0.36, 0.42, 0.60)*mw*0.16;
+  float band = exp(-pow(dot(cd, mwN)*3.4, 2.0));
+  float mw = band*(0.35 + 0.65*cfbm(cd.xz*6.0 + cd.y*4.0 + 13.7));
+  res += vec3(0.36, 0.42, 0.60)*mw*0.16*smoothstep(0.6, 1.0, nl);
   /* horizon extinction — stars fade into the sea haze */
   res *= smoothstep(-0.02, 0.12, dir.y);
   /* moon: proper disc coordinates + Lambert-shaded sphere for the phase */
@@ -150,12 +169,13 @@ vec3 nightSky(vec3 dir){
       float lit = sat(dot(n, Lm))*0.92 + 0.06;         // + earthshine floor
       /* maria: fbm over disc coordinates (has radius now, no cone) */
       float maria = 0.72 + 0.28*cfbm(q*3.6 + vec2(7.3, 2.1));
-      res += vec3(0.95, 0.93, 0.88)*disc*maria*lit*4.0;
+      res += vec3(0.95, 0.93, 0.88)*disc*maria*lit*4.0*uNight;
     }
     /* halo */
-    res += vec3(0.5, 0.55, 0.65)*exp(-pow((1.0 - mc)*9000.0, 0.8))*0.55;
+    res += vec3(0.5, 0.55, 0.65)*exp(-pow((1.0 - mc)*9000.0, 0.8))*0.55*uNight;
   }
-  return res*uNight;
+  /* stars/MW carry their own twilight fade (nl); moon terms carry uNight */
+  return res;
 }
 
 /* cheap analytic gradient tuned to roughly match Preetham at mid elevations */

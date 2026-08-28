@@ -128,6 +128,32 @@ export function astroDate(){
   return new Date(base.getTime() + utcH * 3600000);
 }
 
+/* ── star-sphere orientation ──────────────────────────────────────────
+   Rows of the returned 3×3 are the celestial basis vectors expressed in
+   the world (horizon) frame, so  cd = M · dir  converts a view ray into
+   equatorial coordinates fixed on the star sphere.  The sphere wheels
+   about the celestial pole (altitude = latitude, azimuth = North) at
+   the sidereal rate — real diurnal motion.
+     P   = pole                      = ( cosφ, sinφ, 0 )
+     E0  = equator on the meridian   = (−sinφ, cosφ, 0 )
+     E90 = equator at the east point = ( 0,    0,    1 )
+   A dec-0 star with hour angle H sits at E0·cosH − E90·sinH (moves
+   west as H grows); with H = LST − ra the fixed-RA celestial axes are
+     X̂(ra 0)  = E0·cosL − E90·sinL
+     Ŷ(ra 90) = E0·sinL + E90·cosL
+     Ẑ        = P                                  (L = local sidereal) */
+export function starMatrix(out9){
+  const jd = julianDay(astroDate());
+  const lst = (gmst(jd) + ASTRO.lon) * RAD;       // local sidereal time
+  const phi = ASTRO.lat * RAD;
+  const cf = Math.cos(phi), sf = Math.sin(phi);
+  const cl = Math.cos(lst), sl = Math.sin(lst);
+  out9[0] = -sf * cl; out9[1] = cf * cl; out9[2] = -sl;   // row X̂
+  out9[3] = -sf * sl; out9[4] = cf * sl; out9[5] =  cl;   // row Ŷ
+  out9[6] =  cf;      out9[7] = sf;      out9[8] =  0;    // row Ẑ
+  return out9;
+}
+
 export function updateAstro(dtSeconds){
   if (!ASTRO.enabled) return false;
   if (ASTRO.speed > 0){
