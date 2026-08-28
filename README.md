@@ -11,7 +11,7 @@ Realtime океан на native WebGPU + WGSL с Three.js math utilities и бе
 - **Atmospheric sky** — процедурный sky dome, haze, облачный band, солнце и reflection без текстур; пресеты меняют mood неба (open / storm / blue hour).
 - **Continuous micro-normals** — отдельный fragment-level capillary pass делает солнечные блики непрерывными между вершинами.
 - **Local interaction** — клик по поверхности запускает radial wave; drag меняет точку наблюдения.
-- **GPU-first** — native WebGPU render pass, WGSL vertex/fragment pipelines, одна батченная сетка и никаких CPU heightfield updates на каждом кадре.
+- **GPU-first** — native WebGPU compute + render passes, WGSL pipelines, одна батченная сетка и никаких CPU heightfield updates на каждом кадре.
 
 ## Запуск
 
@@ -36,4 +36,4 @@ npm run build
 
 ## Архитектурное решение
 
-Для визуального realtime-слоя используется аналитический spectral field вместо полного 2D IFFT: это сохраняет высокую частоту кадров и позволяет иметь интерактивные локальные импульсы в одном WGSL vertex pass. Спектральный слой можно заменить на WebGPU compute + ping-pong IFFT backend, не меняя fragment shading, UI и camera layer.
+Сейчас simulation field вычисляется отдельным WebGPU compute pass в `rgba16float` texture: на каждом кадре он обновляет height, Gerstner lateral displacement и foam/Jacobian field, после чего ocean vertex pass читает его с linear filtering. Это сохраняет интерактивные локальные импульсы и отделяет физический слой от render shading. Внутри compute используется аналитический spectral field вместо полного 2D IFFT; его можно заменить на ping-pong IFFT backend, не меняя fragment shading, UI и camera layer.

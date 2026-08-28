@@ -32,6 +32,9 @@ struct OceanUniforms {
 };
 
 @group(0) @binding(0) var<uniform> u: OceanUniforms;
+@group(0) @binding(1) var fieldTexture: texture_2d<f32>;
+@group(0) @binding(2) var fieldSampler: sampler;
+@group(0) @binding(3) var fieldOutput: texture_storage_2d<rgba16float, write>;
 
 struct Sample {
   height: f32,
@@ -187,14 +190,26 @@ fn oceanSample(point: vec2<f32>) -> Sample {
 
 @vertex
 fn vertexMain(@location(0) position: vec2<f32>) -> VertexOutput {
-  let sample = oceanSample(position);
-  let surfaceXZ = position + sample.lateral * u.params1.x;
-  let worldPosition = vec3<f32>(surfaceXZ.x, sample.height, surfaceXZ.y);
-  let slopeNormal = normalize(vec3<f32>(-sample.gradient.x * 0.72, 1.0, -sample.gradient.y * 0.72));
-  let normal = normalize(mix(sample.gerstnerNormal, slopeNormal, 0.22));
-  let slope = length(sample.gradient);
+  // The compute field is sampled with linear filtering, giving the render
+  // mesh a continuous displacement instead of evaluating 24 waves per vertex.
+  let uv = clamp(position / 260.0 + vec2<f32>(0.5), vec2<f32>(0.002), vec2<f32>(0.998));
+  let texel = vec2<f32>(1.0 / 256.0);
+  let field = textureSampleLevel(fieldTexture, fieldSampler, uv, 0.0);
+  let fieldLeft = textureSampleLevel(fieldTexture, fieldSampler, uv - vec2<f32>(texel.x, 0.0), 0.0);
+  let fieldRight = textureSampleLevel(fieldTexture, fieldSampler, uv + vec2<f32>(texel.x, 0.0), 0.0);
+  let fieldBack = textureSampleLevel(fieldTexture, fieldSampler, uv - vec2<f32>(0.0, texel.y), 0.0);
+  let fieldFront = textureSampleLevel(fieldTexture, fieldSampler, uv + vec2<f32>(0.0, texel.y), 0.0);
+  let cellSize = 260.0 / 256.0;
+  let gradient = vec2<f32>(
+    (fieldRight.r - fieldLeft.r) / (2.0 * cellSize),
+    (fieldFront.r - fieldBack.r) / (2.0 * cellSize),
+  );
+  let surfaceXZ = position + field.gb * u.params1.x;
+  let worldPosition = vec3<f32>(surfaceXZ.x, field.r, surfaceXZ.y);
+  let normal = normalize(vec3<f32>(-gradient.x * 0.72, 1.0, -gradient.y * 0.72));
+  let slope = length(gradient);
   let slopeCrest = smoothstep(0.34, 1.18, slope);
-  let jacobianCrest = clamp(sample.foam * 0.68, 0.0, 1.0);
+  let jacobianCrest = clamp(field.a * 0.68, 0.0, 1.0);
   let crest = max(slopeCrest, jacobianCrest);
   let foamBreakup = 0.64 + 0.36 * noise2(surfaceXZ * 0.075 + vec2<f32>(u.params0.x * 0.018, -u.params0.x * 0.011));
 
@@ -283,6 +298,19 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   let sparkle = pow(max(dot(reflectedDirection, normalize(u.sunDir.xyz)), 0.0), 75.0);
   color = color + vec3<f32>(0.6, 0.86, 0.77) * sparkle * (1.0 - fog) * 0.12;
   return vec4<f32>(displayColor(color), 1.0);
+}
+
+@compute @workgroup_size(8, 8)
+fn computeField(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= 256u || id.y >= 256u) { return; }
+  let uv = (vec2<f32>(f32(id.x), f32(id.y)) + vec2<f32>(0.5)) / 256.0;
+  let point = (uv - vec2<f32>(0.5)) * 260.0;
+  let sample = oceanSample(point);
+  textureStore(
+    fieldOutput,
+    vec2<i32>(i32(id.x), i32(id.y)),
+    vec4<f32>(sample.height, sample.lateral.x, sample.lateral.y, sample.foam),
+  );
 }
 `;
 
@@ -418,9 +446,13 @@ let webgpu = null;
 let depthTexture = null;
 let oceanUniformBuffer = null;
 let skyUniformBuffer = null;
+let fieldTexture = null;
+let fieldSampler = null;
 let oceanBindGroup = null;
+let computeBindGroup = null;
 let skyBindGroup = null;
 let oceanPipeline = null;
+let computePipeline = null;
 let skyPipeline = null;
 let vertexBuffer = null;
 let indexBuffer = null;
@@ -428,6 +460,7 @@ let indexCount = 0;
 let device = null;
 let context = null;
 let canvasFormat = null;
+const FIELD_SIZE = 256;
 
 function cardinalDirection(degrees) {
   const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -661,6 +694,12 @@ async function initWebGPU() {
 
   oceanUniformBuffer = device.createBuffer({ size: 48 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   skyUniformBuffer = device.createBuffer({ size: 24 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  fieldTexture = device.createTexture({
+    size: [FIELD_SIZE, FIELD_SIZE, 1],
+    format: 'rgba16float',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  fieldSampler = device.createSampler({ addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', magFilter: 'linear', minFilter: 'linear' });
 
   const oceanModule = device.createShaderModule({ code: oceanShader });
   const skyModule = device.createShaderModule({ code: skyShader });
@@ -675,6 +714,10 @@ async function initWebGPU() {
     primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
   });
+  computePipeline = device.createComputePipeline({
+    layout: 'auto',
+    compute: { module: oceanModule, entryPoint: 'computeField' },
+  });
   skyPipeline = device.createRenderPipeline({
     layout: 'auto',
     vertex: { module: skyModule, entryPoint: 'skyVertex' },
@@ -684,12 +727,26 @@ async function initWebGPU() {
     // the same depth attachment state. Sky never writes depth.
     depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
   });
-  oceanBindGroup = device.createBindGroup({ layout: oceanPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: oceanUniformBuffer } }] });
+  oceanBindGroup = device.createBindGroup({
+    layout: oceanPipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: oceanUniformBuffer } },
+      { binding: 1, resource: fieldTexture.createView() },
+      { binding: 2, resource: fieldSampler },
+    ],
+  });
+  computeBindGroup = device.createBindGroup({
+    layout: computePipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: oceanUniformBuffer } },
+      { binding: 3, resource: fieldTexture.createView() },
+    ],
+  });
   skyBindGroup = device.createBindGroup({ layout: skyPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: skyUniformBuffer } }] });
   webgpu = true;
   resize();
   window.addEventListener('resize', resize);
-  ui.surfaceSubstate.textContent = 'WGSL analytical normal';
+  ui.surfaceSubstate.textContent = 'WGSL compute field';
 }
 
 function showWebGPUError(error) {
@@ -704,6 +761,12 @@ function showWebGPUError(error) {
 
 function render() {
   const encoder = device.createCommandEncoder();
+  const computePass = encoder.beginComputePass();
+  computePass.setPipeline(computePipeline);
+  computePass.setBindGroup(0, computeBindGroup);
+  computePass.dispatchWorkgroups(Math.ceil(FIELD_SIZE / 8), Math.ceil(FIELD_SIZE / 8));
+  computePass.end();
+
   const pass = encoder.beginRenderPass({
     colorAttachments: [{ view: context.getCurrentTexture().createView(), clearValue: { r: 0.004, g: 0.012, b: 0.018, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
     depthStencilAttachment: { view: depthTexture.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
