@@ -638,7 +638,9 @@ function resize() {
 
 async function initWebGPU() {
   if (!navigator.gpu) throw new Error('WebGPU is not available in this browser.');
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  // Chrome currently ignores powerPreference on Windows; request the adapter
+  // without the noisy-but-harmless option instead.
+  const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) throw new Error('No compatible WebGPU adapter was found.');
   device = await adapter.requestDevice();
   context = canvas.getContext('webgpu');
@@ -672,6 +674,9 @@ async function initWebGPU() {
     vertex: { module: skyModule, entryPoint: 'skyVertex' },
     fragment: { module: skyModule, entryPoint: 'skyFragment', targets: [{ format: canvasFormat }] },
     primitive: { topology: 'triangle-list' },
+    // The sky and ocean share one render pass, so both pipelines must declare
+    // the same depth attachment state. Sky never writes depth.
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
   });
   oceanBindGroup = device.createBindGroup({ layout: oceanPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: oceanUniformBuffer } }] });
   skyBindGroup = device.createBindGroup({ layout: skyPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: skyUniformBuffer } }] });
