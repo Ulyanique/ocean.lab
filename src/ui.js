@@ -243,6 +243,8 @@ export function buildUI(hooks){
     slider(b, P, 'cloudCover', 'Облачность', 0, 1, 0.01, '');
     slider(b, P, 'moonPhase', 'Фаза луны', 0, 1, 0.01, '');
     slider(b, P, 'nightAmount', 'Глубина ночи', 0, 1, 0.01, '');
+    check(b, P, 'eyeAdapt', 'Адаптация глаза');
+    slider(b, P, 'purkinje', 'Эффект Пуркинье', 0, 1, 0.05, '');
   }, true);
 
   group('Оптика воды', b => {

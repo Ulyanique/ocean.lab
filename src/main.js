@@ -32,7 +32,7 @@ import { taaJitter, taaResolve, taaResize } from './app/taa.js';
 
 /* target realloc + TAA history realloc always go together */
 function allocTargets(){ allocTargetsBase(); taaResize(); }
-import { syncUniforms } from './app/uniformSync.js';
+import { syncUniforms, eyeAdaptation } from './app/uniformSync.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
 import { renderRays } from './app/rays.js';
 import { renderBloom } from './app/bloom.js';
@@ -135,6 +135,7 @@ function loop(now){
 
   updateCamera(dt, waterY);
   if (updateAstro(dt)) refreshAstroUI();
+  eyeAdaptation(dt);
   syncUniforms(simTime);
   taaJitter();               // sub-pixel jitter for temporal supersampling
 

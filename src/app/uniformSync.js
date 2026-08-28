@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { P, F, Q, CASC } from '../config.js';
 import { camera } from '../gfx.js';
-import { refreshSkyUniforms, skyMat } from '../sky.js';
+import { refreshSkyUniforms, skyMat, SUN } from '../sky.js';
 import { terrainMat } from '../terrain.js';
 import { buoyMeshes } from '../buoys.js';
 import { rippleTexture, ripCenter, ripplesActive } from '../ocean/ripples.js';
@@ -10,6 +10,19 @@ import { oceanU, oceanMat } from '../ocean/surface.js';
 import { raysPrePass, finalPass } from '../post.js';
 
 const _c = new THREE.Color();
+
+/* ── eye adaptation ─────────────────────────────────────────────────────
+   The retina re-gains sensitivity slowly in the dark (minutes) and
+   loses it fast in light (seconds). We model a bounded exposure boost
+   toward night with asymmetric rates — scaled down so the night stays
+   NIGHT, just with readable detail, like real dark-adapted vision. */
+let adaptGain = 1.0;
+export function eyeAdaptation(dt){
+  if (!P.eyeAdapt){ adaptGain = 1.0; return; }
+  const target = 1.0 + SUN.night * 2.4;              // up to ~3.4× in deep night
+  const rate = target > adaptGain ? 0.12 : 1.6;      // slow dark / fast light
+  adaptGain += (target - adaptGain) * Math.min(1, dt * rate);
+}
 
 export function syncUniforms(t){
   refreshSkyUniforms(!F.sky, P.cloudCover, t);
@@ -49,7 +62,11 @@ export function syncUniforms(t){
   _c.set(P.scatter);
   finalPass.u.uUWColor.value.set(_c.r * 0.30, _c.g * 0.30, _c.b * 0.30);
   finalPass.u.uUWDensity.value = 0.030 * inv;
-  finalPass.u.uExposure.value  = P.exposure;
+  finalPass.u.uExposure.value  = P.exposure * adaptGain;
+  /* scotopic factor: rods dominate in deep night, cones return in
+     moonlight — scale Purkinje by night depth and moon absence */
+  const moonLift = 0.35 * Math.max(0, Math.min(1, SUN.moonDir.y * 3)) * P.moonPhase;
+  finalPass.u.uNightVision.value = P.purkinje * SUN.night * Math.max(0, 1 - moonLift);
   finalPass.u.uBloomStr.value  = F.bloom ? P.bloom : 0.0;
   finalPass.u.uVignette.value  = F.vignette ? 0.34 : 0.0;
   finalPass.u.uGrain.value     = F.vignette ? 1.0 : 0.0;

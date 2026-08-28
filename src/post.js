@@ -118,6 +118,7 @@ in vec2 vUv;
 uniform sampler2D uScene, uBloom, uDepth, uRays;
 uniform vec2 uTexel;
 uniform float uExposure, uBloomStr, uUnder, uUWDensity, uTime, uVignette, uGrain, uRaysOn;
+uniform float uNightVision;    // scotopic factor: Purkinje shift + rod desaturation
 uniform vec3 uUWColor;
 layout(location=0) out vec4 oC;
 
@@ -148,6 +149,18 @@ void main(){
   }
   if (uBloomStr > 0.0001) col += texture(uBloom, vUv).rgb*uBloomStr;
   col *= uExposure;
+
+  /* ── scotopic vision (Purkinje): at night the rods take over — they
+     cannot resolve colour and their peak sensitivity shifts toward
+     blue (507 nm vs 555 nm photopic). Blend toward a rod-luminance
+     monochrome tinted steel-blue. Bright sources (moon, its glitter
+     path) locally re-engage the cones, so highlights keep colour. */
+  if (uNightVision > 0.003){
+    float rodLum = dot(col, vec3(0.104, 0.655, 0.241));  // scotopic weighting
+    vec3  rodCol = rodLum*vec3(0.62, 0.78, 1.08);
+    float cone   = sat(rodLum*9.0);                      // mesopic re-entry
+    col = mix(col, mix(rodCol, col, cone*0.55), uNightVision);
+  }
   col = aces(col);
 
   vec2 q = vUv - 0.5;
@@ -158,7 +171,7 @@ void main(){
   uScene:{ value: null }, uBloom:{ value: null }, uDepth:{ value: null }, uRays:{ value: null },
   uTexel:{ value: new THREE.Vector2() }, uExposure:{ value: 1 }, uBloomStr:{ value: 0.4 },
   uUnder:{ value: 0 }, uUWDensity:{ value: 0.035 }, uTime:{ value: 0 }, uVignette:{ value: 0.34 },
-  uGrain:{ value: 1 }, uRaysOn:{ value: 0 },
+  uGrain:{ value: 1 }, uRaysOn:{ value: 0 }, uNightVision:{ value: 0 },
   uUWColor:{ value: new THREE.Vector3(0.02, 0.14, 0.18) },
   uNear:{ value: camera.near }, uFar:{ value: camera.far }
 });
