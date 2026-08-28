@@ -4,13 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#071219" />
-    <meta name="description" content="Ocean Lab — physically-inspired real-time ocean surface research." />
-    <title>Ocean Lab — Spectral water system</title>
+    <meta name="description" content="Ocean Lab — a flexible native WebGPU ocean system." />
+    <title>Ocean Lab — Flexible WebGPU ocean system</title>
   </head>
   <body>
     <div id="app">
       <canvas id="ocean-canvas" aria-label="Интерактивная визуализация океана"></canvas>
-
       <div class="vignette"></div>
       <div class="grain"></div>
 
@@ -26,7 +25,9 @@
           <span id="clock">00:00:00</span>
         </div>
         <div class="top-actions">
-          <button class="text-button" id="reset-view" type="button">RESET VIEW <span>R</span></button>
+          <button class="focus-button" id="focus-button" type="button" aria-pressed="false">FOCUS <span>F</span></button>
+          <button class="controls-toggle" id="controls-toggle" type="button" aria-expanded="false" aria-controls="control-panel">CONTROLS <span>C</span></button>
+          <button class="text-button" id="reset-view" type="button">RESET <span>R</span></button>
           <button class="pause-button" id="pause-button" type="button" aria-label="Пауза симуляции">
             <span class="pause-icon"><i></i><i></i></span>
             <span id="pause-label">PAUSE</span>
@@ -41,84 +42,112 @@
           <p class="hero-description">A real-time hybrid ocean model<br class="desktop-only" /> built for light, wind and motion.</p>
         </section>
 
-        <aside class="control-panel" aria-label="Параметры океана">
+        <aside class="control-panel" id="control-panel" aria-label="Параметры океана" aria-hidden="true">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">SIMULATION CONTROL</p>
-              <h2>Atmosphere</h2>
+              <p class="eyebrow">SYSTEM CONTROL</p>
+              <h2>Ocean field</h2>
             </div>
-            <span class="panel-index">01 / 03</span>
+            <button class="panel-close" id="panel-close" type="button" aria-label="Закрыть панель">×</button>
           </div>
 
-          <div class="control-block wind-block">
-            <div class="control-label-row">
-              <label for="wind-speed">Wind velocity</label>
-              <output id="wind-speed-value" for="wind-speed">13.0 <small>m/s</small></output>
-            </div>
-            <input id="wind-speed" class="range" type="range" min="2" max="26" step="0.1" value="13" />
-            <div class="range-notes"><span>CALM</span><span>GALE</span></div>
-          </div>
+          <nav class="panel-tabs" aria-label="Разделы настроек">
+            <button type="button" class="panel-tab active" data-view="atmosphere">ATMOSPHERE</button>
+            <button type="button" class="panel-tab" data-view="modules">MODULES</button>
+            <button type="button" class="panel-tab" data-view="quality">QUALITY</button>
+            <button type="button" class="panel-tab" data-view="camera">CAMERA</button>
+          </nav>
 
-          <div class="control-block direction-block">
-            <div class="control-label-row">
-              <label>Wind direction</label>
-              <output id="wind-direction-value">NW <small>315°</small></output>
+          <section class="control-view active" data-view="atmosphere">
+            <div class="control-block wind-block">
+              <div class="control-label-row"><label for="wind-speed">Wind velocity</label><output id="wind-speed-value" for="wind-speed">13.0 <small>m/s</small></output></div>
+              <input id="wind-speed" class="range" type="range" min="2" max="26" step="0.1" value="13" />
+              <div class="range-notes"><span>CALM</span><span>GALE</span></div>
             </div>
-            <div class="direction-control">
-              <div class="compass" id="compass" aria-label="Направление ветра">
-                <span class="compass-n">N</span><span class="compass-e">E</span><span class="compass-s">S</span><span class="compass-w">W</span>
-                <div class="compass-ring"></div>
-                <div class="compass-needle"><span></span></div>
-                <div class="compass-center"></div>
+
+            <div class="control-block direction-block">
+              <div class="control-label-row"><label>Wind direction</label><output id="wind-direction-value">NW <small>315°</small></output></div>
+              <div class="direction-control">
+                <div class="compass" id="compass" aria-label="Направление ветра">
+                  <span class="compass-n">N</span><span class="compass-e">E</span><span class="compass-s">S</span><span class="compass-w">W</span>
+                  <div class="compass-ring"></div><div class="compass-needle"><span></span></div><div class="compass-center"></div>
+                </div>
+                <p>Drag to rotate<br /><span>VECTOR HEADING</span></p>
               </div>
-              <p>Drag to rotate<br /><span>VECTOR HEADING</span></p>
             </div>
-          </div>
 
-          <div class="control-block compact-block">
-            <div class="control-label-row">
-              <label for="swell">Swell length</label>
-              <output id="swell-value" for="swell">1.00 <small>×</small></output>
+            <div class="control-block compact-block">
+              <div class="control-label-row"><label for="swell">Swell length</label><output id="swell-value" for="swell">1.00 <small>×</small></output></div>
+              <input id="swell" class="range" type="range" min="0.45" max="1.75" step="0.01" value="1" />
             </div>
-            <input id="swell" class="range" type="range" min="0.45" max="1.75" step="0.01" value="1" />
-          </div>
-
-          <div class="control-block compact-block">
-            <div class="control-label-row">
-              <label for="choppiness">Wave sharpness</label>
-              <output id="choppiness-value" for="choppiness">0.72 <small>κ</small></output>
+            <div class="control-block compact-block">
+              <div class="control-label-row"><label for="choppiness">Wave sharpness</label><output id="choppiness-value" for="choppiness">0.72 <small>κ</small></output></div>
+              <input id="choppiness" class="range" type="range" min="0" max="1.2" step="0.01" value="0.72" />
             </div>
-            <input id="choppiness" class="range" type="range" min="0" max="1.2" step="0.01" value="0.72" />
-          </div>
 
-          <div class="preset-block">
-            <div class="control-label-row"><label>Atmospheric presets</label><span class="preset-count">03</span></div>
-            <div class="preset-list">
-              <button type="button" class="preset active" data-preset="open"><span>01</span><strong>Open ocean</strong><small>balanced swell</small></button>
-              <button type="button" class="preset" data-preset="storm"><span>02</span><strong>Storm front</strong><small>high energy</small></button>
-              <button type="button" class="preset" data-preset="calm"><span>03</span><strong>Blue hour</strong><small>glass surface</small></button>
+            <div class="preset-block">
+              <div class="control-label-row"><label>Atmospheric presets</label><span class="preset-count">03</span></div>
+              <div class="preset-list">
+                <button type="button" class="preset active" data-preset="open"><span>01</span><strong>Open ocean</strong><small>balanced swell</small></button>
+                <button type="button" class="preset" data-preset="storm"><span>02</span><strong>Storm front</strong><small>high energy</small></button>
+                <button type="button" class="preset" data-preset="calm"><span>03</span><strong>Blue hour</strong><small>glass surface</small></button>
+              </div>
             </div>
-          </div>
+          </section>
 
-          <div class="panel-footer">
-            <span class="live-line"><i></i> LIVE PARAMETERS</span>
-            <span>WEBGPU / COMPUTE</span>
-          </div>
+          <section class="control-view" data-view="modules">
+            <div class="view-intro"><span class="eyebrow">01 / RUNTIME GRAPH</span><p>Toggle any layer independently. The remaining passes keep their full resolution.</p></div>
+            <div class="module-list">
+              <label class="module-toggle"><input type="checkbox" data-module="physics" checked /><span class="toggle-box"></span><span><strong>Physics field</strong><small>GPU compute / spectral energy</small></span><b>GPU</b></label>
+              <label class="module-toggle"><input type="checkbox" data-module="displacement" checked /><span class="toggle-box"></span><span><strong>Surface displacement</strong><small>height + lateral motion</small><b>WAVES</b></label>
+              <label class="module-toggle"><input type="checkbox" data-module="chop" checked /><span class="toggle-box"></span><span><strong>Gerstner chop</strong><small>non-linear crest shaping</small><b>FORM</b></label>
+              <label class="module-toggle"><input type="checkbox" data-module="reflections" checked /><span class="toggle-box"></span><span><strong>Sky reflections</strong><small>Fresnel / sun environment</small><b>LIGHT</b></label>
+              <label class="module-toggle"><input type="checkbox" data-module="micro" checked /><span class="toggle-box"></span><span><strong>Micro normals</strong><small>pixel-scale capillary detail</small><b>DETAIL</b></label>
+              <label class="module-toggle"><input type="checkbox" data-module="foam" checked /><span class="toggle-box"></span><span><strong>Crest foam</strong><small>Jacobian compression</small><b>FOAM</b></label>
+              <label class="module-toggle"><input type="checkbox" data-module="subsurface" checked /><span class="toggle-box"></span><span><strong>Subsurface light</strong><small>forward scattering in crests</small><b>VOLUME</b></label>
+              <label class="module-toggle"><input type="checkbox" data-module="sky" checked /><span class="toggle-box"></span><span><strong>Atmospheric sky</strong><small>haze / cloud / solar disc</small><b>SKY</b></label>
+              <label class="module-toggle"><input type="checkbox" data-module="grain" checked /><span class="toggle-box"></span><span><strong>Film grain</strong><small>display finish overlay</small><b>POST</b></label>
+            </div>
+          </section>
+
+          <section class="control-view" data-view="quality">
+            <div class="view-intro"><span class="eyebrow">02 / RENDER BUDGET</span><p>Change quality at runtime. The simulation state is preserved while the render surface rebuilds.</p></div>
+            <div class="quality-list">
+              <button type="button" class="quality-option active" data-quality="auto"><span>A</span><strong>Adaptive</strong><small>device aware</small></button>
+              <button type="button" class="quality-option" data-quality="low"><span>01</span><strong>Draft</strong><small>fast preview</small></button>
+              <button type="button" class="quality-option" data-quality="medium"><span>02</span><strong>Balanced</strong><small>everyday</small></button>
+              <button type="button" class="quality-option" data-quality="high"><span>03</span><strong>High</strong><small>detail first</small></button>
+              <button type="button" class="quality-option" data-quality="ultra"><span>04</span><strong>Ultra</strong><small>maximum field</small></button>
+            </div>
+            <div class="control-block quality-scale-block">
+              <div class="control-label-row"><label for="render-scale">Render scale</label><output id="render-scale-value" for="render-scale">1.00 <small>×</small></output></div>
+              <input id="render-scale" class="range" type="range" min="0.65" max="1.35" step="0.01" value="1" />
+              <div class="range-notes"><span>PERFORMANCE</span><span>RESOLUTION</span></div>
+            </div>
+            <div class="quality-readout"><span><i class="status-dot"></i> ACTIVE TARGET</span><strong id="quality-readout">ADAPTIVE / 340 GRID</strong></div>
+          </section>
+
+          <section class="control-view" data-view="camera">
+            <div class="view-intro"><span class="eyebrow">03 / NAVIGATION RIG</span><p>Orbit with left drag, pan with right drag or Shift, zoom with the wheel.</p></div>
+            <div class="control-block compact-block"><div class="control-label-row"><label for="camera-fov">Field of view</label><output id="camera-fov-value" for="camera-fov">48 <small>°</small></output></div><input id="camera-fov" class="range" type="range" min="35" max="72" step="1" value="48" /></div>
+            <div class="control-block compact-block"><div class="control-label-row"><label for="camera-height">Camera height</label><output id="camera-height-value" for="camera-height">10.5 <small>m</small></output></div><input id="camera-height" class="range" type="range" min="3" max="28" step="0.5" value="10.5" /></div>
+            <div class="control-block compact-block"><div class="control-label-row"><label for="camera-distance">Orbit distance</label><output id="camera-distance-value" for="camera-distance">28 <small>m</small></output></div><input id="camera-distance" class="range" type="range" min="16" max="62" step="1" value="28" /></div>
+            <div class="camera-help"><span class="key-chip">LMB</span><span>ORBIT</span><span class="key-chip">RMB</span><span>PAN</span><span class="key-chip">WHEEL</span><span>ZOOM</span></div>
+          </section>
+
+          <div class="panel-footer"><span class="live-line"><i></i> LIVE GRAPH</span><span>WEBGPU / COMPUTE</span></div>
         </aside>
 
         <div class="interaction-hint"><span class="mouse-icon"></span><span>DRAG TO EXPLORE<br /><em>CLICK TO DISTURB</em></span></div>
 
         <section class="telemetry" aria-label="Telemetry">
           <div class="telemetry-item"><span class="telemetry-key">WAVE FIELD</span><strong id="wave-count">24</strong><small>harmonics</small></div>
-          <div class="telemetry-item"><span class="telemetry-key">SURFACE</span><strong id="surface-state">ACTIVE</strong><small id="surface-substate">analytical normal</small></div>
+          <div class="telemetry-item"><span class="telemetry-key">SURFACE</span><strong id="surface-state">ACTIVE</strong><small id="surface-substate">WGSL compute field</small></div>
           <div class="telemetry-item fps-item"><span class="telemetry-key">FRAME RATE</span><strong id="fps-value">60</strong><small>fps</small></div>
-          <div class="telemetry-item sea-state-item"><span class="telemetry-key">SEA STATE</span><strong id="sea-height">1.40</strong><small>m Hs</small></div>
+          <div class="telemetry-item sea-state-item"><span class="telemetry-key">SEA STATE</span><strong id="sea-height">1.20</strong><small>m Hs</small></div>
         </section>
 
-        <footer class="footer-bar">
-          <div class="method-tags"><span>PHILLIPS SPECTRUM</span><i></i><span>GERSTNER CHOP</span><i></i><span>CREST FOAM</span><i></i><span>ANALYTICAL NORMALS</span></div>
-          <div class="footer-note">OCEAN / LAB <span>v0.1</span></div>
-        </footer>
+        <footer class="footer-bar"><div class="method-tags"><span>PHILLIPS SPECTRUM</span><i></i><span>GERSTNER CHOP</span><i></i><span>CREST FOAM</span><i></i><span>ANALYTICAL NORMALS</span></div><div class="footer-note">OCEAN / LAB <span>v0.2</span></div></footer>
       </main>
     </div>
     <script type="module" src="/src/main.js"></script>

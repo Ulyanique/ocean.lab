@@ -19,6 +19,23 @@ const ui = {
   fpsValue: document.querySelector('#fps-value'),
   seaHeight: document.querySelector('#sea-height'),
   clock: document.querySelector('#clock'),
+  controlPanel: document.querySelector('#control-panel'),
+  controlsToggle: document.querySelector('#controls-toggle'),
+  panelClose: document.querySelector('#panel-close'),
+  focusButton: document.querySelector('#focus-button'),
+  renderScale: document.querySelector('#render-scale'),
+  renderScaleValue: document.querySelector('#render-scale-value'),
+  qualityReadout: document.querySelector('#quality-readout'),
+  cameraFov: document.querySelector('#camera-fov'),
+  cameraFovValue: document.querySelector('#camera-fov-value'),
+  cameraHeight: document.querySelector('#camera-height'),
+  cameraHeightValue: document.querySelector('#camera-height-value'),
+  cameraDistance: document.querySelector('#camera-distance'),
+  cameraDistanceValue: document.querySelector('#camera-distance-value'),
+  panelTabs: document.querySelectorAll('.panel-tab'),
+  controlViews: document.querySelectorAll('.control-view'),
+  moduleToggles: document.querySelectorAll('[data-module]'),
+  qualityOptions: document.querySelectorAll('[data-quality]'),
 };
 
 const oceanShader = /* wgsl */ `
@@ -28,6 +45,8 @@ struct OceanUniforms {
   sunDir: vec4<f32>,
   params0: vec4<f32>, // time, wind speed, wind heading radians, swell
   params1: vec4<f32>, // choppiness, foam, weather mood, unused
+  params2: vec4<f32>, // physics, displacement, gerstner chop, micro normals
+  params3: vec4<f32>, // reflections, foam, subsurface, sky
   impulses: array<vec4<f32>, 4>,
 };
 
@@ -111,6 +130,7 @@ fn oceanSample(point: vec2<f32>) -> Sample {
   let swell = u.params0.w;
   let choppiness = u.params1.x;
   let wind = headingDirection(windHeading);
+  if (u.params2.x < 0.5) { return result; }
   let windScale = mix(0.72, 1.52, clamp(windSpeed / 22.0, 0.0, 1.0));
   let spread = mix(1.8, 0.72, clamp(windSpeed / 20.0, 0.0, 1.0));
 
@@ -195,6 +215,8 @@ fn vertexMain(@location(0) position: vec2<f32>) -> VertexOutput {
   let uv = clamp(position / 260.0 + vec2<f32>(0.5), vec2<f32>(0.002), vec2<f32>(0.998));
   let texel = vec2<f32>(1.0 / 256.0);
   let field = textureSampleLevel(fieldTexture, fieldSampler, uv, 0.0);
+  let displacementEnabled = select(0.0, 1.0, u.params2.y > 0.5);
+  let chopEnabled = select(0.0, 1.0, u.params2.z > 0.5);
   let fieldLeft = textureSampleLevel(fieldTexture, fieldSampler, uv - vec2<f32>(texel.x, 0.0), 0.0);
   let fieldRight = textureSampleLevel(fieldTexture, fieldSampler, uv + vec2<f32>(texel.x, 0.0), 0.0);
   let fieldBack = textureSampleLevel(fieldTexture, fieldSampler, uv - vec2<f32>(0.0, texel.y), 0.0);
@@ -204,8 +226,8 @@ fn vertexMain(@location(0) position: vec2<f32>) -> VertexOutput {
     (fieldRight.r - fieldLeft.r) / (2.0 * cellSize),
     (fieldFront.r - fieldBack.r) / (2.0 * cellSize),
   );
-  let surfaceXZ = position + field.gb * u.params1.x;
-  let worldPosition = vec3<f32>(surfaceXZ.x, field.r, surfaceXZ.y);
+  let surfaceXZ = position + field.gb * u.params1.x * chopEnabled * displacementEnabled;
+  let worldPosition = vec3<f32>(surfaceXZ.x, field.r * displacementEnabled, surfaceXZ.y);
   let normal = normalize(vec3<f32>(-gradient.x * 0.72, 1.0, -gradient.y * 0.72));
   let slope = length(gradient);
   let slopeCrest = smoothstep(0.34, 1.18, slope);
@@ -228,6 +250,7 @@ fn displayColor(color: vec3<f32>) -> vec3<f32> {
 }
 
 fn skyRadiance(direction: vec3<f32>) -> vec3<f32> {
+  if (u.params3.w < 0.5) { return vec3<f32>(0.0); }
   let rd = normalize(direction);
   let horizon = smoothstep(-0.16, 0.62, rd.y);
   let storm = clamp(u.params1.z, 0.0, 1.0);
@@ -265,11 +288,13 @@ fn microGradient(point: vec2<f32>) -> vec2<f32> {
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   var normal = normalize(input.normal);
-  let micro = microGradient(input.worldPosition.xz);
+  let microEnabled = select(0.0, 1.0, u.params2.w > 0.5);
+  let micro = microGradient(input.worldPosition.xz) * microEnabled;
   normal = normalize(normal + vec3<f32>(-micro.x * 0.72, 0.0, -micro.y * 0.72));
   let viewDirection = normalize(u.cameraPos.xyz - input.worldPosition);
   let reflectedDirection = reflect(-viewDirection, normal);
   let reflectedSky = skyRadiance(reflectedDirection);
+  let reflectionsEnabled = select(0.0, 1.0, u.params3.x > 0.5);
 
   let facing = max(dot(normal, viewDirection), 0.0);
   let fresnel = 0.035 + 0.965 * pow(1.0 - facing, 5.0);
@@ -278,12 +303,13 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   let bodyWater = vec3<f32>(0.012, 0.19, 0.215);
   var water = mix(deepWater, bodyWater, clamp(0.26 + horizonLift * 0.4 + fresnel * 0.7, 0.0, 1.0));
   water = water + vec3<f32>(0.0, 0.045, 0.037) * (0.5 + 0.5 * sin(input.worldPosition.x * 0.045 + u.params0.x * 0.15));
-  var color = mix(water, reflectedSky, clamp(fresnel * 0.84 + 0.035, 0.0, 0.94));
+  var color = mix(water, reflectedSky, clamp(fresnel * 0.84 + 0.035, 0.0, 0.94) * reflectionsEnabled);
 
   // Light that enters a thin crest is scattered forward through the water.
   // It is deliberately broad and low-energy so it reads as volume, not paint.
   let subsurface = pow(max(dot(viewDirection, -normalize(u.sunDir.xyz)), 0.0), 3.0);
-  color = color + vec3<f32>(0.008, 0.085, 0.068) * subsurface * 0.35;
+  let subsurfaceEnabled = select(0.0, 1.0, u.params3.z > 0.5);
+  color = color + vec3<f32>(0.008, 0.085, 0.068) * subsurface * 0.35 * subsurfaceEnabled;
 
   let roughness = clamp(0.14 + length(normal.xz) * 0.28, 0.14, 0.46);
   let sunAlignment = max(dot(reflect(-normalize(u.sunDir.xyz), normal), viewDirection), 0.0);
@@ -293,7 +319,8 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   color = color + vec3<f32>(0.46, 0.78, 0.71) * broadSpecular * 0.09;
 
   let foamNoise = smoothstep(0.28, 0.78, noise2(input.worldPosition.xz * 0.16 + vec2<f32>(u.params0.x * 0.025, 0.0)));
-  let foam = clamp(input.foam * (0.7 + foamNoise * 0.55) * u.params1.y, 0.0, 1.0);
+  let foamEnabled = select(0.0, 1.0, u.params3.y > 0.5);
+  let foam = clamp(input.foam * (0.7 + foamNoise * 0.55) * u.params1.y * foamEnabled, 0.0, 1.0);
   let foamColor = mix(vec3<f32>(0.45, 0.72, 0.7), vec3<f32>(0.88, 0.98, 0.91), foam);
   color = mix(color, foamColor, foam * 0.74);
 
@@ -410,6 +437,7 @@ fn skyVertex(@builtin(vertex_index) vertexIndex: u32) -> SkyVertexOutput {
 
 @fragment
 fn skyFragment(input: SkyVertexOutput) -> @location(0) vec4<f32> {
+  if (u.flags.x < 0.5) { return vec4<f32>(0.004, 0.012, 0.018, 1.0); }
   let tanHalfFov = u.timeMood.z;
   let aspect = u.timeMood.w;
   let ray = normalize(
@@ -426,9 +454,26 @@ const state = {
   direction: 315,
   swell: 1,
   choppiness: 0.72,
-  foam: 0.78,
+  foamAmount: 0.78,
   mood: 0,
   running: true,
+  physics: true,
+  displacement: true,
+  chop: true,
+  reflections: true,
+  micro: true,
+  foam: true,
+  subsurface: true,
+  sky: true,
+  grain: true,
+  quality: 'auto',
+  renderScale: 1,
+  cameraFov: 48,
+  cameraHeight: 10.5,
+  cameraDistance: 28,
+  panX: 0,
+  panY: 0,
+  focusMode: false,
   simulationTime: 0,
   orbitX: 0,
   orbitY: 0,
@@ -466,6 +511,15 @@ let device = null;
 let context = null;
 let canvasFormat = null;
 const FIELD_SIZE = 256;
+const QUALITY_PROFILES = {
+  auto: { label: 'ADAPTIVE', segments: window.innerWidth < 700 ? 190 : 340, pixelRatio: window.innerWidth < 700 ? 1.35 : 1.8 },
+  low: { label: 'DRAFT', segments: 160, pixelRatio: 0.8 },
+  medium: { label: 'BALANCED', segments: 240, pixelRatio: 1.0 },
+  high: { label: 'HIGH', segments: 340, pixelRatio: 1.35 },
+  ultra: { label: 'ULTRA', segments: 480, pixelRatio: 1.7 },
+};
+let gridSegments = 0;
+let fieldInitialized = false;
 
 function cardinalDirection(degrees) {
   const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -493,15 +547,30 @@ function syncUI() {
   ui.windSpeedValue.innerHTML = `${state.windSpeed.toFixed(1)} <small>m/s</small>`;
   ui.swellValue.innerHTML = `${state.swell.toFixed(2)} <small>×</small>`;
   ui.choppinessValue.innerHTML = `${state.choppiness.toFixed(2)} <small>κ</small>`;
+  ui.renderScale.value = state.renderScale;
+  ui.renderScaleValue.innerHTML = `${state.renderScale.toFixed(2)} <small>×</small>`;
+  ui.cameraFov.value = state.cameraFov;
+  ui.cameraFovValue.innerHTML = `${state.cameraFov.toFixed(0)} <small>°</small>`;
+  ui.cameraHeight.value = state.cameraHeight;
+  ui.cameraHeightValue.innerHTML = `${state.cameraHeight.toFixed(1)} <small>m</small>`;
+  ui.cameraDistance.value = state.cameraDistance;
+  ui.cameraDistanceValue.innerHTML = `${state.cameraDistance.toFixed(0)} <small>m</small>`;
+  setRangeFill(ui.renderScale);
+  setRangeFill(ui.cameraFov);
+  setRangeFill(ui.cameraHeight);
+  setRangeFill(ui.cameraDistance);
+  const profile = QUALITY_PROFILES[state.quality];
+  ui.qualityOptions.forEach((button) => button.classList.toggle('active', button.dataset.quality === state.quality));
+  ui.qualityReadout.textContent = `${profile.label} / ${profile.segments} GRID`;
   ui.seaHeight.textContent = (0.22 + state.windSpeed * 0.075 * state.swell).toFixed(2);
   updateDirectionUI();
 }
 
 function setPreset(name) {
   const presets = {
-    open: { windSpeed: 13, direction: 315, swell: 1, choppiness: 0.72, foam: 0.78, mood: 0 },
-    storm: { windSpeed: 22.4, direction: 28, swell: 1.5, choppiness: 1.04, foam: 1.0, mood: 1 },
-    calm: { windSpeed: 5.6, direction: 248, swell: 0.68, choppiness: 0.3, foam: 0.25, mood: -1 },
+    open: { windSpeed: 13, direction: 315, swell: 1, choppiness: 0.72, foamAmount: 0.78, mood: 0 },
+    storm: { windSpeed: 22.4, direction: 28, swell: 1.5, choppiness: 1.04, foamAmount: 1.0, mood: 1 },
+    calm: { windSpeed: 5.6, direction: 248, swell: 0.68, choppiness: 0.3, foamAmount: 0.25, mood: -1 },
   };
   Object.assign(state, presets[name]);
   document.querySelectorAll('.preset').forEach((button) => button.classList.toggle('active', button.dataset.preset === name));
@@ -512,15 +581,95 @@ function setPaused(paused) {
   state.running = !paused;
   ui.pauseButton.classList.toggle('is-playing', paused);
   ui.pauseLabel.textContent = paused ? 'RESUME' : 'PAUSE';
-  ui.surfaceState.textContent = paused ? 'PAUSED' : 'ACTIVE';
-  ui.surfaceSubstate.textContent = paused ? 'clock frozen' : 'WGSL analytical normal';
+  ui.surfaceState.textContent = paused ? 'PAUSED' : (state.physics ? 'ACTIVE' : 'FROZEN');
+  ui.surfaceSubstate.textContent = paused ? 'clock frozen' : (state.physics ? 'WGSL compute field' : 'compute suspended');
 }
 
 function resetView() {
   state.orbitX = 0;
   state.orbitY = 0;
+  state.panX = 0;
+  state.panY = 0;
+  state.cameraFov = 48;
+  state.cameraHeight = 10.5;
+  state.cameraDistance = 28;
+  updateCameraSettings();
   setPreset('open');
+  syncUI();
 }
+
+function setControlsOpen(open) {
+  ui.controlPanel.classList.toggle('is-open', open);
+  ui.controlPanel.setAttribute('aria-hidden', String(!open));
+  ui.controlsToggle.classList.toggle('is-active', open);
+  ui.controlsToggle.setAttribute('aria-expanded', String(open));
+}
+ui.controlsToggle.addEventListener('click', () => setControlsOpen(!ui.controlPanel.classList.contains('is-open')));
+ui.panelClose.addEventListener('click', () => setControlsOpen(false));
+
+ui.panelTabs.forEach((tab) => tab.addEventListener('click', () => {
+  const view = tab.dataset.view;
+  ui.panelTabs.forEach((item) => item.classList.toggle('active', item === tab));
+  ui.controlViews.forEach((section) => section.classList.toggle('active', section.dataset.view === view));
+}));
+
+function setFocusMode(active) {
+  state.focusMode = active;
+  document.querySelector('#app').classList.toggle('focus-mode', active);
+  ui.focusButton.classList.toggle('is-active', active);
+  ui.focusButton.setAttribute('aria-pressed', String(active));
+  if (active) setControlsOpen(false);
+}
+ui.focusButton.addEventListener('click', () => setFocusMode(!state.focusMode));
+
+document.querySelectorAll('[data-module]').forEach((input) => input.addEventListener('change', () => {
+  state[input.dataset.module] = input.checked;
+  if (input.dataset.module === 'grain') document.querySelector('.grain').classList.toggle('disabled', !input.checked);
+  if (input.dataset.module === 'physics') {
+    ui.surfaceState.textContent = input.checked ? (state.running ? 'ACTIVE' : 'PAUSED') : 'FROZEN';
+    ui.surfaceSubstate.textContent = input.checked ? 'WGSL compute field' : 'compute suspended';
+  }
+}));
+
+function currentQuality() { return QUALITY_PROFILES[state.quality]; }
+function rebuildGrid() {
+  if (!device) return;
+  const profile = currentQuality();
+  if (gridSegments === profile.segments) return;
+  const grid = createGrid(260, profile.segments);
+  const nextVertexBuffer = device.createBuffer({ size: grid.vertices.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  const nextIndexBuffer = device.createBuffer({ size: grid.indices.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(nextVertexBuffer, 0, grid.vertices);
+  device.queue.writeBuffer(nextIndexBuffer, 0, grid.indices);
+  vertexBuffer?.destroy();
+  indexBuffer?.destroy();
+  vertexBuffer = nextVertexBuffer;
+  indexBuffer = nextIndexBuffer;
+  indexCount = grid.indices.length;
+  gridSegments = profile.segments;
+}
+
+function setQuality(name) {
+  state.quality = name;
+  document.querySelectorAll('.quality-option').forEach((button) => button.classList.toggle('active', button.dataset.quality === name));
+  rebuildGrid();
+  resize();
+  syncUI();
+}
+ui.qualityOptions.forEach((button) => button.addEventListener('click', () => setQuality(button.dataset.quality)));
+ui.renderScale.addEventListener('input', () => {
+  state.renderScale = Number(ui.renderScale.value);
+  resize();
+  syncUI();
+});
+
+function updateCameraSettings() {
+  camera.fov = state.cameraFov;
+  camera.updateProjectionMatrix();
+}
+ui.cameraFov.addEventListener('input', () => { state.cameraFov = Number(ui.cameraFov.value); updateCameraSettings(); syncUI(); });
+ui.cameraHeight.addEventListener('input', () => { state.cameraHeight = Number(ui.cameraHeight.value); syncUI(); });
+ui.cameraDistance.addEventListener('input', () => { state.cameraDistance = Number(ui.cameraDistance.value); syncUI(); });
 
 ui.windSpeed.addEventListener('input', () => {
   state.windSpeed = Number(ui.windSpeed.value);
@@ -543,6 +692,8 @@ document.querySelector('#reset-view').addEventListener('click', resetView);
 window.addEventListener('keydown', (event) => {
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLButtonElement) return;
   if (event.key.toLowerCase() === 'r') resetView();
+  if (event.key.toLowerCase() === 'f') setFocusMode(!state.focusMode);
+  if (event.key.toLowerCase() === 'c') setControlsOpen(!ui.controlPanel.classList.contains('is-open'));
   if (event.code === 'Space') {
     event.preventDefault();
     setPaused(state.running);
@@ -570,10 +721,14 @@ ui.compass.addEventListener('pointercancel', () => { compassDragging = false; })
 
 let pointerDown = false;
 let pointerMoved = false;
+let pointerMode = 'orbit';
 let lastPointer = { x: 0, y: 0 };
+canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 canvas.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 && event.button !== 2) return;
   pointerDown = true;
   pointerMoved = false;
+  pointerMode = event.button === 2 || event.shiftKey ? 'pan' : 'orbit';
   lastPointer = { x: event.clientX, y: event.clientY };
   canvas.setPointerCapture(event.pointerId);
 });
@@ -582,12 +737,18 @@ canvas.addEventListener('pointermove', (event) => {
   const dx = event.clientX - lastPointer.x;
   const dy = event.clientY - lastPointer.y;
   if (Math.abs(dx) + Math.abs(dy) > 2) pointerMoved = true;
-  state.orbitX = MathUtils.clamp(state.orbitX - dx * 0.0021, -0.72, 0.72);
-  state.orbitY = MathUtils.clamp(state.orbitY + dy * 0.0015, -0.38, 0.38);
+  if (pointerMode === 'pan') {
+    const panScale = state.cameraDistance / 28;
+    state.panX = MathUtils.clamp(state.panX - dx * 0.018 * panScale, -36, 36);
+    state.panY = MathUtils.clamp(state.panY + dy * 0.014 * panScale, -13, 13);
+  } else {
+    state.orbitX = MathUtils.clamp(state.orbitX - dx * 0.0021, -0.98, 0.98);
+    state.orbitY = MathUtils.clamp(state.orbitY + dy * 0.0015, -0.62, 0.62);
+  }
   lastPointer = { x: event.clientX, y: event.clientY };
 });
 canvas.addEventListener('pointerup', (event) => {
-  if (pointerDown && !pointerMoved) {
+  if (pointerDown && pointerMode === 'orbit' && event.button === 0 && !pointerMoved && state.physics) {
     pointer.set((event.clientX / window.innerWidth) * 2 - 1, -(event.clientY / window.innerHeight) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
     if (raycaster.ray.intersectPlane(waterPlane, impactPoint) && Math.abs(impactPoint.x) < 122 && Math.abs(impactPoint.z) < 122) {
@@ -599,15 +760,23 @@ canvas.addEventListener('pointerup', (event) => {
   pointerMoved = false;
 });
 canvas.addEventListener('pointercancel', () => { pointerDown = false; pointerMoved = false; });
+canvas.addEventListener('wheel', (event) => {
+  event.preventDefault();
+  state.cameraDistance = MathUtils.clamp(state.cameraDistance + event.deltaY * 0.035, 16, 62);
+  syncUI();
+}, { passive: false });
 
 function applyCamera() {
+  const radius = state.cameraDistance;
+  camera.fov = state.cameraFov;
+  camera.updateProjectionMatrix();
   desiredCamera.set(
-    Math.sin(state.orbitX) * 35,
-    10.5 + state.orbitY * 17,
-    Math.cos(state.orbitX) * 28,
+    state.panX + Math.sin(state.orbitX) * radius * 1.25,
+    state.cameraHeight + state.orbitY * 17,
+    Math.cos(state.orbitX) * radius,
   );
   camera.position.lerp(desiredCamera, 0.075);
-  lookTarget.set(state.orbitX * 3.2, 0.15 + state.orbitY * 1.5, -36);
+  lookTarget.set(state.panX + state.orbitX * 3.2, state.panY + 0.15 + state.orbitY * 1.5, -36);
   camera.lookAt(lookTarget);
   camera.updateMatrixWorld();
   viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -644,16 +813,18 @@ function createGrid(size = 260, segments = window.innerWidth < 700 ? 190 : 340) 
 }
 
 function writeOceanUniforms() {
-  const data = new Float32Array(48);
+  const data = new Float32Array(56);
   data.set(viewProjection.elements, 0);
   data.set([camera.position.x, camera.position.y, camera.position.z, 1], 16);
   data.set([sunDirection.x, sunDirection.y, sunDirection.z, 1], 20);
   data.set([state.simulationTime, state.windSpeed, MathUtils.degToRad(state.direction), state.swell], 24);
-  data.set([state.choppiness, state.foam, state.mood, 0], 28);
-  for (let i = 0; i < impulses.length; i += 1) data.set(impulses[i].toArray(), 32 + i * 4);
+  data.set([state.choppiness, state.foamAmount, state.mood, 0], 28);
+  data.set([state.physics, state.displacement, state.chop, state.micro].map((value) => value ? 1 : 0), 32);
+  data.set([state.reflections, state.foam, state.subsurface, state.sky].map((value) => value ? 1 : 0), 36);
+  for (let i = 0; i < impulses.length; i += 1) data.set(impulses[i].toArray(), 40 + i * 4);
   device.queue.writeBuffer(oceanUniformBuffer, 0, data);
 
-  const skyData = new Float32Array(24);
+  const skyData = new Float32Array(28);
   const cameraElements = camera.matrixWorld.elements;
   skyData.set([camera.position.x, camera.position.y, camera.position.z, 1], 0);
   skyData.set([cameraElements[0], cameraElements[1], cameraElements[2], 0], 4);
@@ -661,6 +832,7 @@ function writeOceanUniforms() {
   skyData.set([-cameraElements[8], -cameraElements[9], -cameraElements[10], 0], 12);
   skyData.set([sunDirection.x, sunDirection.y, sunDirection.z, 1], 16);
   skyData.set([state.simulationTime, state.mood, Math.tan(MathUtils.degToRad(camera.fov * 0.5)), camera.aspect], 20);
+  skyData.set([state.sky ? 1 : 0, 0, 0, 0], 24);
   device.queue.writeBuffer(skyUniformBuffer, 0, skyData);
 }
 
@@ -668,7 +840,9 @@ function resize() {
   if (!webgpu) return;
   const width = window.innerWidth;
   const height = window.innerHeight;
-  const pixelRatio = Math.min(window.devicePixelRatio, width < 700 ? 1.35 : 1.8);
+  const profile = currentQuality();
+  if (gridSegments !== profile.segments) rebuildGrid();
+  const pixelRatio = Math.min(2.0, profile.pixelRatio * state.renderScale, window.devicePixelRatio * state.renderScale);
   const pixelWidth = Math.max(1, Math.floor(width * pixelRatio));
   const pixelHeight = Math.max(1, Math.floor(height * pixelRatio));
   canvas.width = pixelWidth;
@@ -698,15 +872,17 @@ async function initWebGPU() {
   context = canvas.getContext('webgpu');
   canvasFormat = navigator.gpu.getPreferredCanvasFormat();
 
-  const grid = createGrid();
+  const profile = currentQuality();
+  const grid = createGrid(260, profile.segments);
+  gridSegments = profile.segments;
   vertexBuffer = device.createBuffer({ size: grid.vertices.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   indexBuffer = device.createBuffer({ size: grid.indices.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(vertexBuffer, 0, grid.vertices);
   device.queue.writeBuffer(indexBuffer, 0, grid.indices);
   indexCount = grid.indices.length;
 
-  oceanUniformBuffer = device.createBuffer({ size: 48 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  skyUniformBuffer = device.createBuffer({ size: 24 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  oceanUniformBuffer = device.createBuffer({ size: 56 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  skyUniformBuffer = device.createBuffer({ size: 28 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   fieldTexture = device.createTexture({
     size: [FIELD_SIZE, FIELD_SIZE, 1],
     format: 'rgba16float',
@@ -774,11 +950,14 @@ function showWebGPUError(error) {
 
 function render() {
   const encoder = device.createCommandEncoder();
-  const computePass = encoder.beginComputePass();
-  computePass.setPipeline(computePipeline);
-  computePass.setBindGroup(0, computeBindGroup);
-  computePass.dispatchWorkgroups(Math.ceil(FIELD_SIZE / 8), Math.ceil(FIELD_SIZE / 8));
-  computePass.end();
+  if (state.physics || !fieldInitialized) {
+    const computePass = encoder.beginComputePass();
+    computePass.setPipeline(computePipeline);
+    computePass.setBindGroup(0, computeBindGroup);
+    computePass.dispatchWorkgroups(Math.ceil(FIELD_SIZE / 8), Math.ceil(FIELD_SIZE / 8));
+    computePass.end();
+    fieldInitialized = true;
+  }
 
   const pass = encoder.beginRenderPass({
     colorAttachments: [{ view: context.getCurrentTexture().createView(), clearValue: { r: 0.004, g: 0.012, b: 0.018, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
@@ -808,7 +987,7 @@ function animate(now) {
   if (!webgpu) return;
   const delta = Math.min((now - lastFrame) / 1000, 0.08);
   lastFrame = now;
-  if (state.running) state.simulationTime += delta;
+  if (state.running && state.physics) state.simulationTime += delta;
   applyCamera();
   writeOceanUniforms();
   render();

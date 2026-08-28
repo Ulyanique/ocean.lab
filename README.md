@@ -29,11 +29,17 @@ npm run build
 
 ## Управление
 
-- Drag по сцене — orbit камеры.
-- Click по поверхности — disturbance.
+- `F` / `FOCUS` — чистый режим без overlay-элементов.
+- `C` / `CONTROLS` — открыть или закрыть единственную панель настроек.
+- Left drag — orbit камеры.
+- Right drag или `Shift` + drag — pan камеры.
+- Wheel — zoom / orbit distance.
+- Click по поверхности — disturbance, когда physics field включён.
 - Drag по компасу — направление ветра.
-- Панель справа — wind velocity, swell length и wave sharpness.
-- `R` — в интерфейсе reset view; кнопка `PAUSE` ставит simulation clock на паузу.
+- Вкладка `MODULES` — независимо отключает physics, displacement, chop, reflections, micro normals, foam, subsurface, sky и grain.
+- Вкладка `QUALITY` — runtime render scale и Adaptive / Draft / Balanced / High / Ultra grid budgets.
+- Вкладка `CAMERA` — FOV, высота и orbit distance.
+- `R` — reset view; `Space` ставит simulation clock на паузу.
 
 ## Архитектурное решение
 
