@@ -198,7 +198,7 @@ export function buildUI(hooks){
   }, true);
 
   group('Солнце и небо', b => {
-    slider(b, P, 'sunElev', 'Высота солнца', -4, 89, 0.1, '°', { dig: 1 });
+    slider(b, P, 'sunElev', 'Высота солнца', -15, 89, 0.1, '°', { dig: 1 });
     slider(b, P, 'sunAzim', 'Азимут', 0, 360, 1, '°', { dig: 0 });
     slider(b, P, 'turbidity', 'Мутность', 1, 12, 0.05, '');
     slider(b, P, 'rayleigh', 'Рэлей', 0, 4, 0.01, '');
@@ -207,6 +207,8 @@ export function buildUI(hooks){
     slider(b, P, 'sunPower', 'Яркость солнца', 0, 8, 0.05, '');
     slider(b, P, 'skyGain', 'Яркость неба', 0.1, 3, 0.01, '');
     slider(b, P, 'cloudCover', 'Облачность', 0, 1, 0.01, '');
+    slider(b, P, 'moonPhase', 'Фаза луны', 0, 1, 0.01, '');
+    slider(b, P, 'nightAmount', 'Глубина ночи', 0, 1, 0.01, '');
   }, true);
 
   group('Оптика воды', b => {

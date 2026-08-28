@@ -97,6 +97,7 @@ export const P = {
   // sky / sun
   sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
   mie: 0.0075, mieG: 0.80, sunPower: 2.6, skyGain: 1.0, cloudCover: 0.28,
+  nightAmount: 1.0, moonPhase: 1.0,
   // water optics
   clarity: 1.0, absorbR: 0.34, absorbG: 0.085, absorbB: 0.048,
   scatter: '#0f5f6b', sss: '#2fbfa2', sssStrength: 1.5, refract: 0.55,
@@ -121,7 +122,11 @@ export const PRESETS = {
     cloudCover: 0.08, clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 1.1, bloom: 0.5 },
   'Monsoon rain': { windSpeed: 15, fetch: 320, swell: 0.5, spread: 0.7, choppiness: 1.5,
     amplitude: 1.05, swellHs: 1.4, swellPeriod: 10, rain: 60, sunElev: 33, turbidity: 9.5,
-    rayleigh: 0.8, clarity: 0.7, cloudCover: 0.95, foamAmount: 1.1, scatter: '#0e4750', exposure: 0.9, bloom: 0.3 }
+    rayleigh: 0.8, clarity: 0.7, cloudCover: 0.95, foamAmount: 1.1, scatter: '#0e4750', exposure: 0.9, bloom: 0.3 },
+  'Moonlit night': { windSpeed: 7.5, fetch: 180, swell: 0.8, choppiness: 1.1, amplitude: 1.0,
+    swellHs: 0.7, swellPeriod: 12, sunElev: -12, sunAzim: 128, turbidity: 2.0, rayleigh: 2.2,
+    cloudCover: 0.12, moonPhase: 1.0, nightAmount: 1.0, clarity: 1.2, foamAmount: 0.5,
+    scatter: '#0a3540', exposure: 1.35, bloom: 0.5, glitter: 1.4 }
 };
 
 /* quality presets: one click → coherent set of F/Q switches */

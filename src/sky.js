@@ -9,7 +9,11 @@ export const SUN = {
   dir:   new THREE.Vector3(0, 1, 0),
   betaR: new THREE.Vector3(),
   betaM: new THREE.Vector3(),
-  E: 1000, color: new THREE.Vector3(1, 1, 1)
+  E: 1000, color: new THREE.Vector3(1, 1, 1),
+  /* night state */
+  night: 0,                                  // 0 day … 1 deep night
+  moonDir: new THREE.Vector3(0, 1, 0),
+  moonColor: new THREE.Vector3(0, 0, 0)      // shading light from the moon
 };
 const MIE_K = [0.686, 0.678, 0.666];
 const MIE_CONST = 1.8399918514433978e14;
@@ -39,13 +43,34 @@ export function updateSun(){
   const t = Math.min(1, Math.max(0, (SUN.dir.y + 0.010) / 0.045));
   const vis = t * t * (3 - 2 * t);
   SUN.color.set(fx[0], fx[1], fx[2]).multiplyScalar(P.sunPower * vis);
+
+  /* ── night factor: fades in as the sun sinks through twilight ─────── */
+  const tw = Math.min(1, Math.max(0, (-P.sunElev - 0.5) / 8.0));   // 0 at -0.5°, 1 at -8.5°
+  SUN.night = tw * tw * (3 - 2 * tw) * P.nightAmount;
+
+  /* moon opposite the sun in azimuth, elevation rises as the sun sets */
+  const mEl = Math.max(0.12, Math.min(1.1, (-el) * 0.9 + 0.35));
+  const mAz = az + Math.PI;
+  SUN.moonDir.set(Math.cos(mEl) * Math.cos(mAz), Math.sin(mEl), Math.cos(mEl) * Math.sin(mAz)).normalize();
+
+  /* moonlight: cool dim directional light, scaled by phase and night */
+  const moonI = 0.045 * P.moonPhase * SUN.night * P.sunPower;
+  SUN.moonColor.set(0.62 * moonI, 0.74 * moonI, 1.0 * moonI);
+
+  /* while night rules, the shading "sun" becomes the moon */
+  if (SUN.night > 0.02){
+    const k = SUN.night;
+    SUN.color.lerp(SUN.moonColor, k);
+    SUN.dir.lerp(SUN.moonDir, k).normalize();
+  }
 }
 updateSun();
 
 export const SKY_U = {
   uSunDir:{ value: SUN.dir }, uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
   uSunE:{ value: SUN.E }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
-  uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 }
+  uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
+  uMoonDir:{ value: SUN.moonDir }, uNight:{ value: 0 }, uMoonPhase:{ value: 1 }
 };
 export function refreshSkyUniforms(skySimple, cloudCover, t){
   updateSun();
@@ -55,6 +80,8 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
   SKY_U.uSkySimple.value = skySimple ? 1 : 0;
   SKY_U.uCloudCover.value = cloudCover;
   SKY_U.uCloudTime.value = t;
+  SKY_U.uNight.value = SUN.night;
+  SKY_U.uMoonPhase.value = P.moonPhase;
 }
 export const mix2 = (...o) => Object.assign({}, ...o);
 

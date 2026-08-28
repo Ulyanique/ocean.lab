@@ -43,6 +43,9 @@ uniform float uSkyGain;
 uniform float uSkySimple;      // 1 → cheap gradient sky (F.sky off)
 uniform float uCloudCover;     // 0 → clouds skipped entirely
 uniform float uCloudTime;
+uniform vec3  uMoonDir;
+uniform float uNight;          // 0 day … 1 deep night (crossfade factor)
+uniform float uMoonPhase;      // 0 new … 1 full
 const float RAY_ZENITH = 8.4e3;
 const float MIE_ZENITH = 1.25e3;
 const float SUN_COS    = 0.9999566769464484;
@@ -95,8 +98,59 @@ float sunDiscVis(vec3 dir){
   float up = sat((uSunDir.y + 0.010)/0.045);
   up = up*up*(3.0 - 2.0*up);
   float horizon = smoothstep(-0.0015, 0.0025, dir.y);
-  return up*horizon;
+  /* at night the shading light IS the moon — suppress the solar disc,
+     the moon is drawn by nightSky() with maria and phase instead */
+  return up*horizon*(1.0 - uNight);
 }
+/* ── night sky: stars, Milky Way band, moon ──────────────────────────── */
+float shash3(vec3 p){
+  p = fract(p*0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x*p.y*p.z*(p.x + p.y + p.z));
+}
+vec3 nightSky(vec3 dir){
+  if (uNight < 0.003 || dir.y < -0.02) return vec3(0.0);
+  /* stars: cell-hashed points on the dome, twinkle-free (stable) */
+  vec3 sd = dir*340.0;
+  vec3 cell = floor(sd);
+  float h = shash3(cell);
+  float star = smoothstep(0.985, 1.0, h);              // sparse bright ones
+  vec3 fp = fract(sd) - 0.5;
+  star *= smoothstep(0.42, 0.05, length(fp));          // round point profile
+  float mag = 0.4 + 0.6*shash3(cell + 7.31);           // magnitude variation
+  vec3 scol = mix(vec3(0.75, 0.82, 1.0), vec3(1.0, 0.92, 0.78), shash3(cell + 3.7));
+  vec3 res = scol*star*mag*2.2;
+  /* faint dense field */
+  float dust = smoothstep(0.962, 1.0, shash3(floor(dir*900.0)))*0.25;
+  res += vec3(0.8, 0.85, 1.0)*dust;
+  /* Milky Way: soft band across the dome, fbm-modulated */
+  vec3 mwN = normalize(vec3(0.45, 0.25, 0.86));        // band plane normal
+  float band = exp(-pow(dot(dir, mwN)*3.4, 2.0));
+  float mw = band*(0.35 + 0.65*cfbm(dir.xz*6.0 + dir.y*4.0 + 13.7));
+  res += vec3(0.36, 0.42, 0.60)*mw*0.16;
+  /* horizon extinction — stars fade into the sea haze */
+  res *= smoothstep(-0.02, 0.12, dir.y);
+  /* moon: disc with hashed maria + lit-limb shading by phase */
+  float mc = dot(dir, uMoonDir);
+  const float MOON_COS = 0.99988;                      // ~0.9° apparent radius
+  if (mc > MOON_COS - 0.0007){
+    float r = sqrt(max(1.0 - mc*mc, 0.0))/sqrt(1.0 - MOON_COS*MOON_COS);
+    float disc = smoothstep(1.0, 0.92, r);
+    /* fake maria: low-freq hash pattern over the disc */
+    vec3 mp = normalize(dir - uMoonDir*mc);
+    float maria = 0.78 + 0.22*cfbm(mp.xz*40.0 + mp.y*30.0 + 4.2);
+    /* phase: darken one limb (fixed horizontal axis — stable at night
+       when the lighting direction itself points at the moon) */
+    vec3 limb = normalize(cross(uMoonDir, vec3(0.0, 1.0, 0.0)) + vec3(1e-5));
+    float ph = sat(0.5 + dot(mp, limb));
+    float lit = mix(ph*0.85 + 0.08, 1.0, uMoonPhase);
+    res += vec3(0.95, 0.93, 0.88)*disc*maria*lit*4.0;
+    /* halo */
+    res += vec3(0.5, 0.55, 0.65)*exp(-pow((1.0 - mc)*9000.0, 0.8))*0.55;
+  }
+  return res*uNight;
+}
+
 /* cheap analytic gradient tuned to roughly match Preetham at mid elevations */
 vec3 skySimple(vec3 dir){
   float h = sat(dir.y*0.5 + 0.5);
@@ -105,7 +159,8 @@ vec3 skySimple(vec3 dir){
   float sunAmt = pow(sat(dot(dir, uSunDir)), 8.0);
   c += vec3(1.0, 0.75, 0.45)*sunAmt*0.55;
   c += vec3(40.0)*smoothstep(SUN_COS, SUN_COS + 0.00006, dot(dir, uSunDir))*sunDiscVis(dir);
-  return applyClouds(c*uSkyGain*sat(uSunDir.y*3.0 + 0.25), dir);
+  c *= (1.0 - uNight*0.96);      // gradient sky dims to near-black at night
+  return applyClouds(c*uSkyGain*sat(uSunDir.y*3.0 + 0.25), dir) + nightSky(dir);
 }
 vec3 skyRadiance(vec3 dir){
   if (uSkySimple > 0.5) return skySimple(dir);
@@ -124,7 +179,9 @@ vec3 skyRadiance(vec3 dir){
   vec3 L0 = 0.1*Fex;
   L0 += (uSunE*19000.0*Fex) * smoothstep(SUN_COS, SUN_COS + 0.000018, ct)*sunDiscVis(dir);
   vec3 res = min(((Lin + L0)*0.04 + vec3(0.0, 0.0003, 0.00075))*uSkyGain, vec3(600.0));
-  return applyClouds(res, dir);
+  /* moonlit ambient floor so the night ocean is not pure black */
+  res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
+  return applyClouds(res, dir) + nightSky(dir);
 }
 // horizon-band average, used as a cheap "blurred" reflection for rough water
 vec3 skyRough(vec3 dir, float r){
