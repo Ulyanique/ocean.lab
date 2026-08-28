@@ -1,5 +1,38 @@
-/* ── sky radiance core: Preetham + simple gradient + rough lookup ────── */
+/* ── sky radiance core: Preetham + twilight + simple + rough lookup ──── */
 export const GL_SKY_CORE = `
+/* ── twilight physics, applied when the sun is within ±12° of the
+      horizon. Three real phenomena, all keyed to the TRUE sun:
+      1. Earth's shadow: the planet's own shadow climbing the
+         anti-solar sky as a blue-grey darkening wedge
+      2. Belt of Venus: backscattered reddened sunlight fringing the
+         shadow's upper edge with pink
+      3. ozone zenith: the Chappuis-band absorption that keeps the
+         twilight zenith deep blue instead of grey                    */
+vec3 applyTwilight(vec3 res, vec3 dir){
+  float sy = uSunTrue.y;
+  /* engagement window: strongest just after sunset, gone by night */
+  float tw = smoothstep(0.21, 0.03, sy)*smoothstep(-0.21, -0.05, sy);
+  if (tw < 0.003 || dir.y < -0.02) return res;
+  vec2 sh = uSunTrue.xz;
+  float shl = max(length(sh), 1e-4);
+  float anti = -dot(normalize(dir.xz + vec2(1e-5, 0.0)), sh/shl); // 1 = anti-solar
+  float antiW = sat(anti*0.5 + 0.5);
+  /* shadow rim altitude: the shadow rises as the sun sinks (~ -sunEl) */
+  float rim = sat(-sy*1.9 + 0.02);
+  /* Earth's shadow: darken below the rim on the anti-solar side */
+  float shadow = smoothstep(rim + 0.10, rim - 0.06, dir.y)*antiW*tw;
+  res *= 1.0 - shadow*0.38;
+  res  = mix(res, res*vec3(0.72, 0.82, 1.05), shadow*0.55);        // cold shadow core
+  /* Belt of Venus: pink fringe hugging the shadow's upper edge */
+  float belt = exp(-pow((dir.y - rim - 0.035)/0.055, 2.0))*antiW*tw;
+  belt *= smoothstep(-0.02, 0.05, dir.y);
+  float lum = clamp(dot(res, vec3(0.30, 0.55, 0.15)), 0.006, 1.0);
+  res += vec3(0.98, 0.42, 0.36)*belt*lum*1.35;
+  /* ozone: Chappuis absorption keeps the twilight zenith deep blue */
+  float oz = sat(dir.y)*tw;
+  res *= mix(vec3(1.0), vec3(0.82, 0.88, 1.12), oz*0.6);
+  return res;
+}
 float rayleighPhase(float c){ return (3.0/(16.0*PI))*(1.0 + c*c); }
 float hgPhase(float c, float g){
   float g2 = g*g;
@@ -52,7 +85,7 @@ vec3 skyAmbient(vec3 dir){
   vec3 res = min(((Lin + L0)*0.04 + vec3(0.0, 0.0003, 0.00075))*uSkyGain, vec3(600.0));
   /* moonlit ambient floor so the night ocean is not pure black */
   res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
-  return applyClouds(res, dir);
+  return applyClouds(applyTwilight(res, dir), dir);
 }
 /* full sky = base + stars/planets/Milky Way/moon compositor */
 vec3 skyRadiance(vec3 dir){
