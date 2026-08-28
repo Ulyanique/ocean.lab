@@ -1,6 +1,6 @@
 # Ocean / Lab
 
-Realtime океан на native WebGPU + WGSL с Three.js math utilities и без внешних ассетов. Поверхность собрана как гибридный спектральный vertex-проход: 20 волн из Phillips/JONSWAP-inspired energy distribution, четыре капиллярные гармоники и короткоживущие радиальные gravity-wave impulses от клика по воде.
+Realtime океан на native WebGPU + WGSL с Three.js math utilities и без внешних ассетов. Поверхность собрана как гибридный спектральный compute-проход: 20 волн из Phillips/JONSWAP-inspired energy distribution, четыре капиллярные гармоники и короткоживущие радиальные gravity-wave impulses от клика по воде.
 
 ## Что внутри
 
@@ -8,6 +8,7 @@ Realtime океан на native WebGPU + WGSL с Three.js math utilities и бе
 - **Gerstner chop** — горизонтальное смещение гребней добавляет нелинейную резкость поверхности.
 - **Analytical normals** — нормаль вычисляется из градиента поля в vertex shader, поэтому specular и Fresnel следуют за каждой волной.
 - **Crest foam** — пена появляется по локальному уклону и по compression/Jacobian Gerstner displacement, затем разбивается процедурным noise breakup.
+- **Subsurface light** — тонкие гребни получают мягкое зелёное forward-scattering свечение вместо плоского diffuse.
 - **Atmospheric sky** — процедурный sky dome, haze, облачный band, солнце и reflection без текстур; пресеты меняют mood неба (open / storm / blue hour).
 - **Continuous micro-normals** — отдельный fragment-level capillary pass делает солнечные блики непрерывными между вершинами.
 - **Local interaction** — клик по поверхности запускает radial wave; drag меняет точку наблюдения.

@@ -280,6 +280,11 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   water = water + vec3<f32>(0.0, 0.045, 0.037) * (0.5 + 0.5 * sin(input.worldPosition.x * 0.045 + u.params0.x * 0.15));
   var color = mix(water, reflectedSky, clamp(fresnel * 0.84 + 0.035, 0.0, 0.94));
 
+  // Light that enters a thin crest is scattered forward through the water.
+  // It is deliberately broad and low-energy so it reads as volume, not paint.
+  let subsurface = pow(max(dot(viewDirection, -normalize(u.sunDir.xyz)), 0.0), 3.0);
+  color = color + vec3<f32>(0.008, 0.085, 0.068) * subsurface * 0.35;
+
   let roughness = clamp(0.14 + length(normal.xz) * 0.28, 0.14, 0.46);
   let sunAlignment = max(dot(reflect(-normalize(u.sunDir.xyz), normal), viewDirection), 0.0);
   let sunSpecular = pow(sunAlignment, mix(330.0, 88.0, roughness));
@@ -682,6 +687,14 @@ async function initWebGPU() {
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) throw new Error('No compatible WebGPU adapter was found.');
   device = await adapter.requestDevice();
+  device.addEventListener('uncapturederror', (event) => {
+    console.error('WebGPU validation error:', event.error);
+  });
+  device.lost.then((info) => {
+    if (info.reason !== 'destroyed') {
+      showWebGPUError(new Error(`WebGPU device lost: ${info.message || info.reason}`));
+    }
+  });
   context = canvas.getContext('webgpu');
   canvasFormat = navigator.gpu.getPreferredCanvasFormat();
 
