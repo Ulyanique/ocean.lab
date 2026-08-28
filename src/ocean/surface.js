@@ -70,7 +70,9 @@ export const oceanU = mix2(SKY_U, {
   uRip:{ value: null }, uRipCenter:{ value: new THREE.Vector2() },
   uRipSize:{ value: RIP_SIZE }, uRippleAmp:{ value: 1.0 }, uUseRip:{ value: 1.0 },
   /* 1×1 per-frame zenith ambient cache (see app/zenith.js) */
-  uZenith:{ value: null }
+  uZenith:{ value: null },
+  /* parametric shoaling breaker on the island shelf (0 = off) */
+  uSurf:{ value: 1.0 }
 });
 
 export const oceanMat = new THREE.RawShaderMaterial({
@@ -80,9 +82,10 @@ in vec3 position;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos;
 uniform sampler2D uD0, uD1, uD2, uTerrain;
-uniform float uL0, uL1, uL2, uTerrainSize, uIsland, uUseRip;
+uniform float uL0, uL1, uL2, uTerrainSize, uIsland, uUseRip, uSurf, uTime;
 uniform int uCasc;
 out vec3 vW; out vec3 vDisp; out float vDist; out float vShoal; out float vViewZ;
+out vec3 vSurf;                       // (breaker phase, amplitude, breaking)
 float bedAt(vec2 p){
   vec2 uv = p/uTerrainSize + 0.5;
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return -400.0;
@@ -98,11 +101,42 @@ void main(){
   if (uCasc > 1) disp += textureLod(uD1, p.xz/uL1, 0.0).xyz*w1;
   if (uCasc > 2) disp += textureLod(uD2, p.xz/uL2, 0.0).xyz*w2;
   float shoal = 1.0;
+  vSurf = vec3(0.0);
   if (uIsland > 0.5){
     float bed = bedAt(p.xz);
     shoal = smoothstep(0.0, 9.0, -bed);
     disp.xz *= mix(0.12, 1.0, shoal);
     disp.y  *= mix(0.20, 1.0, shoal);
+    /* ── parametric surf: shoaling breaker on the shallow shelf ──────
+       Phase rides on √depth: in shallow water c = √(g·d), so for a
+       constant-period wave the accumulated phase ∫k·ds ∝ √d — fronts
+       follow depth contours (refraction toward the shore for free) and
+       the wavelength shortens as depth drops. Amplitude grows by
+       Green's law d^(-1/4); breaking caps it at the McCowan criterion
+       H ≈ 0.78·d, and the clipped excess becomes the foam signal. */
+    if (uSurf > 0.001 && bed > -14.0 && bed < 0.5){
+      const float GS = 9.81;
+      float dw  = max(-bed, 0.25);                    // local water depth
+      float om  = 0.90;                               // ~7 s breaker period
+      /* alongshore variation so the breaker line is not a ruler */
+      float mod1 = 0.80 + 0.22*sin(p.x*0.043 + p.z*0.031 + uTime*0.13)
+                        + 0.14*sin(p.x*0.011 - p.z*0.017);
+      float ph  = 2.0*om*sqrt(dw/GS)*10.0 - uTime*om;
+      float A   = 0.42*pow(3.5/dw, 0.25)*uSurf*mod1;  // Green's-law shoaling
+      float Ab  = min(A, 0.39*dw);                    // McCowan cap (H=2A)
+      float brk = sat((A - Ab)/max(A, 1e-4)*2.2);     // clipped excess → breaking
+      /* asymmetric profile: sharp forward-leaning crest, flat trough */
+      float cph  = cos(ph);
+      float prof = pow(0.5 + 0.5*cph, 3.0)*1.7 - 0.35;
+      float fade = smoothstep(0.5, -3.0, bed);        // engage over the shelf
+      disp.y += Ab*prof*fade;
+      /* onshore orbital surge (toward shallower water = -grad depth) */
+      vec2 g2 = vec2(bedAt(p.xz + vec2(6.0, 0.0)) - bedAt(p.xz - vec2(6.0, 0.0)),
+                     bedAt(p.xz + vec2(0.0, 6.0)) - bedAt(p.xz - vec2(0.0, 6.0)));
+      vec2 shoreDir = normalize(g2 + vec2(1e-5));
+      disp.xz += shoreDir*Ab*sin(ph)*0.9*fade;
+      vSurf = vec3(ph, Ab*fade, brk*fade);
+    }
   }
   /* interactive ripples ride on top of the spectral field */
   if (uUseRip > 0.5) disp.y += rippleAt(p.xz).x;
@@ -114,11 +148,12 @@ void main(){
 }`,
   fragmentShader: `${GL_HEAD}${GL_SKY}${GL_NOISE}${GL_DEPTH}${GL_RIPPLE}
 in vec3 vW; in vec3 vDisp; in float vDist; in float vShoal; in float vViewZ;
+in vec3 vSurf;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uSSSColor, uFoamColor;
 uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uTerrain,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
-              uSSSStrength,uRefract,uUseRefract,uSSR,uUnderwater,uFogDensity,uGlitter,uUseRip;
+              uSSSStrength,uRefract,uUseRefract,uSSR,uUnderwater,uFogDensity,uGlitter,uUseRip,uSurf;
 uniform int uCasc, uSSRSteps;
 uniform vec2 uResolution;
 layout(location=0) out vec4 oC;
@@ -171,6 +206,17 @@ void main(){
         float shore = 1.0 - smoothstep(0.0, uShoreWidth, wd);
         shore *= 0.5 + 0.5*sin(wd*2.7 - uTime*1.7 + fbm(vW.xz*0.22, 3)*7.0);
         foam = sat(foam + shore*1.25);
+      }
+      /* ── breaker foam: whitewater rides the surf crest ──────────────
+         vSurf = (phase, amplitude, breaking). Foam is born just ahead
+         of the crest (spilling face), streaked by fbm along the front,
+         and a residual wash lingers behind for a couple of radians. */
+      if (uSurf > 0.001 && vSurf.z > 0.003){
+        float cph  = cos(vSurf.x);
+        float face = smoothstep(0.15, 0.95, cph);      // spilling front face
+        float wash = smoothstep(-0.6, 0.4, cph)*0.45;  // trailing whitewater
+        float stk  = 0.55 + 0.75*fbm(vW.xz*0.9 + vec2(uTime*0.10, -uTime*0.07), 3);
+        foam = sat(foam + vSurf.z*(face*1.6 + wash)*stk);
       }
     }
     /* splash rings whiten slightly */

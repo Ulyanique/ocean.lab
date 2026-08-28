@@ -105,7 +105,7 @@ export const P = {
   swellHs: 0.9, swellPeriod: 11.5, swellDir: 305.0, swellSpread: 0.16,
   // foam
   foamThreshold: 0.62, foamStrength: 1.05, foamDecay: 0.42, foamAmount: 0.90,
-  foamDrift: 1.0, shoreWidth: 2.6,
+  foamDrift: 1.0, shoreWidth: 2.6, surf: 1.0,
   // interaction (ripple physics)
   rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0,
   // sky / sun
