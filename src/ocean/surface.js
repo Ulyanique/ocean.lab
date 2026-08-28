@@ -284,6 +284,19 @@ void main(){
       float pz = -(viewMatrix*vec4(pos, 1.0)).z;
       float sz = linearZ(texture(uSceneDepth, up).r);
       if (sz < pz && pz - sz < sl*3.0 + 1.5){
+        /* binary refinement: the exponential march overshoots by up to a
+           full step — bisect between the last two positions to land the
+           sample on the true intersection (sharper, stable reflections) */
+        vec3 lo = pos - R*sl, hi = pos;
+        for (int k = 0; k < 5; k++){
+          vec3 mid = (lo + hi)*0.5;
+          vec4 mc = projectionMatrix*viewMatrix*vec4(mid, 1.0);
+          vec2 mu = mc.xy/mc.w*0.5 + 0.5;
+          float mz = -(viewMatrix*vec4(mid, 1.0)).z;
+          if (linearZ(texture(uSceneDepth, mu).r) < mz) hi = mid; else lo = mid;
+        }
+        vec4 hc = projectionMatrix*viewMatrix*vec4(hi, 1.0);
+        up = clamp(hc.xy/hc.w*0.5 + 0.5, vec2(0.001), vec2(0.999));
         vec2 e = abs(up - 0.5)*2.0;
         float edge = 1.0 - sat(max(e.x, e.y)*7.0 - 6.0);
         refl = mix(refl, texture(uSceneColor, up).rgb, edge*(1.0 - sat(rough*3.0)));
