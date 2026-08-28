@@ -25,6 +25,7 @@ import { simulate, resRT, foamRT, clearFoam, probeHeight } from './ocean/sim.js'
 import * as SIM from './ocean/sim.js';
 import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './ocean/ripples.js';
 import { oceanU, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
+import { sprayMesh, sprayU } from './app/spray.js';
 import { blitPass, finalPass } from './post.js';
 import { buildUI, refreshUI, refreshAstroUI } from './ui.js';
 import { T, allocTargets as allocTargetsBase } from './app/targets.js';
@@ -61,7 +62,7 @@ const sceneA = new THREE.Scene();          // sky + island + buoys
 sceneA.add(skyMesh, terrainMesh);
 buoyMeshes.forEach(b => sceneA.add(b));
 const sceneO = new THREE.Scene();          // water surface
-sceneO.add(oceanMesh);
+sceneO.add(oceanMesh, sprayMesh);
 
 function syncSceneToggles(){
   terrainMesh.visible = F.island;
@@ -156,6 +157,24 @@ function loop(now){
   for (let c = 0; c < CASC; c++) oceanU['uF' + c].value = foamRT[c][SIM.foamIdx].texture;
   oceanU.uRip.value = rippleTexture();
   oceanU.uRipCenter.value.copy(ripCenter);
+
+  /* ---- spray particles (stateless GPU pool, one draw call) ---- */
+  sprayMesh.visible = F.spray && F.foam && P.windSpeed > 4.0 && !under;
+  if (sprayMesh.visible){
+    sprayU.uD0.value = resRT[0].textures[0];
+    sprayU.uF0.value = foamRT[0][SIM.foamIdx].texture;
+    sprayU.uF1.value = foamRT[1][SIM.foamIdx].texture;
+    sprayU.uCamPos.value.copy(camera.position);
+    sprayU.uTime.value = simTime;
+    const wa = P.windDir * Math.PI / 180;
+    sprayU.uWind.value.set(Math.cos(wa) * P.windSpeed, Math.sin(wa) * P.windSpeed);
+    sprayU.uAmount.value = P.sprayAmount;
+    sprayU.uSunColor.value.copy(SUN.color);
+    /* ambient dims with night so spray never glows in the dark */
+    const na = 1 - SUN.night * 0.93;
+    sprayU.uAmbient.value.set(0.30 * na, 0.40 * na, 0.52 * na);
+    sprayU.uPixRatio.value = T.RH / 1080;
+  }
 
   /* ---- water-height probe: read back every 3rd frame ---- */
   if (F.probe){

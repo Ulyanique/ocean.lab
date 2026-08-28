@@ -43,7 +43,8 @@ export const F = {
   sky:       true,          // analytic sky (off → simple gradient, cheaper)
   starsCat:  true,          // real stars: Yale catalog + analytic bright ones
   starsProc: false,         // procedural star layer (extra faint fill)
-  taa:       true           // temporal antialiasing (jitter + history)
+  taa:       true,          // temporal antialiasing (jitter + history)
+  spray:     true           // wind-torn spray particles off breaking crests
 };
 
 /* ── ISL : procedural island generator — seeded, rebuildable at runtime */
@@ -105,7 +106,7 @@ export const P = {
   swellHs: 0.9, swellPeriod: 11.5, swellDir: 305.0, swellSpread: 0.16,
   // foam
   foamThreshold: 0.62, foamStrength: 1.05, foamDecay: 0.42, foamAmount: 0.90,
-  foamDrift: 1.0, shoreWidth: 2.6, surf: 1.0,
+  foamDrift: 1.0, shoreWidth: 2.6, surf: 1.0, sprayAmount: 1.0,
   // interaction (ripple physics)
   rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0,
   // sky / sun

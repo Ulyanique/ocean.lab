@@ -207,6 +207,8 @@ export function buildUI(hooks){
     slider(b, P, 'foamDrift', 'Дрейф ветром', 0, 3, 0.05, '×');
     slider(b, P, 'shoreWidth', 'Прибойная полоса', 0.2, 12, 0.1, ' м', { dig: 1 });
     slider(b, P, 'surf', 'Прибой (сила)', 0, 2, 0.05, '×');
+    check(b, F, 'spray', 'Брызги с гребней');
+    slider(b, P, 'sprayAmount', 'Брызги (кол-во)', 0, 2, 0.05, '×');
   }, true);
 
   let astroOut = null, astroDateInp = null;
