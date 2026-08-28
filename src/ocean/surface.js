@@ -68,7 +68,9 @@ export const oceanU = mix2(SKY_U, {
   uFogDensity:{ value: 0.000085 }, uGlitter:{ value: 1.0 },
   /* interactive ripple field */
   uRip:{ value: null }, uRipCenter:{ value: new THREE.Vector2() },
-  uRipSize:{ value: RIP_SIZE }, uRippleAmp:{ value: 1.0 }, uUseRip:{ value: 1.0 }
+  uRipSize:{ value: RIP_SIZE }, uRippleAmp:{ value: 1.0 }, uUseRip:{ value: 1.0 },
+  /* 1×1 per-frame zenith ambient cache (see app/zenith.js) */
+  uZenith:{ value: null }
 });
 
 export const oceanMat = new THREE.RawShaderMaterial({
@@ -114,7 +116,7 @@ void main(){
 in vec3 vW; in vec3 vDisp; in float vDist; in float vShoal; in float vViewZ;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uSSSColor, uFoamColor;
-uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uTerrain;
+uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uTerrain,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
               uSSSStrength,uRefract,uUseRefract,uSSR,uUnderwater,uFogDensity,uGlitter,uUseRip;
 uniform int uCasc, uSSRSteps;
@@ -177,7 +179,9 @@ void main(){
 
   /* ---- refraction, absorption, in-scattering ------------------------- */
   vec2 suv = gl_FragCoord.xy/uResolution;
-  vec3 inScat = uScatter*(uSunColor*0.30 + skyAmbient(vec3(0.0,1.0,0.0))*0.75);
+  /* zenith ambient: cached 1×1 per-frame texture (identical for all pixels) */
+  vec3 zenAmb = texelFetch(uZenith, ivec2(0), 0).rgb;
+  vec3 inScat = uScatter*(uSunColor*0.30 + zenAmb*0.75);
   vec3 behind = vec3(0.0);
   vec3 refracted;
   if (uUseRefract > 0.5){
@@ -214,6 +218,14 @@ void main(){
   vec3 refl = skyRough(R, rough);
 
   if (uSSR > 0.5 && facing > 0.0){
+    /* early-out: the march result is blended by Fresnel × (1−rough·3).
+       Looking down at water Fresnel is ~0.02 and roughness kills the
+       rest — for most pixels the potential SSR contribution is under
+       0.5% and the 40-step march is wasted. Skip those pixels. */
+    float ct0  = sat(max(dot(N, V), 1e-3));
+    float Fr0  = 0.02 + 0.98*pow(1.0 - ct0, 5.0);
+    float wPot = Fr0*(1.0 - sat(rough*3.0));
+    if (wPot > 0.005){
     vec3 pos = vW + N*0.06;
     float sl = max(0.4, dist*0.004);
     for (int i = 0; i < 64; i++){
@@ -231,6 +243,7 @@ void main(){
         refl = mix(refl, texture(uSceneColor, up).rgb, edge*(1.0 - sat(rough*3.0)));
         break;
       }
+    }
     }
   }
 
@@ -258,7 +271,7 @@ void main(){
   vec3 col = mix(refracted + sssCol, refl, Fr) + spec*(1.0 - foam*0.7);
 
   vec3 foamLit = uFoamColor*(uSunColor*(0.30 + 0.70*sat(dot(N, uSunDir)))
-               + skyAmbient(vec3(0.0,1.0,0.0))*1.25);
+               + zenAmb*1.25);
   col = mix(col, foamLit, foam);
 
   /* ---- seen from below: Snell's window + total internal reflection --- */

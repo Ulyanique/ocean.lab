@@ -33,6 +33,7 @@ import { taaJitter, taaResolve, taaResize } from './app/taa.js';
 /* target realloc + TAA history realloc always go together */
 function allocTargets(){ allocTargetsBase(); taaResize(); }
 import { syncUniforms } from './app/uniformSync.js';
+import { renderZenith, zenithRT } from './app/zenith.js';
 import { renderRays } from './app/rays.js';
 import { renderBloom } from './app/bloom.js';
 import { hudTick } from './app/hud.js';
@@ -163,6 +164,10 @@ function loop(now){
   under = camera.position.y < waterY - 0.06 ? 1 : 0;
   oceanU.uUnderwater.value = under;
   finalPass.u.uUnder.value = under;
+
+  /* ---- 1×1 zenith ambient cache (shared by the water shader) ---- */
+  renderZenith();
+  oceanU.uZenith.value = zenithRT.texture;
 
   /* ---- scene pass (sky + optional island / buoys) ---- */
   skyMesh.position.copy(camera.position);
