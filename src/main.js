@@ -4,7 +4,7 @@
    GPU passes entirely.  Quality knobs are hot-swappable.
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { P, F, Q, C, N, CASC } from './config.js';
+import { P, F, Q, C, N, CASC, ISL as ISLREF } from './config.js';
 import {
   renderer, camera, viewSize, updateCamera, setSplashHandler, hotkeys, ctl,
   step, bootDone, colorRT
@@ -74,7 +74,7 @@ function allocTargets(){
 /* ── parameter → uniform sync ────────────────────────────────────────── */
 const _c = new THREE.Color();
 function syncUniforms(t){
-  refreshSkyUniforms(!F.sky);
+  refreshSkyUniforms(!F.sky, P.cloudCover, t);
   const cp = camera.position;
   skyMat.uniforms.uCamPos.value.copy(cp);
   if (F.island){
@@ -146,6 +146,47 @@ hotkeys.KeyO = () => { C.mode = C.mode === 'fly' ? 'orbit' : 'fly';
 };
 hotkeys.KeyP = () => { ctl.paused = !ctl.paused; };
 hotkeys.KeyH = () => { document.body.classList.toggle('ui-hidden'); };
+hotkeys.F2   = () => { screenshot(); };
+
+/* ── screenshot: render is already on screen; grab after next frame ──── */
+let shotPending = false;
+function screenshot(){ shotPending = true; }
+function grabShot(){
+  shotPending = false;
+  renderer.domElement.toBlob(blob => {
+    if (!blob) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ocean-lab-' + new Date().toISOString().replace(/[:.]/g, '-') + '.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, 'image/png');
+}
+
+/* ── settings persistence (localStorage, debounced) ──────────────────── */
+const LS_KEY = 'ocean.lab.settings.v1';
+function saveSettings(){
+  try {
+    localStorage.setItem(LS_KEY, JSON.stringify({ P, F, Q, C: {
+      mode: C.mode, fov: C.fov, sensitivity: C.sensitivity, inertia: C.inertia,
+      invertY: C.invertY, speed: C.speed, boost: C.boost, collide: C.collide
+    }, ISL: { ...ISLREF } }));
+  } catch (e) { /* private mode etc. */ }
+}
+function loadSettings(){
+  try {
+    const s = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+    if (!s) return false;
+    if (s.P) Object.assign(P, s.P);
+    if (s.F) Object.assign(F, s.F);
+    if (s.Q) Object.assign(Q, s.Q);
+    if (s.C) Object.assign(C, s.C);
+    if (s.ISL) Object.assign(ISLREF, s.ISL);
+    return true;
+  } catch (e) { return false; }
+}
+let saveTimer = 0;
+function scheduleSave(){ clearTimeout(saveTimer); saveTimer = setTimeout(saveSettings, 600); }
 
 /* ── UI + init ───────────────────────────────────────────────────────── */
 let terrainTimer = 0;
@@ -154,13 +195,18 @@ function scheduleTerrainRebuild(){
   clearTimeout(terrainTimer);
   terrainTimer = setTimeout(() => { rebuildTerrain(); }, 180);
 }
+const hadSaved = loadSettings();
 buildUI({
   onScaleChange: allocTargets,
   onMeshChange:  rebuildOceanMesh,
   onIslandChange: syncSceneToggles,
   onBloomChange: () => {},
-  onTerrainRebuild: scheduleTerrainRebuild
+  onTerrainRebuild: scheduleTerrainRebuild,
+  onAnyChange: scheduleSave,
+  onReset: () => { try { localStorage.removeItem(LS_KEY); } catch(e){} location.reload(); },
+  onScreenshot: screenshot
 });
+if (hadSaved){ SIM.markDirty(); syncSceneToggles(); scheduleTerrainRebuild(); }
 allocTargets();
 addEventListener('resize', allocTargets);
 if (window.visualViewport) visualViewport.addEventListener('resize', allocTargets);
@@ -282,14 +328,29 @@ function loop(now){
   finalPass.u.uNear.value = camera.near; finalPass.u.uFar.value = camera.far;
   finalPass.to(null);
 
-  /* ---- hud ---- */
+  /* ---- screenshot (canvas still holds the frame right after present) */
+  if (shotPending) grabShot();
+
+  /* ---- hud + auto-quality ---- */
   acc += dt; frames++;
   if (acc > 0.4){
-    fpsEl.textContent = (frames / acc).toFixed(0);
+    const fps = frames / acc;
+    fpsEl.textContent = fps.toFixed(0);
     statEl.textContent = N + '² fft · ' + oceanU.uCasc.value + ' casc · ' + RW + '×' + RH
                        + (ctl.paused ? ' · пауза' : '')
                        + (under ? ' · под водой' : '')
                        + ' · η ' + waterY.toFixed(2) + ' м';
+    /* auto-quality: nudge render scale toward the target frame rate */
+    if (Q.auto){
+      const t = Q.targetFps;
+      if (fps < t - 4 && Q.scale > 0.45){
+        Q.scale = Math.max(0.4, Q.scale - (fps < t * 0.7 ? 0.15 : 0.05));
+        allocTargets(); refreshUI();
+      } else if (fps > t + 9 && Q.scale < 2.0){
+        Q.scale = Math.min(2.0, Q.scale + 0.05);
+        allocTargets(); refreshUI();
+      }
+    }
     acc = 0; frames = 0;
   }
   if (!ready){ ready = true; bootDone(); }

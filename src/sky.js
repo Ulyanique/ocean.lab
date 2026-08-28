@@ -42,14 +42,16 @@ updateSun();
 export const SKY_U = {
   uSunDir:{ value: SUN.dir }, uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
   uSunE:{ value: SUN.E }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
-  uSkySimple:{ value: 0 }
+  uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 }
 };
-export function refreshSkyUniforms(skySimple){
+export function refreshSkyUniforms(skySimple, cloudCover, t){
   updateSun();
   SKY_U.uSunE.value = SUN.E;
   SKY_U.uMieG.value = P.mieG;
   SKY_U.uSkyGain.value = P.skyGain;
   SKY_U.uSkySimple.value = skySimple ? 1 : 0;
+  SKY_U.uCloudCover.value = cloudCover;
+  SKY_U.uCloudTime.value = t;
 }
 export const mix2 = (...o) => Object.assign({}, ...o);
 

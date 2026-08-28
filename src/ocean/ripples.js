@@ -32,12 +32,14 @@ const stepPass = makePass(`${GL_HEAD}
 uniform sampler2D uPrev;
 uniform float uN, uDt, uC2, uDamp, uSize;
 uniform vec2  uShift;              // texel shift when the grid recentres
+uniform vec2  uAdvect;             // wind-drift advection, uv per second
 uniform vec4  uDrops[${MAX_DROPS}];  // xy = uv, z = radius(uv), w = amplitude
 uniform int   uDropCount;
 layout(location=0) out vec4 oC;
 void main(){
   vec2 uvDst = gl_FragCoord.xy/uN;       // texel in the recentred grid
-  vec2 uv    = uvDst + uShift;           // where it lived in the old grid
+  /* semi-Lagrangian: sample upstream so rings drift with the wind/current */
+  vec2 uv    = uvDst + uShift - uAdvect*uDt;
   float t = 1.0/uN;
   vec2 hv = vec2(0.0);
   float lap = 0.0;
@@ -65,6 +67,7 @@ void main(){
 }`, {
   uPrev:{value:null}, uN:{value:RIP_N}, uDt:{value:0.016}, uC2:{value:4.0},
   uDamp:{value:0.998}, uSize:{value:RIP_SIZE}, uShift:{value:new THREE.Vector2()},
+  uAdvect:{value:new THREE.Vector2()},
   uDrops:{value:dropData}, uDropCount:{value:0}
 });
 
@@ -104,6 +107,10 @@ export function stepRipples(dt, camX, camZ){
   u.uC2.value = 16.0;                       // wave speed² (m²/s²) → c = 4 m/s
   u.uDamp.value = Math.pow(0.72, u.uDt.value);   // ~exponential energy loss
   u.uShift.value.copy(_tmp);
+  /* rings drift with the wind-driven surface current (~1.5% of U10) */
+  const ang = P.windDir * Math.PI / 180;
+  const drift = 0.015 * P.windSpeed;        // m/s
+  u.uAdvect.value.set(Math.cos(ang) * drift / RIP_SIZE, Math.sin(ang) * drift / RIP_SIZE);
 
   const nd = Math.min(drops.length, MAX_DROPS);
   for (let i = 0; i < nd; i++){

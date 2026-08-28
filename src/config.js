@@ -57,6 +57,8 @@ export const ISL = {
 /* ── Q : quality knobs — continuous / stepped controls, hot-swappable. */
 export const Q = {
   scale:      IS_PHONE ? 1.0 : 1.5,   // render scale (supersampling ↔ upscale)
+  auto:       false,                  // auto-quality: adapt scale to hold target fps
+  targetFps:  60,                     // auto-quality target
   simRate:    0,                      // FFT sim updates per second (0 = every frame)
   cascades:   3,                      // active cascades 1..3 (3 = full detail)
   ssrSteps:   40,                     // SSR ray-march steps 8..64
@@ -94,7 +96,7 @@ export const P = {
   rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0,
   // sky / sun
   sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
-  mie: 0.0075, mieG: 0.80, sunPower: 2.6, skyGain: 1.0,
+  mie: 0.0075, mieG: 0.80, sunPower: 2.6, skyGain: 1.0, cloudCover: 0.28,
   // water optics
   clarity: 1.0, absorbR: 0.34, absorbG: 0.085, absorbB: 0.048,
   scatter: '#0f5f6b', sss: '#2fbfa2', sssStrength: 1.5, refract: 0.55,
@@ -106,20 +108,20 @@ export const P = {
 export const PRESETS = {
   'Tropical calm': { windSpeed: 6.5, fetch: 120, swell: 0.85, choppiness: 1.05, amplitude: 1.0,
     swellHs: 0.6, swellPeriod: 13, sunElev: 52, sunAzim: 150, turbidity: 2.2, clarity: 1.6,
-    foamAmount: 0.55, absorbR: 0.30, absorbG: 0.055, absorbB: 0.030, scatter: '#12707d', exposure: 1.0 },
+    cloudCover: 0.18, foamAmount: 0.55, absorbR: 0.30, absorbG: 0.055, absorbB: 0.030, scatter: '#12707d', exposure: 1.0 },
   'Golden hour': { windSpeed: 10.5, fetch: 230, swell: 0.7, choppiness: 1.3, amplitude: 1.0,
     swellHs: 1.1, swellPeriod: 11, sunElev: 5.5, sunAzim: 118, turbidity: 3.4, rayleigh: 2.4,
-    clarity: 1.0, foamAmount: 0.85, scatter: '#0d5560', exposure: 1.15, bloom: 0.55 },
+    cloudCover: 0.42, clarity: 1.0, foamAmount: 0.85, scatter: '#0d5560', exposure: 1.15, bloom: 0.55 },
   'Open storm': { windSpeed: 24, fetch: 700, depth: 1500, swell: 0.35, spread: 0.85,
     swellHs: 2.6, swellPeriod: 14, swellDir: 250, choppiness: 1.75, amplitude: 1.15,
-    sunElev: 26, turbidity: 7.5, rayleigh: 1.1, clarity: 0.55, foamAmount: 1.5,
+    sunElev: 26, turbidity: 7.5, rayleigh: 1.1, clarity: 0.55, cloudCover: 0.8, foamAmount: 1.5,
     foamStrength: 2.0, foamDecay: 0.28, scatter: '#124049', exposure: 0.85, bloom: 0.32 },
   'Glass morning': { windSpeed: 3.2, fetch: 60, swell: 0.95, choppiness: 0.8, amplitude: 0.9,
     swellHs: 0.35, swellPeriod: 15, sunElev: 11, sunAzim: 96, turbidity: 2.0, rayleigh: 2.6,
-    clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 1.1, bloom: 0.5 },
+    cloudCover: 0.08, clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 1.1, bloom: 0.5 },
   'Monsoon rain': { windSpeed: 15, fetch: 320, swell: 0.5, spread: 0.7, choppiness: 1.5,
     amplitude: 1.05, swellHs: 1.4, swellPeriod: 10, rain: 60, sunElev: 33, turbidity: 9.5,
-    rayleigh: 0.8, clarity: 0.7, foamAmount: 1.1, scatter: '#0e4750', exposure: 0.9, bloom: 0.3 }
+    rayleigh: 0.8, clarity: 0.7, cloudCover: 0.95, foamAmount: 1.1, scatter: '#0e4750', exposure: 0.9, bloom: 0.3 }
 };
 
 /* quality presets: one click → coherent set of F/Q switches */

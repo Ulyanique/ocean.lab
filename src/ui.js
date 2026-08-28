@@ -30,6 +30,7 @@ function slider(par, obj, key, label, min, max, stp, unit, opts){
     obj[key] = parseFloat(inp.value); fmt();
     if (opts.dirty) markDirty();
     if (opts.onchange) opts.onchange();
+    if (anyChange) anyChange();
   });
   REFRESH.push(() => { inp.value = obj[key]; fmt(); });
   hd.appendChild(l); hd.appendChild(v); w.appendChild(hd); w.appendChild(inp); par.appendChild(w);
@@ -38,7 +39,7 @@ function check(par, obj, key, label, onchange){
   const w = document.createElement('label'); w.className = 'chk';
   const i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!obj[key];
   const s = document.createElement('span'); s.textContent = label;
-  i.addEventListener('change', () => { obj[key] = i.checked; if (onchange) onchange(i.checked); });
+  i.addEventListener('change', () => { obj[key] = i.checked; if (onchange) onchange(i.checked); if (anyChange) anyChange(); });
   REFRESH.push(() => { i.checked = !!obj[key]; });
   w.appendChild(i); w.appendChild(s); par.appendChild(w);
 }
@@ -46,7 +47,7 @@ function colorRow(par, obj, key, label){
   const w = document.createElement('div'); w.className = 'row';
   const l = document.createElement('label'); l.textContent = label;
   const i = document.createElement('input'); i.type = 'color'; i.value = obj[key];
-  i.addEventListener('input', () => { obj[key] = i.value; });
+  i.addEventListener('input', () => { obj[key] = i.value; if (anyChange) anyChange(); });
   REFRESH.push(() => { i.value = obj[key]; });
   w.appendChild(l); w.appendChild(i); par.appendChild(w);
 }
@@ -59,7 +60,7 @@ function selectRow(par, label, options, getVal, setVal){
     s.appendChild(o);
   });
   s.value = String(getVal());
-  s.addEventListener('change', () => setVal(s.value));
+  s.addEventListener('change', () => { setVal(s.value); if (anyChange) anyChange(); });
   REFRESH.push(() => { s.value = String(getVal()); });
   r.appendChild(l); r.appendChild(s); par.appendChild(r);
   return s;
@@ -73,8 +74,11 @@ function buttonRow(par, label, fn){
 }
 
 /* hooks — устанавливаются из main */
+let anyChange = null;
 export function buildUI(hooks){
-  const { onScaleChange, onMeshChange, onIslandChange, onBloomChange, onTerrainRebuild } = hooks;
+  const { onScaleChange, onMeshChange, onIslandChange, onBloomChange,
+          onTerrainRebuild, onAnyChange, onReset, onScreenshot } = hooks;
+  anyChange = onAnyChange || null;
 
   group('Пресеты сцены', b => {
     Object.keys(PRESETS).forEach(name => buttonRow(b, name, () => {
@@ -89,6 +93,8 @@ export function buildUI(hooks){
       Object.assign(Q, qp.Q); Object.assign(F, qp.F);
       onScaleChange(); onMeshChange(); onBloomChange(); refreshUI();
     }));
+    check(b, Q, 'auto', 'Автокачество (держать FPS)');
+    slider(b, Q, 'targetFps', 'Целевой FPS', 30, 120, 5, '', { dig: 0 });
     slider(b, Q, 'scale', 'Масштаб рендера', 0.4, 2.0, 0.05, '×', { onchange: onScaleChange });
     slider(b, Q, 'cascades', 'Каскады FFT', 1, 3, 1, '', { dig: 0 });
     slider(b, Q, 'simRate', 'Частота физики', 0, 60, 5, ' Гц', { dig: 0 });
@@ -200,6 +206,7 @@ export function buildUI(hooks){
     slider(b, P, 'mieG', 'Ми G', 0, 0.99, 0.005, '', { dig: 3 });
     slider(b, P, 'sunPower', 'Яркость солнца', 0, 8, 0.05, '');
     slider(b, P, 'skyGain', 'Яркость неба', 0.1, 3, 0.01, '');
+    slider(b, P, 'cloudCover', 'Облачность', 0, 1, 0.01, '');
   }, true);
 
   group('Оптика воды', b => {
@@ -219,5 +226,13 @@ export function buildUI(hooks){
     slider(b, P, 'godRays', 'God rays', 0, 2, 0.01, '');
     slider(b, P, 'glitter', 'Глиттер', 0, 3, 0.01, '');
     check(b, P, 'wire', 'Каркас');
+  }, true);
+
+  group('Сервис', b => {
+    buttonRow(b, 'Скриншот (F2)', onScreenshot);
+    buttonRow(b, 'Сбросить настройки', onReset);
+    const n = document.createElement('div'); n.className = 'note';
+    n.textContent = 'настройки сохраняются автоматически';
+    b.appendChild(n);
   }, true);
 }

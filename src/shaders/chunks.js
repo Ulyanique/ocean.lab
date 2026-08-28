@@ -41,9 +41,45 @@ uniform float uSunE;
 uniform float uMieG;
 uniform float uSkyGain;
 uniform float uSkySimple;      // 1 → cheap gradient sky (F.sky off)
+uniform float uCloudCover;     // 0 → clouds skipped entirely
+uniform float uCloudTime;
 const float RAY_ZENITH = 8.4e3;
 const float MIE_ZENITH = 1.25e3;
 const float SUN_COS    = 0.9999566769464484;
+
+/* ── procedural cloud layer (2-D fbm on a virtual plane) ─────────────── */
+float chash(vec2 p){
+  p = fract(p*vec2(234.34, 435.345));
+  p += dot(p, p + 34.23);
+  return fract(p.x*p.y);
+}
+float cnoise(vec2 p){
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f*f*(3.0 - 2.0*f);
+  return mix(mix(chash(i), chash(i+vec2(1,0)), u.x),
+             mix(chash(i+vec2(0,1)), chash(i+vec2(1,1)), u.x), u.y);
+}
+float cfbm(vec2 p){
+  float s = 0.0, a = 0.5;
+  for (int i = 0; i < 4; i++){ s += a*cnoise(p); p = p*2.13 + 31.7; a *= 0.5; }
+  return s;
+}
+vec3 applyClouds(vec3 res, vec3 dir){
+  if (uCloudCover < 0.004 || dir.y < 0.02) return res;
+  vec2 cp  = dir.xz/(dir.y + 0.09);                    // project onto cloud plane
+  vec2 cuv = cp*1.15 + vec2(uCloudTime*0.020, uCloudTime*0.012);
+  float f  = cfbm(cuv) + 0.30*cnoise(cp*4.1 - vec2(uCloudTime*0.05));
+  float th = 1.02 - uCloudCover*0.92;
+  float d  = smoothstep(th, th + 0.34, f);
+  if (d < 0.004) return res;
+  float fade = smoothstep(0.02, 0.14, dir.y);
+  /* cloud colour derives from local sky luminance → consistent at sunset */
+  float lum = clamp(dot(res, vec3(0.35, 0.50, 0.15)), 0.0, 1.4);
+  float ct  = dot(dir, uSunDir)*0.5 + 0.5;
+  vec3 cg = vec3(lum)*vec3(1.65, 1.62, 1.58)*(0.72 + 0.55*pow(ct, 3.0));
+  cg *= mix(1.0, 0.52, smoothstep(0.15, 0.95, d));     // darker cores
+  return mix(res, cg, d*fade*0.92);
+}
 
 float rayleighPhase(float c){ return (3.0/(16.0*PI))*(1.0 + c*c); }
 float hgPhase(float c, float g){
@@ -58,7 +94,7 @@ vec3 skySimple(vec3 dir){
   float sunAmt = pow(sat(dot(dir, uSunDir)), 8.0);
   c += vec3(1.0, 0.75, 0.45)*sunAmt*0.55;
   c += vec3(40.0)*smoothstep(SUN_COS, SUN_COS + 0.00006, dot(dir, uSunDir));
-  return c*uSkyGain*sat(uSunDir.y*3.0 + 0.25);
+  return applyClouds(c*uSkyGain*sat(uSunDir.y*3.0 + 0.25), dir);
 }
 vec3 skyRadiance(vec3 dir){
   if (uSkySimple > 0.5) return skySimple(dir);
@@ -76,7 +112,8 @@ vec3 skyRadiance(vec3 dir){
              sat(pow(1.0 - dot(up, uSunDir), 5.0)));
   vec3 L0 = 0.1*Fex;
   L0 += (uSunE*19000.0*Fex) * smoothstep(SUN_COS, SUN_COS + 0.000018, ct);
-  return min(((Lin + L0)*0.04 + vec3(0.0, 0.0003, 0.00075))*uSkyGain, vec3(600.0));
+  vec3 res = min(((Lin + L0)*0.04 + vec3(0.0, 0.0003, 0.00075))*uSkyGain, vec3(600.0));
+  return applyClouds(res, dir);
 }
 // horizon-band average, used as a cheap "blurred" reflection for rough water
 vec3 skyRough(vec3 dir, float r){

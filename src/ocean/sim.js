@@ -263,13 +263,32 @@ const probeBuf = new Uint8Array(4);
 
 for (let c = 0; c < CASC; c++) probePass.u['uD' + c].value = resRT[c].textures[0];
 
+/* async height probe: renders the 1×1 probe now, reads it back without
+   stalling the pipeline; the latest completed value is returned.
+   Falls back to the sync path if async readback is unavailable. */
+let probeValue = 0, probePending = false;
+const hasAsync = typeof renderer.readRenderTargetPixelsAsync === 'function';
+
 export function probeHeight(x, z){
   probePass.u.uPos.value.set(x, z);
   probePass.to(probeRT);
+  if (hasAsync){
+    if (!probePending){
+      probePending = true;
+      renderer.readRenderTargetPixelsAsync(probeRT, 0, 0, 1, 1, probeBuf)
+        .then(() => {
+          probeValue = ((probeBuf[0] * 256 + probeBuf[1]) / 65535.0) * 80.0 - 40.0;
+          probePending = false;
+        })
+        .catch(() => { probePending = false; });
+    }
+    return probeValue;
+  }
   try {
     renderer.readRenderTargetPixels(probeRT, 0, 0, 1, 1, probeBuf);
-    return ((probeBuf[0] * 256 + probeBuf[1]) / 65535.0) * 80.0 - 40.0;
-  } catch (e){ return 0; }
+    probeValue = ((probeBuf[0] * 256 + probeBuf[1]) / 65535.0) * 80.0 - 40.0;
+  } catch (e){ /* keep previous */ }
+  return probeValue;
 }
 
 /* ── drive the whole simulation for one frame ────────────────────────── */
