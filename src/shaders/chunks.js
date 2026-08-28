@@ -86,6 +86,17 @@ float hgPhase(float c, float g){
   float g2 = g*g;
   return (1.0/(4.0*PI))*((1.0-g2)/pow(max(1.0 - 2.0*g*c + g2, 1e-4), 1.5));
 }
+/* direct solar disc visibility:
+   - dips with the sun through the refraction band (gone below ~-0.6°)
+   - clipped by the sea horizon: directions below dir.y≈0 are ocean,
+     so the disc physically sets INTO the water instead of shining
+     through fog or the Snell window */
+float sunDiscVis(vec3 dir){
+  float up = sat((uSunDir.y + 0.010)/0.045);
+  up = up*up*(3.0 - 2.0*up);
+  float horizon = smoothstep(-0.0015, 0.0025, dir.y);
+  return up*horizon;
+}
 /* cheap analytic gradient tuned to roughly match Preetham at mid elevations */
 vec3 skySimple(vec3 dir){
   float h = sat(dir.y*0.5 + 0.5);
@@ -93,7 +104,7 @@ vec3 skySimple(vec3 dir){
   vec3 c = mix(horizon, zenith, pow(h, 0.55));
   float sunAmt = pow(sat(dot(dir, uSunDir)), 8.0);
   c += vec3(1.0, 0.75, 0.45)*sunAmt*0.55;
-  c += vec3(40.0)*smoothstep(SUN_COS, SUN_COS + 0.00006, dot(dir, uSunDir));
+  c += vec3(40.0)*smoothstep(SUN_COS, SUN_COS + 0.00006, dot(dir, uSunDir))*sunDiscVis(dir);
   return applyClouds(c*uSkyGain*sat(uSunDir.y*3.0 + 0.25), dir);
 }
 vec3 skyRadiance(vec3 dir){
@@ -111,7 +122,7 @@ vec3 skyRadiance(vec3 dir){
              pow(uSunE*((bR+bM)/tot)*Fex, vec3(0.5)),
              sat(pow(1.0 - dot(up, uSunDir), 5.0)));
   vec3 L0 = 0.1*Fex;
-  L0 += (uSunE*19000.0*Fex) * smoothstep(SUN_COS, SUN_COS + 0.000018, ct);
+  L0 += (uSunE*19000.0*Fex) * smoothstep(SUN_COS, SUN_COS + 0.000018, ct)*sunDiscVis(dir);
   vec3 res = min(((Lin + L0)*0.04 + vec3(0.0, 0.0003, 0.00075))*uSkyGain, vec3(600.0));
   return applyClouds(res, dir);
 }
