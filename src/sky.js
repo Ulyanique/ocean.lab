@@ -2,7 +2,8 @@
    SUN / SKY — Preetham analytic model, CPU-side derived uniforms + dome
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { P } from './config.js';
+import { P, ASTRO } from './config.js';
+import { astroNow } from './astro.js';
 import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
 
 export const SUN = {
@@ -20,6 +21,12 @@ const MIE_CONST = 1.8399918514433978e14;
 const SIMPLE_RAYLEIGH = [0.0005 / 94, 0.0005 / 40, 0.0005 / 18];
 
 export function updateSun(){
+  /* real ephemeris drives the sliders when ASTRO is on */
+  if (ASTRO.enabled){
+    P.sunElev = astroNow.sunEl;
+    P.sunAzim = astroNow.sunAz;
+    P.moonPhase = astroNow.moonPhase;
+  }
   const el = P.sunElev * Math.PI / 180, az = P.sunAzim * Math.PI / 180;
   SUN.dir.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).normalize();
 
@@ -48,13 +55,22 @@ export function updateSun(){
   const tw = Math.min(1, Math.max(0, (-P.sunElev - 0.5) / 8.0));   // 0 at -0.5°, 1 at -8.5°
   SUN.night = tw * tw * (3 - 2 * tw) * P.nightAmount;
 
-  /* moon opposite the sun in azimuth, elevation rises as the sun sets */
-  const mEl = Math.max(0.12, Math.min(1.1, (-el) * 0.9 + 0.35));
-  const mAz = az + Math.PI;
-  SUN.moonDir.set(Math.cos(mEl) * Math.cos(mAz), Math.sin(mEl), Math.cos(mEl) * Math.sin(mAz)).normalize();
+  if (ASTRO.enabled){
+    /* real ephemeris: the moon is where it actually is */
+    const mEl = astroNow.moonEl * Math.PI / 180, mAz = astroNow.moonAz * Math.PI / 180;
+    SUN.moonDir.set(Math.cos(mEl) * Math.cos(mAz), Math.sin(mEl), Math.cos(mEl) * Math.sin(mAz)).normalize();
+  } else {
+    /* stylised: moon opposite the sun, rises as the sun sets */
+    const mEl = Math.max(0.12, Math.min(1.1, (-el) * 0.9 + 0.35));
+    const mAz = az + Math.PI;
+    SUN.moonDir.set(Math.cos(mEl) * Math.cos(mAz), Math.sin(mEl), Math.cos(mEl) * Math.sin(mAz)).normalize();
+  }
 
-  /* moonlight: cool dim directional light, scaled by phase and night */
-  const moonI = 0.045 * P.moonPhase * SUN.night * P.sunPower;
+  /* moonlight: cool dim directional light, scaled by phase and night;
+     zero when the moon itself is below the horizon */
+  const phase = ASTRO.enabled ? astroNow.moonPhase : P.moonPhase;
+  const moonUp = Math.max(0, Math.min(1, (SUN.moonDir.y + 0.02) * 12));
+  const moonI = 0.045 * phase * SUN.night * P.sunPower * moonUp;
   SUN.moonColor.set(0.62 * moonI, 0.74 * moonI, 1.0 * moonI);
 
   /* while night rules, the shading "sun" becomes the moon */

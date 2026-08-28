@@ -68,6 +68,16 @@ export const Q = {
   anisotropy: 1
 };
 
+/* ── ASTRO : real celestial mechanics (sun + moon from lat/lon/time) ── */
+export const ASTRO = {
+  enabled: false,        // on → sunElev/sunAzim/moonPhase are computed, not sliders
+  lat: 35.23,            // observer latitude, °N
+  lon: -80.84,           // observer longitude, °E (negative = west)
+  dateISO: new Date().toISOString().slice(0, 10),
+  timeH: 12.0,           // local solar time, hours 0..24
+  speed: 0               // time-lapse: simulated seconds per real second
+};
+
 /* ── C : camera behaviour ────────────────────────────────────────────── */
 export const C = {
   mode: 'fly',            // 'fly' | 'orbit'

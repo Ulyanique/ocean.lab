@@ -4,12 +4,13 @@
    GPU passes entirely.  Quality knobs are hot-swappable.
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { P, F, Q, C, N, CASC, ISL as ISLREF } from './config.js';
+import { P, F, Q, C, N, CASC, ISL as ISLREF, ASTRO } from './config.js';
 import {
   renderer, camera, viewSize, updateCamera, setSplashHandler, hotkeys, ctl,
   step, bootDone, colorRT
 } from './gfx.js';
 import { refreshSkyUniforms, skyMat, skyMesh, SUN } from './sky.js';
+import { updateAstro } from './astro.js';
 import { terrainMat, terrainMesh, rebuildTerrain } from './terrain.js';
 import { buoyMeshes } from './buoys.js';
 import { simulate, resRT, foamRT, clearFoam, probeHeight } from './ocean/sim.js';
@@ -17,7 +18,7 @@ import * as SIM from './ocean/sim.js';
 import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './ocean/ripples.js';
 import { oceanU, oceanMat, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
 import { blitPass, brightPass, downPass, upPass, raysPrePass, raysBlurPass, finalPass } from './post.js';
-import { buildUI, refreshUI } from './ui.js';
+import { buildUI, refreshUI, refreshAstroUI } from './ui.js';
 
 /* ── static uniform wiring ───────────────────────────────────────────── */
 for (let c = 0; c < CASC; c++){
@@ -170,7 +171,7 @@ function saveSettings(){
     localStorage.setItem(LS_KEY, JSON.stringify({ P, F, Q, C: {
       mode: C.mode, fov: C.fov, sensitivity: C.sensitivity, inertia: C.inertia,
       invertY: C.invertY, speed: C.speed, boost: C.boost, collide: C.collide
-    }, ISL: { ...ISLREF } }));
+    }, ISL: { ...ISLREF }, ASTRO: { ...ASTRO } }));
   } catch (e) { /* private mode etc. */ }
 }
 function loadSettings(){
@@ -182,6 +183,7 @@ function loadSettings(){
     if (s.Q) Object.assign(Q, s.Q);
     if (s.C) Object.assign(C, s.C);
     if (s.ISL) Object.assign(ISLREF, s.ISL);
+    if (s.ASTRO) Object.assign(ASTRO, s.ASTRO);
     return true;
   } catch (e) { return false; }
 }
@@ -228,6 +230,7 @@ function loop(now){
   if (running) simTime += dt * P.timeScale;
 
   updateCamera(dt, waterY);
+  if (updateAstro(dt)) refreshAstroUI();
   syncUniforms(simTime);
 
   /* ---- ocean simulation (throttleable via Q.simRate) ---- */

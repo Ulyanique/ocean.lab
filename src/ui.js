@@ -2,12 +2,17 @@
    UI — минималистичная панель: всё скрыто за «☰», картинку не закрывает.
    Группы: пресеты, компоненты (вкл/выкл), качество, камера, физика, свет.
    ══════════════════════════════════════════════════════════════════════ */
-import { P, F, Q, C, ISL, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
+import { P, F, Q, C, ISL, ASTRO, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
+import { astroNow } from './astro.js';
 import { markDirty } from './ocean/sim.js';
 
 const uiRoot = document.getElementById('ui');
 const REFRESH = [];
 export function refreshUI(){ REFRESH.forEach(f => f()); }
+
+/* live astro readout — bound inside buildUI, callable from the main loop */
+let refreshAstroUI_impl = () => {};
+export function refreshAstroUI(){ refreshAstroUI_impl(); }
 
 function group(title, build, closed){
   const g = document.createElement('div'); g.className = 'grp' + (closed ? ' closed' : '');
@@ -197,6 +202,28 @@ export function buildUI(hooks){
     slider(b, P, 'shoreWidth', 'Прибойная полоса', 0.2, 12, 0.1, ' м', { dig: 1 });
   }, true);
 
+  let astroOut = null, astroDateInp = null;
+  group('Небесная механика', b => {
+    check(b, ASTRO, 'enabled', 'Реальные эфемериды', () => refreshUI());
+    slider(b, ASTRO, 'lat', 'Широта', -89, 89, 0.1, '°', { dig: 1 });
+    slider(b, ASTRO, 'lon', 'Долгота', -180, 180, 0.1, '°', { dig: 1 });
+    /* date input */
+    const r = document.createElement('div'); r.className = 'row';
+    const l = document.createElement('label'); l.textContent = 'Дата';
+    astroDateInp = document.createElement('input');
+    astroDateInp.type = 'date'; astroDateInp.value = ASTRO.dateISO;
+    astroDateInp.style.cssText = 'background:#0c141b;color:var(--txt);border:1px solid var(--line);border-radius:4px;padding:2px 4px;font:inherit;font-size:11px';
+    astroDateInp.addEventListener('change', () => { ASTRO.dateISO = astroDateInp.value; if (anyChange) anyChange(); });
+    r.appendChild(l); r.appendChild(astroDateInp); b.appendChild(r);
+    slider(b, ASTRO, 'timeH', 'Время (местное)', 0, 24, 0.05, ' ч', { dig: 2 });
+    slider(b, ASTRO, 'speed', 'Ускорение времени', 0, 3600, 10, '×', { dig: 0 });
+    astroOut = document.createElement('div'); astroOut.className = 'note';
+    b.appendChild(astroOut);
+    const n2 = document.createElement('div'); n2.className = 'note';
+    n2.textContent = 'вкл → высота/азимут солнца и фаза луны считаются по Меёсу';
+    b.appendChild(n2);
+  }, true);
+
   group('Солнце и небо', b => {
     slider(b, P, 'sunElev', 'Высота солнца', -15, 89, 0.1, '°', { dig: 1 });
     slider(b, P, 'sunAzim', 'Азимут', 0, 360, 1, '°', { dig: 0 });
@@ -229,6 +256,21 @@ export function buildUI(hooks){
     slider(b, P, 'glitter', 'Глиттер', 0, 3, 0.01, '');
     check(b, P, 'wire', 'Каркас');
   }, true);
+
+  /* live readout for the astro group (called from main each frame) */
+  let astroTick = 0;
+  refreshAstroUI_impl = () => {
+    if (!astroOut || (astroTick++ % 30) !== 0) return;
+    const d = astroNow.date;
+    const hh = String(Math.floor(ASTRO.timeH)).padStart(2, '0');
+    const mm = String(Math.floor((ASTRO.timeH % 1) * 60)).padStart(2, '0');
+    astroOut.textContent =
+      `${d.toISOString().slice(0, 10)} ${hh}:${mm} · ` +
+      `солнце ${astroNow.sunEl.toFixed(1)}°/${astroNow.sunAz.toFixed(0)}° · ` +
+      `луна ${astroNow.moonEl.toFixed(1)}°/${astroNow.moonAz.toFixed(0)}° · ` +
+      `фаза ${(astroNow.moonPhase * 100).toFixed(0)}%`;
+    if (ASTRO.speed > 0 && astroDateInp) astroDateInp.value = ASTRO.dateISO;
+  };
 
   group('Сервис', b => {
     buttonRow(b, 'Скриншот (F2)', onScreenshot);

@@ -237,14 +237,18 @@ void main(){
   /* ---- sun specular (GGX, widened by solar disc) --------------------- */
   vec3 spec = vec3(0.0);
   if (uGlitter > 0.001){
-    float a  = max(rough, 0.013) + 0.0047; a *= a;
+    /* under moonlight widen the lobe and clamp the energy: with a razor
+       roughness single facets flash like sparks and bloom blows them up */
+    float aF = 0.013 + uNight*0.045;
+    float a  = max(rough, aF) + 0.0047; a *= a;
     vec3  H  = normalize(uSunDir + V);
     float nh = sat(dot(N, H)), nv = max(dot(N, V), 1e-3), nl = sat(dot(N, uSunDir));
     float D  = a*a/(PI*pow(nh*nh*(a*a - 1.0) + 1.0, 2.0));
     float kk = a*0.5;
     float G  = (nv/(nv*(1.0-kk)+kk))*(nl/(nl*(1.0-kk)+kk));
     float Fs = 0.02 + 0.98*pow(1.0 - sat(dot(H, V)), 5.0);
-    spec = min(uSunColor*(D*G*Fs)/(4.0*nv)*uGlitter, vec3(600.0));
+    spec = min(uSunColor*(D*G*Fs)/(4.0*nv)*uGlitter,
+               vec3(600.0)*mix(1.0, 0.02, uNight));
   }
 
   /* ---- composite ----------------------------------------------------- */
