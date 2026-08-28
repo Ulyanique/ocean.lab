@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { P, F, ASTRO } from './config.js';
 import { astroNow, starMatrix, planetPositions, astroDate } from './astro.js';
-import { buildStarTexture, buildBrightStars } from './stars.js';
+import { buildStarLUT } from './stars.js';
 import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
 
 export const SUN = {
@@ -92,17 +92,15 @@ export function updateSun(){
 }
 updateSun();
 
-const _bright = buildBrightStars(THREE);
+const _starLUT = buildStarLUT();
 export const SKY_U = {
   uSunDir:{ value: SUN.dir }, uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
   uSunE:{ value: SUN.E }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
   uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
   uMoonDir:{ value: SUN.moonDir }, uNight:{ value: 0 }, uMoonPhase:{ value: 1 },
   uStarRot:{ value: new THREE.Matrix3() }, uSunTrue:{ value: SUN.trueDir },
-  uStars:{ value: buildStarTexture() },
+  uStarIdx:{ value: _starLUT.idxTex }, uStarList:{ value: _starLUT.listTex },
   uPlanets:{ value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
-  uBrightStars:{ value: _bright.dirs },
-  uBrightCol:{ value: _bright.cols },
   uStarsCat:{ value: 1 }, uStarsProc:{ value: 0 }
 };
 const _sm = new Float64Array(9);
@@ -117,8 +115,8 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
   SKY_U.uCloudTime.value = t;
   SKY_U.uNight.value = SUN.night;
   SKY_U.uMoonPhase.value = P.moonPhase;
-  SKY_U.uStarsCat.value = F.starsCat ? 1 : 0;
-  SKY_U.uStarsProc.value = F.starsProc ? 1 : 0;
+  SKY_U.uStarsCat.value = F.starsCat ? P.starsCatGain : 0;
+  SKY_U.uStarsProc.value = F.starsProc ? P.starsProcGain : 0;
   /* celestial orientation: stars wheel with sidereal time */
   const m = starMatrix(_sm);
   SKY_U.uStarRot.value.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);

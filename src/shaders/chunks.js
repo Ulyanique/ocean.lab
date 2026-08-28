@@ -48,12 +48,11 @@ uniform float uNight;          // 0 day … 1 deep night (crossfade factor)
 uniform float uMoonPhase;      // 0 new … 1 full
 uniform mat3  uStarRot;        // world (horizon) → celestial (equatorial) frame
 uniform vec3  uSunTrue;        // real sun direction (uSunDir crossfades to moon)
-uniform sampler2D uStars;      // equirect (ra,dec) HDR star map, A = brightness rank
+uniform sampler2D uStarIdx;    // 128×64 cell grid: R = start, G = count
+uniform sampler2D uStarList;   // packed stars: 2 texels each (dir+flux, col+rank)
 uniform vec4  uPlanets[4];     // xyz = world dir, w = linear flux (0 = hidden)
-uniform vec4  uBrightStars[50];// xyz = CELESTIAL dir, w = linear flux (V<=2 stars)
-uniform vec4  uBrightCol[50];  // rgb = colour, w = brightness rank
-uniform float uStarsCat;       // 1 → catalog stars (texture + bright analytic)
-uniform float uStarsProc;      // 1 → procedural star layer
+uniform float uStarsCat;       // catalog star brightness (0 = off)
+uniform float uStarsProc;      // procedural star brightness (0 = off)
 const float RAY_ZENITH = 8.4e3;
 const float MIE_ZENITH = 1.25e3;
 const float SUN_COS    = 0.9999566769464484;
@@ -133,31 +132,31 @@ vec3 nightSky(vec3 dir){
   vec3 cd = uStarRot*dir;
 
   vec3 res = vec3(0.0);
-  if (uStarsCat > 0.5){
-    /* REAL stars, Yale catalog. Faint ones (V>2) come from the equirect
-       (ra,dec) HDR map; cd is already equatorial so constellations are
-       true and wheel with sidereal time. A = rank for dusk order.
-       cd components: x = ra-0 axis, y = ra-90 axis, z = celestial pole */
-    float ra  = atan(cd.y, cd.x)/(2.0*PI); ra = fract(ra + 1.0);
+  if (uStarsCat > 0.001){
+    /* REAL stars, fully procedural: look up the (ra,dec) cell for this
+       view ray and draw every catalog star in it as an analytic
+       gaussian point — round at any zoom, true position/colour/flux.
+       cd: x = ra-0 axis, y = ra-90 axis, z = celestial pole */
+    float ra  = fract(atan(cd.y, cd.x)/(2.0*PI) + 1.0);
     float dec = asin(clamp(cd.z, -1.0, 1.0))/PI + 0.5;
-    vec4 sm = texture(uStars, vec2(ra, dec));
-    /* rank gate: brightest (rank→1) appear first as darkness grows */
-    float gate = smoothstep((1.0 - sm.a)*0.72, (1.0 - sm.a)*0.72 + 0.24, nl);
-    res += sm.rgb*gate*30.0;
-    /* the ~50 brightest (V<=2): analytic round points — at texture
-       resolution they collapse into blocky blobs, so draw them like
-       the planets instead, in the celestial frame */
-    for (int i = 0; i < 50; i++){
-      float fl = uBrightStars[i].w;
-      float c = dot(cd, uBrightStars[i].xyz);
+    vec2 cell = texelFetch(uStarIdx,
+      ivec2(int(ra*128.0)%128, min(int(dec*64.0), 63)), 0).rg;
+    int start = int(cell.r), count = int(cell.g);
+    for (int i = 0; i < 32; i++){
+      if (i >= count) break;
+      int o = (start + i)*2;
+      vec4 s0 = texelFetch(uStarList, ivec2(o%2048,     o/2048), 0);
+      vec4 s1 = texelFetch(uStarList, ivec2((o + 1)%2048, (o + 1)/2048), 0);
+      float c = dot(cd, s0.xyz);
       float d2 = max(1.0 - c*c, 0.0);
-      float pt = exp(-d2*4.0e6);                     // sharp round core
-      float g2 = smoothstep((1.0 - uBrightCol[i].w)*0.72,
-                            (1.0 - uBrightCol[i].w)*0.72 + 0.24, nl);
-      res += uBrightCol[i].rgb*pt*fl*40.0*g2;
+      float pt = exp(-d2*4.0e6);                     // ~0.05° round core
+      if (pt < 0.001) continue;
+      /* dusk gate by rank: brightest appear first */
+      float g = smoothstep((1.0 - s1.a)*0.72, (1.0 - s1.a)*0.72 + 0.24, nl);
+      res += s1.rgb*pt*s0.w*40.0*g*uStarsCat;
     }
   }
-  if (uStarsProc > 0.5){
+  if (uStarsProc > 0.001){
     /* procedural layer: hashed points + faint dust, celestial frame */
     vec3 sd = cd*340.0;
     vec3 cell = floor(sd);
@@ -167,9 +166,9 @@ vec3 nightSky(vec3 dir){
     float mag = 0.4 + 0.6*shash3(cell + 7.31);
     star *= smoothstep((1.0 - mag)*0.75, (1.0 - mag)*0.75 + 0.22, nl);
     vec3 scol = mix(vec3(0.75, 0.82, 1.0), vec3(1.0, 0.92, 0.78), shash3(cell + 3.7));
-    res += scol*star*mag*2.2;
+    res += scol*star*mag*2.2*uStarsProc;
     float dust = smoothstep(0.962, 1.0, shash3(floor(cd*900.0)))*0.22;
-    res += vec3(0.8, 0.85, 1.0)*dust*smoothstep(0.55, 0.95, nl);
+    res += vec3(0.8, 0.85, 1.0)*dust*smoothstep(0.55, 0.95, nl)*uStarsProc;
   }
   /* planets: painted as bright points at their ephemeris positions */
   for (int i = 0; i < 4; i++){

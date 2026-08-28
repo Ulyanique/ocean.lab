@@ -1,13 +1,23 @@
 /* ══════════════════════════════════════════════════════════════════════
-   STARS — bakes the Yale Bright Star Catalog (1630 stars to V 5.0) into
-   an HDR equirectangular texture in equatorial coordinates.
-   R,G,B = linear flux · blackbody colour from the catalog temperature;
-   A     = "rank" (brightness class) used for the twilight fade-in order.
-   The shader samples it through uStarRot, so the real sky wheels around
-   the celestial pole with sidereal time.
+   STARS — Yale Bright Star Catalog rendered PROCEDURALLY.
+   No baked sky image: the catalog (1630 stars to V 5.0) is binned into
+   a 128×64 (ra,dec) cell grid packed into two small data textures:
+     uStarIdx  128×64  RG = [start, count] into the list
+     uStarList 2048×N  two texels per star:
+                        texel0 = (x,y,z celestial dir, linear flux)
+                        texel1 = (r,g,b colour,        brightness rank)
+   The shader looks up the cell for its view direction and draws each
+   star in it as an analytic gaussian point — perfectly round at any
+   zoom, real position, magnitude and blackbody colour.
+   Stars are duplicated into neighbour cells when their visible radius
+   crosses the border, so one lookup per pixel suffices.
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { STARS, STAR_COUNT } from './data/stars.js';
+
+export const CELLS_X = 128, CELLS_Y = 64, LIST_W = 2048;
+const PAD_DEG = 0.2;               // star visual radius safety margin
+const MAX_PER_CELL = 32;           // shader loop cap (brightest kept)
 
 /* blackbody temperature → normalized linear RGB (Tanner Helland fit) */
 function kelvinToRGB(k){
@@ -23,85 +33,65 @@ function kelvinToRGB(k){
   return [r / m, g / m, b / m];
 }
 
-/* stars brighter than this are drawn analytically in the shader —
-   at texture resolution they collapse into blocky blobs */
-export const BRIGHT_V_LIMIT = 2.0;
-
-/* the 50 brightest stars as celestial-frame unit vectors + colour.
-   Returns { dirs: Vector4[50] (xyz dir, w flux), cols: Vector4[50]
-   (rgb colour, w rank) } ready to upload as uniforms. */
-export function buildBrightStars(THREE_NS){
-  const dirs = [], cols = [];
+export function buildStarLUT(){
   const D2R = Math.PI / 180;
-  for (let i = 0; i < STAR_COUNT && dirs.length < 50; i++){
-    const ra = STARS[i * 4] * D2R, dec = STARS[i * 4 + 1] * D2R;
-    const V = STARS[i * 4 + 2], K = STARS[i * 4 + 3];
-    if (V > BRIGHT_V_LIMIT) continue;            // catalog is V-sorted, but be safe
-    const [cr, cg, cb] = kelvinToRGB(K);
-    const rank = Math.min(1, Math.max(0, (5.5 - V) / 7.0));
-    dirs.push(new THREE_NS.Vector4(
-      Math.cos(dec) * Math.cos(ra),              // celestial x (ra 0)
-      Math.cos(dec) * Math.sin(ra),              // celestial y (ra 90)
-      Math.sin(dec),                             // celestial z (pole)
-      Math.pow(10, -0.4 * V) * 3.0));
-    cols.push(new THREE_NS.Vector4(cr, cg, cb, rank));
-  }
-  while (dirs.length < 50){                      // pad (flux 0 → skipped)
-    dirs.push(new THREE_NS.Vector4(0, 0, 1, 0));
-    cols.push(new THREE_NS.Vector4(0, 0, 0, 0));
-  }
-  return { dirs, cols };
-}
+  /* per-cell star lists */
+  const cells = new Array(CELLS_X * CELLS_Y);
+  for (let i = 0; i < cells.length; i++) cells[i] = [];
 
-export function buildStarTexture(W = 2048, H = 1024){
-  const acc = new Float32Array(W * H * 4);
-  const D2R = Math.PI / 180;
   for (let i = 0; i < STAR_COUNT; i++){
-    const ra = STARS[i * 4], dec = STARS[i * 4 + 1], V = STARS[i * 4 + 2], K = STARS[i * 4 + 3];
-    if (V <= BRIGHT_V_LIMIT) continue;           // drawn analytically instead
-    const L = Math.pow(10, -0.4 * V) * 3.0;              // linear flux, V0 anchor
-    const [cr, cg, cb] = kelvinToRGB(K);
-    const rank = Math.min(1, Math.max(0, (5.5 - V) / 7.0));
-    const fx = ra / 360 * W, fy = (dec + 90) / 180 * H;
-    /* longitude compression near the poles → widen the splat in x */
-    const cosD = Math.max(0.03, Math.cos(dec * D2R));
-    const sx = 0.85 / cosD, sy = 0.85;
-    const rx = Math.min(48, Math.ceil(sx * 3)), ry = 3;
-    const x0 = Math.round(fx), y0 = Math.round(fy);
-    /* normalized gaussian splat — total flux independent of position */
-    let wsum = 0;
-    for (let dy = -ry; dy <= ry; dy++)
-      for (let dx = -rx; dx <= rx; dx++){
-        const gx = (x0 + dx - fx) / sx, gy = (y0 + dy - fy) / sy;
-        wsum += Math.exp(-0.5 * (gx * gx + gy * gy));
+    const raD = STARS[i * 4], decD = STARS[i * 4 + 1];
+    const V = STARS[i * 4 + 2], K = STARS[i * 4 + 3];
+    const ra = raD * D2R, dec = decD * D2R;
+    const star = {
+      x: Math.cos(dec) * Math.cos(ra),          // celestial x (ra 0)
+      y: Math.cos(dec) * Math.sin(ra),          // celestial y (ra 90)
+      z: Math.sin(dec),                         // celestial z (pole)
+      flux: Math.pow(10, -0.4 * V) * 3.0,
+      col: kelvinToRGB(K),
+      rank: Math.min(1, Math.max(0, (5.5 - V) / 7.0)),
+      V
+    };
+    /* bin into every cell the padded footprint touches (ra wraps) */
+    const padDec = PAD_DEG, padRa = PAD_DEG / Math.max(0.05, Math.cos(dec));
+    const y0 = Math.max(0, Math.floor((decD - padDec + 90) / 180 * CELLS_Y));
+    const y1 = Math.min(CELLS_Y - 1, Math.floor((decD + padDec + 90) / 180 * CELLS_Y));
+    const x0 = Math.floor((raD - padRa) / 360 * CELLS_X);
+    const x1 = Math.floor((raD + padRa) / 360 * CELLS_X);
+    for (let cy = y0; cy <= y1; cy++)
+      for (let cx = x0; cx <= x1; cx++){
+        const wx = ((cx % CELLS_X) + CELLS_X) % CELLS_X;
+        cells[cy * CELLS_X + wx].push(star);
       }
-    const inv = 1 / Math.max(wsum, 1e-6);
-    for (let dy = -ry; dy <= ry; dy++){
-      const py = y0 + dy;
-      if (py < 0 || py >= H) continue;
-      for (let dx = -rx; dx <= rx; dx++){
-        const px = ((x0 + dx) % W + W) % W;              // ra wraps
-        const gx = (x0 + dx - fx) / sx, gy = (py - fy) / sy;
-        const w = Math.exp(-0.5 * (gx * gx + gy * gy)) * inv;
-        if (w < 1e-4) continue;
-        const idx = (py * W + px) * 4;
-        const f = L * w * 5.0;
-        acc[idx]     += cr * f;
-        acc[idx + 1] += cg * f;
-        acc[idx + 2] += cb * f;
-        if (w * wsum > 0.25 && rank > acc[idx + 3]) acc[idx + 3] = rank;
-      }
-    }
   }
-  /* to half float (linear-filterable everywhere, half the VRAM) */
-  const half = new Uint16Array(W * H * 4);
-  for (let i = 0; i < acc.length; i++) half[i] = THREE.DataUtils.toHalfFloat(acc[i]);
-  const tex = new THREE.DataTexture(half, W, H, THREE.RGBAFormat, THREE.HalfFloatType);
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearFilter;
-  tex.wrapS = THREE.RepeatWrapping;                      // ra is periodic
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  return tex;
+
+  /* flatten: brightest first inside each cell, cap at MAX_PER_CELL */
+  const idx = new Float32Array(CELLS_X * CELLS_Y * 4);
+  const list = [];
+  for (let c = 0; c < cells.length; c++){
+    const arr = cells[c];
+    arr.sort((a, b) => a.V - b.V);
+    const n = Math.min(arr.length, MAX_PER_CELL);
+    idx[c * 4] = list.length;
+    idx[c * 4 + 1] = n;
+    for (let i = 0; i < n; i++) list.push(arr[i]);
+  }
+
+  /* pack the list: 2 texels per star */
+  const H = Math.max(1, Math.ceil(list.length * 2 / LIST_W));
+  const data = new Float32Array(LIST_W * H * 4);
+  for (let i = 0; i < list.length; i++){
+    const s = list[i], o = i * 8;
+    data[o] = s.x; data[o + 1] = s.y; data[o + 2] = s.z; data[o + 3] = s.flux;
+    data[o + 4] = s.col[0]; data[o + 5] = s.col[1]; data[o + 6] = s.col[2]; data[o + 7] = s.rank;
+  }
+
+  const mk = (arr, w, h) => {
+    const t = new THREE.DataTexture(arr, w, h, THREE.RGBAFormat, THREE.FloatType);
+    t.magFilter = t.minFilter = THREE.NearestFilter;
+    t.generateMipmaps = false;
+    t.needsUpdate = true;
+    return t;
+  };
+  return { idxTex: mk(idx, CELLS_X, CELLS_Y), listTex: mk(data, LIST_W, H) };
 }

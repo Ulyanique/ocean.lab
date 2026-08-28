@@ -123,7 +123,9 @@ export function buildUI(hooks){
     check(b, F, 'buoys',      'Буи', onIslandChange);
     check(b, F, 'sky',        'Аналитическое небо');
     check(b, F, 'starsCat',   'Звёзды: каталог (Йель)');
+    slider(b, P, 'starsCatGain', '— яркость каталога', 0, 3, 0.05, '×');
     check(b, F, 'starsProc',  'Звёзды: процедурные');
+    slider(b, P, 'starsProcGain', '— яркость процедурных', 0, 3, 0.05, '×');
     check(b, F, 'ssr',        'Отражения (SSR)');
     check(b, F, 'refraction', 'Рефракция');
     check(b, F, 'sss',        'Подповерхностное рассеяние');
