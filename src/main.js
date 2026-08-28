@@ -149,10 +149,11 @@ float spectralEnergy(float k, vec2 direction, vec2 wind) {
   return phillips * (1.0 + 1.45 * peak);
 }
 
-void oceanSample(vec2 point, out float height, out vec2 gradient, out vec2 lateral) {
+void oceanSample(vec2 point, out float height, out vec2 gradient, out vec2 lateral, out vec3 gerstnerNormal) {
   height = 0.0;
   gradient = vec2(0.0);
   lateral = vec2(0.0);
+  gerstnerNormal = vec3(0.0);
 
   vec2 wind = headingDirection(uWindDirection);
   float windScale = mix(0.72, 1.52, clamp(uWindSpeed / 22.0, 0.0, 1.0));
@@ -180,6 +181,21 @@ void oceanSample(vec2 point, out float height, out vec2 gradient, out vec2 later
     height += amplitude * cosine;
     gradient += -amplitude * k * sine * direction;
     lateral += direction * (amplitude * steepness * sine);
+
+    // Exact Gerstner tangents preserve the crest normal after horizontal
+    // displacement; this is more stable than deriving it from height alone.
+    float horizontalAmplitude = amplitude * steepness;
+    vec3 tangentX = vec3(
+      1.0 + horizontalAmplitude * k * direction.x * direction.x * cosine,
+      -amplitude * k * direction.x * sine,
+      horizontalAmplitude * k * direction.x * direction.y * cosine
+    );
+    vec3 tangentZ = vec3(
+      horizontalAmplitude * k * direction.x * direction.y * cosine,
+      -amplitude * k * direction.y * sine,
+      1.0 + horizontalAmplitude * k * direction.y * direction.y * cosine
+    );
+    gerstnerNormal += cross(tangentZ, tangentX);
   }
 
   // Capillary detail keeps the near field alive without adding geometry.
@@ -220,11 +236,13 @@ void main() {
   float height;
   vec2 gradient;
   vec2 lateral;
-  oceanSample(position.xy, height, gradient, lateral);
+  vec3 gerstnerNormal;
+  oceanSample(position.xy, height, gradient, lateral, gerstnerNormal);
 
   vec2 surfaceXZ = position.xy + lateral * uChoppiness;
   vec3 worldPosition = vec3(surfaceXZ.x, height, surfaceXZ.y);
-  vec3 localNormal = normalize(vec3(-gradient.x * 0.72, 1.0, -gradient.y * 0.72));
+  vec3 slopeNormal = normalize(vec3(-gradient.x * 0.72, 1.0, -gradient.y * 0.72));
+  vec3 localNormal = normalize(mix(normalize(gerstnerNormal), slopeNormal, 0.22));
 
   float slope = length(gradient);
   float crest = smoothstep(0.34, 1.18, slope);
@@ -233,7 +251,7 @@ void main() {
   vWorldPosition = worldPosition;
   vNormal = localNormal;
   vWaveHeight = height;
-  vFoam = clamp(crest * foamBreakup * uFoam, 0.0, 1.0);
+  vFoam = clamp(crest * foamBreakup, 0.0, 1.0);
   vViewDistance = distance(cameraPosition, worldPosition);
 
   gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPosition, 1.0);
@@ -421,7 +439,7 @@ const state = {
   direction: 315,
   swell: 1,
   choppiness: 0.72,
-  foam: 0.86,
+  foam: 0.78,
   mood: 0,
   running: true,
   simulationTime: 0,
@@ -444,6 +462,7 @@ const elements = {
   surfaceState: document.querySelector('#surface-state'),
   surfaceSubstate: document.querySelector('#surface-substate'),
   fpsValue: document.querySelector('#fps-value'),
+  seaHeight: document.querySelector('#sea-height'),
   clock: document.querySelector('#clock'),
 };
 
@@ -480,13 +499,15 @@ function syncUI() {
   oceanUniforms.uWindDirection.value = THREE.MathUtils.degToRad(state.direction);
   oceanUniforms.uSwell.value = state.swell;
   oceanUniforms.uChoppiness.value = state.choppiness;
+  oceanUniforms.uFoam.value = state.foam;
+  elements.seaHeight.textContent = (0.22 + state.windSpeed * 0.075 * state.swell).toFixed(2);
 }
 
 function setPreset(name) {
   const presets = {
-    open: { windSpeed: 13, direction: 315, swell: 1, choppiness: 0.72, mood: 0 },
-    storm: { windSpeed: 22.4, direction: 28, swell: 1.5, choppiness: 1.04, mood: 1 },
-    calm: { windSpeed: 5.6, direction: 248, swell: 0.68, choppiness: 0.3, mood: -1 },
+    open: { windSpeed: 13, direction: 315, swell: 1, choppiness: 0.72, foam: 0.78, mood: 0 },
+    storm: { windSpeed: 22.4, direction: 28, swell: 1.5, choppiness: 1.04, foam: 1.0, mood: 1 },
+    calm: { windSpeed: 5.6, direction: 248, swell: 0.68, choppiness: 0.3, foam: 0.25, mood: -1 },
   };
   Object.assign(state, presets[name]);
   document.querySelectorAll('.preset').forEach((button) => button.classList.toggle('active', button.dataset.preset === name));
