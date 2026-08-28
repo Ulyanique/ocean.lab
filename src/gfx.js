@@ -200,9 +200,20 @@ export function updateCamera(dt, waterY){
     const cy = Math.cos(ctl.sPitch), sy = Math.sin(ctl.sPitch);
     camera.position.set(
       ctl.orbitTarget.x + C.orbitDist * cy * Math.sin(ctl.sYaw),
-      Math.max(ctl.orbitTarget.y + C.orbitDist * -sy, waterY == null ? -1e9 : waterY - 200),
+      ctl.orbitTarget.y + C.orbitDist * -sy,
       ctl.orbitTarget.z + C.orbitDist * cy * Math.cos(ctl.sYaw)
     );
+    if (waterY != null){
+      /* soft near-surface band: crossing the waterline while orbiting used
+         to flicker the under/over state every wave; hold the camera just
+         outside the band unless it is clearly diving (target underwater) */
+      if (C.collide && ctl.orbitTarget.y > waterY - 0.5){
+        const minY = waterY + 0.55;
+        if (camera.position.y < minY && camera.position.y > waterY - 3.0)
+          camera.position.y += (minY - camera.position.y) * Math.min(1, dt * 8);
+      }
+      camera.position.y = Math.max(camera.position.y, waterY - 200);
+    }
     camera.lookAt(ctl.orbitTarget);
     /* WASD pans the orbit target on the horizontal plane */
     const k = ctl.keys;
