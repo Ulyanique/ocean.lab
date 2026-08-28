@@ -25,7 +25,11 @@ float wakeH(vec2 wp){
   if (aq > wedge + 6.0) return 0.0;
   float t   = clamp(q/max(wedge, 1e-3), -1.0, 1.0);
   float k0  = 9.81/max(uBoatU*uBoatU, 4.0);
-  float att = exp(-s*0.005)/(1.0 + s*0.012);
+  /* constant steepness: wave height scales with wavelength (∝ U²), so the
+     wedge reads identically at 3 m/s and at 14 m/s instead of vanishing
+     into millimetre ripples when the boat slows down */
+  float aScale = clamp(uBoatU*uBoatU/49.0, 0.25, 2.2);
+  float att = aScale*exp(-s*0.005)/(1.0 + s*0.012);
   /* transverse system */
   float trans = cos(k0*(s + 0.4*q*q/max(s, 6.0)))*sqrt(sat(1.0 - t*t));
   /* divergent system, peaked at the arms */
