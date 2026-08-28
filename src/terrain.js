@@ -263,7 +263,7 @@ void main(){
 
   vec3 sunL   = uSunColor;
   float ndl   = sat(dot(N, uSunDir));
-  vec3  amb   = skyRadiance(vec3(0.0,1.0,0.0))*0.9 + skyRadiance(normalize(N + vec3(0.0,0.6,0.0)))*0.4;
+  vec3  amb   = skyAmbient(vec3(0.0,1.0,0.0))*0.9 + skyAmbient(normalize(N + vec3(0.0,0.6,0.0)))*0.4;
   vec3  col   = alb*(sunL*ndl + amb*(0.45 + 0.55*sat(N.y)));
 
   if (vW.y < 0.0){

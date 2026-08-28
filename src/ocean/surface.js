@@ -177,7 +177,7 @@ void main(){
 
   /* ---- refraction, absorption, in-scattering ------------------------- */
   vec2 suv = gl_FragCoord.xy/uResolution;
-  vec3 inScat = uScatter*(uSunColor*0.30 + skyRadiance(vec3(0.0,1.0,0.0))*0.75);
+  vec3 inScat = uScatter*(uSunColor*0.30 + skyAmbient(vec3(0.0,1.0,0.0))*0.75);
   vec3 behind = vec3(0.0);
   vec3 refracted;
   if (uUseRefract > 0.5){
@@ -258,7 +258,7 @@ void main(){
   vec3 col = mix(refracted + sssCol, refl, Fr) + spec*(1.0 - foam*0.7);
 
   vec3 foamLit = uFoamColor*(uSunColor*(0.30 + 0.70*sat(dot(N, uSunDir)))
-               + skyRadiance(vec3(0.0,1.0,0.0))*1.25);
+               + skyAmbient(vec3(0.0,1.0,0.0))*1.25);
   col = mix(col, foamLit, foam);
 
   /* ---- seen from below: Snell's window + total internal reflection --- */
