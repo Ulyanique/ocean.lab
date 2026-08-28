@@ -48,6 +48,8 @@ uniform float uNight;          // 0 day … 1 deep night (crossfade factor)
 uniform float uMoonPhase;      // 0 new … 1 full
 uniform mat3  uStarRot;        // world (horizon) → celestial (equatorial) frame
 uniform vec3  uSunTrue;        // real sun direction (uSunDir crossfades to moon)
+uniform sampler2D uStars;      // equirect (ra,dec) HDR star map, A = brightness rank
+uniform vec4  uPlanets[4];     // xyz = world dir, w = linear flux (0 = hidden)
 const float RAY_ZENITH = 8.4e3;
 const float MIE_ZENITH = 1.25e3;
 const float SUN_COS    = 0.9999566769464484;
@@ -126,26 +128,36 @@ vec3 nightSky(vec3 dir){
      it wheels around the celestial pole with sidereal time */
   vec3 cd = uStarRot*dir;
 
-  /* stars: cell-hashed points, brightest ones surface first at dusk */
-  vec3 sd = cd*340.0;
-  vec3 cell = floor(sd);
-  float h = shash3(cell);
-  float star = smoothstep(0.985, 1.0, h);              // sparse bright ones
-  vec3 fp = fract(sd) - 0.5;
-  star *= smoothstep(0.42, 0.05, length(fp));          // round point profile
-  float mag = 0.4 + 0.6*shash3(cell + 7.31);           // magnitude variation
-  /* rank 0 = brightest → appears first as nl grows */
-  float rank = 1.0 - mag;
-  star *= smoothstep(rank*0.75, rank*0.75 + 0.22, nl);
-  vec3 scol = mix(vec3(0.75, 0.82, 1.0), vec3(1.0, 0.92, 0.78), shash3(cell + 3.7));
-  vec3 res = scol*star*mag*2.2;
-  /* faint dense field — only once twilight is well advanced */
-  float dust = smoothstep(0.962, 1.0, shash3(floor(cd*900.0)))*0.25;
-  res += vec3(0.8, 0.85, 1.0)*dust*smoothstep(0.5, 0.9, nl);
-  /* Milky Way: fixed to the celestial sphere too, last to appear */
-  vec3 mwN = normalize(vec3(0.45, 0.25, 0.86));        // band plane normal
+  /* REAL stars: Yale catalog baked into an equirect (ra,dec) HDR map.
+     cd is already equatorial, so constellations are true and wheel
+     with sidereal time. A channel = brightness rank for dusk order. */
+  /* cd components: x = ra-0 axis, y = ra-90 axis, z = celestial pole */
+  float ra  = atan(cd.y, cd.x)/(2.0*PI); ra = fract(ra + 1.0);
+  float dec = asin(clamp(cd.z, -1.0, 1.0))/PI + 0.5;
+  vec4 sm = texture(uStars, vec2(ra, dec));
+  /* rank gate: brightest (rank→1) appear first as local darkness grows */
+  float gate = smoothstep((1.0 - sm.a)*0.72, (1.0 - sm.a)*0.72 + 0.24, nl);
+  vec3 res = sm.rgb*gate*30.0;
+  /* faint procedural dust below catalog limit — deep night only */
+  float dust = smoothstep(0.962, 1.0, shash3(floor(cd*900.0)))*0.22;
+  res += vec3(0.8, 0.85, 1.0)*dust*smoothstep(0.55, 0.95, nl);
+  /* planets: painted as bright points at their ephemeris positions */
+  for (int i = 0; i < 4; i++){
+    float fl = uPlanets[i].w;
+    if (fl <= 0.0) continue;
+    float c = dot(dir, uPlanets[i].xyz);
+    float d2 = max(1.0 - c*c, 0.0);
+    float pt = exp(-d2*5.0e6);                         // ~0.05° core
+    res += vec3(1.0, 0.97, 0.90)*pt*fl*40.0*smoothstep(0.05, 0.35, nl);
+  }
+  /* Milky Way along the REAL galactic plane: normal = north galactic
+     pole (ra 192.86°, dec 27.13°) in equatorial coords; brightens
+     toward the galactic centre (ra 266.4°, dec -28.9°), last to appear */
+  vec3 mwN = vec3(-0.8677, -0.1979, 0.4560);
+  vec3 gc  = vec3(-0.0550, -0.8734, -0.4839);
   float band = exp(-pow(dot(cd, mwN)*3.4, 2.0));
-  float mw = band*(0.35 + 0.65*cfbm(cd.xz*6.0 + cd.y*4.0 + 13.7));
+  float bulge = 0.55 + 0.85*sat(dot(cd, gc));
+  float mw = band*bulge*(0.35 + 0.65*cfbm(cd.xy*6.0 + cd.z*4.0 + 13.7));
   res += vec3(0.36, 0.42, 0.60)*mw*0.16*smoothstep(0.6, 1.0, nl);
   /* horizon extinction — stars fade into the sea haze */
   res *= smoothstep(-0.02, 0.12, dir.y);

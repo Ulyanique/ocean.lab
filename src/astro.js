@@ -128,6 +128,73 @@ export function astroDate(){
   return new Date(base.getTime() + utcH * 3600000);
 }
 
+/* ── planets: Keplerian mean elements (Standish, JPL, 1800–2050 AD) ──
+   [a AU, e, I°, L°, ϖ°, Ω°] + per-century rates. Heliocentric position
+   of planet and Earth → geocentric ecliptic → equatorial → alt/az. */
+const PLANET_EL = {
+  earth:   [1.00000261, 0.01671123, -0.00001531, 100.46457166, 102.93768193, 0.0,
+            0.00000562, -0.00004392, -0.01294668, 35999.37244981, 0.32327364, 0.0],
+  venus:   [0.72333566, 0.00677672, 3.39467605, 181.97909950, 131.60246718, 76.67984255,
+            0.00000390, -0.00004107, -0.00078890, 58517.81538729, 0.00268329, -0.27769418],
+  mars:    [1.52371034, 0.09339410, 1.84969142, -4.55343205, -23.94362959, 49.55953891,
+            0.00001847, 0.00007882, -0.00813131, 19140.30268499, 0.44441088, -0.29257343],
+  jupiter: [5.20288700, 0.04838624, 1.30439695, 34.39644051, 14.72847983, 100.47390909,
+            -0.00011607, -0.00013253, -0.00183714, 3034.74612775, 0.21252668, 0.20469106],
+  saturn:  [9.53667594, 0.05386179, 2.48599187, 49.95424423, 92.59887831, 113.66242448,
+            -0.00125060, -0.00050991, 0.00193609, 1222.49362201, -0.41897216, -0.28867794]
+};
+/* absolute magnitudes + classical phase-angle terms (Meeus ch. 41):
+   V = M0 + 5·log10(r·d) + phase(α°) */
+const PLANET_MAG = {
+  venus:   { m0: -4.40, ph: a => 0.0009 * a + 0.000239 * a * a - 6.5e-7 * a * a * a },
+  mars:    { m0: -1.52, ph: a => 0.016 * a },
+  jupiter: { m0: -9.40, ph: a => 0.005 * a },
+  saturn:  { m0: -8.88, ph: a => 0.044 * a }   // rings ignored
+};
+
+function helio(el, T){
+  const a = el[0] + el[6] * T,  e = el[1] + el[7] * T,  I = (el[2] + el[8] * T) * RAD;
+  const L = el[3] + el[9] * T,  w = el[4] + el[10] * T, O = (el[5] + el[11] * T) * RAD;
+  const M = norm360(L - w) * RAD, om = (w - (el[5] + el[11] * T)) * RAD;
+  let E = M;                                    // Kepler solve
+  for (let i = 0; i < 6; i++) E = M + e * Math.sin(E);
+  const xp = a * (Math.cos(E) - e), yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
+  const co = Math.cos(om), so = Math.sin(om), cO = Math.cos(O), sO = Math.sin(O), cI = Math.cos(I), sI = Math.sin(I);
+  return [                                       // ecliptic heliocentric
+    (co * cO - so * sO * cI) * xp + (-so * cO - co * sO * cI) * yp,
+    (co * sO + so * cO * cI) * xp + (-so * sO + co * cO * cI) * yp,
+    (so * sI) * xp + (co * sI) * yp
+  ];
+}
+
+/* topocentric az/el + apparent magnitude of the 4 naked-eye planets */
+export function planetPositions(jd, latD, lonD){
+  const T = (jd - 2451545.0) / 36525;
+  const E = helio(PLANET_EL.earth, T);
+  const eps = 23.4393 * RAD;
+  const out = [];
+  for (const name of ['venus', 'mars', 'jupiter', 'saturn']){
+    const Ph = helio(PLANET_EL[name], T);
+    const g = [Ph[0] - E[0], Ph[1] - E[1], Ph[2] - E[2]];   // geocentric ecliptic
+    const r = Math.hypot(Ph[0], Ph[1], Ph[2]);              // sun–planet
+    const d = Math.hypot(g[0], g[1], g[2]);                 // earth–planet
+    /* ecliptic → equatorial */
+    const xe = g[0], ye = g[1] * Math.cos(eps) - g[2] * Math.sin(eps),
+          ze = g[1] * Math.sin(eps) + g[2] * Math.cos(eps);
+    const ra = norm360(Math.atan2(ye, xe) * DEG);
+    const dec = Math.asin(ze / d) * DEG;
+    const aa = toAltAz(ra, dec, jd, latD, lonD);
+    /* phase angle sun–planet–earth from the triangle (R = earth–sun) */
+    const R = Math.hypot(E[0], E[1], E[2]);
+    const cosA = Math.min(1, Math.max(-1, (r * r + d * d - R * R) / (2 * r * d)));
+    const alpha = Math.acos(cosA) * DEG;
+    const pm = PLANET_MAG[name];
+    const V = pm.m0 + 5 * Math.log10(r * d) + pm.ph(alpha);
+    out.push({ name, az: aa.az, el: aa.el, V });
+  }
+  return out;
+}
+
 /* ── star-sphere orientation ──────────────────────────────────────────
    Rows of the returned 3×3 are the celestial basis vectors expressed in
    the world (horizon) frame, so  cd = M · dir  converts a view ray into

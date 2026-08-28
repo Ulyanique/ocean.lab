@@ -3,7 +3,8 @@
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { P, ASTRO } from './config.js';
-import { astroNow, starMatrix } from './astro.js';
+import { astroNow, starMatrix, planetPositions, astroDate } from './astro.js';
+import { buildStarTexture } from './stars.js';
 import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
 
 export const SUN = {
@@ -96,9 +97,12 @@ export const SKY_U = {
   uSunE:{ value: SUN.E }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
   uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
   uMoonDir:{ value: SUN.moonDir }, uNight:{ value: 0 }, uMoonPhase:{ value: 1 },
-  uStarRot:{ value: new THREE.Matrix3() }, uSunTrue:{ value: SUN.trueDir }
+  uStarRot:{ value: new THREE.Matrix3() }, uSunTrue:{ value: SUN.trueDir },
+  uStars:{ value: buildStarTexture() },
+  uPlanets:{ value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] }
 };
 const _sm = new Float64Array(9);
+let _planetTimer = 0;
 export function refreshSkyUniforms(skySimple, cloudCover, t){
   updateSun();
   SKY_U.uSunE.value = SUN.E;
@@ -112,6 +116,21 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
   /* celestial orientation: stars wheel with sidereal time */
   const m = starMatrix(_sm);
   SKY_U.uStarRot.value.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
+  /* planets: cheap Kepler solve, refresh twice a second is plenty */
+  const now = performance.now();
+  if (now - _planetTimer > 500){
+    _planetTimer = now;
+    const jd = astroDate().getTime() / 86400000 + 2440587.5;
+    const pl = planetPositions(jd, ASTRO.lat, ASTRO.lon);
+    for (let i = 0; i < 4; i++){
+      const p = pl[i], v = SKY_U.uPlanets.value[i];
+      if (p.el < -1){ v.w = 0; continue; }
+      const elR = p.el * Math.PI / 180, azR = p.az * Math.PI / 180;
+      /* az 0=N(+X), 90=E(+Z) → world */
+      v.set(Math.cos(elR) * Math.cos(azR), Math.sin(elR), Math.cos(elR) * Math.sin(azR),
+            Math.pow(10, -0.4 * p.V) * 3.0);
+    }
+  }
 }
 export const mix2 = (...o) => Object.assign({}, ...o);
 
