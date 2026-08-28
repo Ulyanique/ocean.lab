@@ -119,6 +119,9 @@ uniform sampler2D uScene, uBloom, uDepth, uRays;
 uniform vec2 uTexel;
 uniform float uExposure, uBloomStr, uUnder, uUWDensity, uTime, uVignette, uGrain, uRaysOn;
 uniform float uNightVision;    // scotopic factor: Purkinje shift + rod desaturation
+uniform float uCamDepth;       // camera depth below the surface, m
+uniform float uUWAbsorb;       // mean water absorption for depth grading
+uniform float uSnow;           // marine-snow particle density
 uniform vec3 uUWColor;
 layout(location=0) out vec4 oC;
 
@@ -144,8 +147,24 @@ void main(){
   if (uUnder > 0.5){
     float d = linearZ(texture(uDepth, vUv).r);
     float f = 1.0 - exp(-d*uUWDensity);
-    col = mix(col, uUWColor, sat(f));
+    /* depth-graded water colour: looking down is darker and bluer than
+       looking up toward the bright surface (light comes from above) */
+    float up = vUv.y;                                  // cheap vertical proxy
+    vec3 fog = uUWColor*(0.45 + 1.05*up);
+    fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.55);   // deeper = darker overall
+    col = mix(col, fog, sat(f));
     if (uRaysOn > 0.5) col += texture(uRays, vUv).rgb;
+    /* marine snow: drifting suspended particles, two parallax layers */
+    if (uSnow > 0.003){
+      vec2 w1 = vUv*vec2(38.0, 22.0) + vec2(uTime*0.010, uTime*0.055);
+      vec2 w2 = vUv*vec2(90.0, 54.0) + vec2(-uTime*0.017, uTime*0.11);
+      float s1 = pow(fract(sin(dot(floor(w1), vec2(127.1, 311.7)))*43758.5453), 60.0);
+      float s2 = pow(fract(sin(dot(floor(w2), vec2(269.5, 183.3)))*28001.83), 60.0);
+      vec2 f1 = fract(w1) - 0.5, f2 = fract(w2) - 0.5;
+      float m1 = s1*exp(-dot(f1, f1)*9.0);
+      float m2 = s2*exp(-dot(f2, f2)*9.0)*0.6;
+      col += uUWColor*(m1 + m2)*uSnow*2.6;
+    }
   }
   if (uBloomStr > 0.0001) col += texture(uBloom, vUv).rgb*uBloomStr;
   col *= uExposure;
@@ -172,6 +191,7 @@ void main(){
   uTexel:{ value: new THREE.Vector2() }, uExposure:{ value: 1 }, uBloomStr:{ value: 0.4 },
   uUnder:{ value: 0 }, uUWDensity:{ value: 0.035 }, uTime:{ value: 0 }, uVignette:{ value: 0.34 },
   uGrain:{ value: 1 }, uRaysOn:{ value: 0 }, uNightVision:{ value: 0 },
+  uCamDepth:{ value: 0 }, uUWAbsorb:{ value: 0.15 }, uSnow:{ value: 0.6 },
   uUWColor:{ value: new THREE.Vector3(0.02, 0.14, 0.18) },
   uNear:{ value: camera.near }, uFar:{ value: camera.far }
 });

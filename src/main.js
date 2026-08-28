@@ -184,6 +184,7 @@ function loop(now){
   under = camera.position.y < waterY - 0.06 ? 1 : 0;
   oceanU.uUnderwater.value = under;
   finalPass.u.uUnder.value = under;
+  finalPass.u.uCamDepth.value = under ? Math.max(0, waterY - camera.position.y) : 0;
 
   /* ---- 1×1 zenith ambient cache (shared by the water shader) ---- */
   renderZenith();

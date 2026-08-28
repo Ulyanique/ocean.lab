@@ -62,6 +62,8 @@ export function syncUniforms(t){
   _c.set(P.scatter);
   finalPass.u.uUWColor.value.set(_c.r * 0.30, _c.g * 0.30, _c.b * 0.30);
   finalPass.u.uUWDensity.value = 0.030 * inv;
+  finalPass.u.uUWAbsorb.value  = (P.absorbR + P.absorbG + P.absorbB) / 3 * inv;
+  finalPass.u.uSnow.value      = P.marineSnow;
   finalPass.u.uExposure.value  = P.exposure * adaptGain;
   /* scotopic factor: rods dominate in deep night, cones return in
      moonlight — scale Purkinje by night depth and moon absence */
