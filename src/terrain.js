@@ -229,19 +229,31 @@ vec2 slopeAt(vec2 p){
   return texture(uDeriv1, p/uL1).xy + texture(uDeriv2, p/uL2).xy;
 }
 // caustics = inverse Jacobian of the refracted-ray mapping through the FFT surface
-float causticTerm(vec3 wp){
+float causticTerm(vec3 wp, float ior){
   float depth = max(-wp.y, 0.0);
   vec3  sd = uSunDir;
-  vec2  p  = wp.xz + sd.xz/max(sd.y, 0.18)*depth;
+  vec2  p  = wp.xz + sd.xz/max(sd.y, 0.18)*depth*ior;
   float e  = 0.4;
   vec2 s0 = slopeAt(p);
   vec2 sx = slopeAt(p + vec2(e, 0.0));
   vec2 sz = slopeAt(p + vec2(0.0, e));
   float axx = (sx.x - s0.x)/e, azz = (sz.y - s0.y)/e;
   float axz = (sz.x - s0.x)/e, azx = (sx.y - s0.y)/e;
-  float d = min(depth, 26.0)*0.25;
+  float d = min(depth, 26.0)*0.25*ior;
   float J = (1.0 + d*axx)*(1.0 + d*azz) - d*d*axz*azx;
   return 1.0/max(abs(J), 0.05);
+}
+/* chromatic caustics: water's IOR varies with wavelength (n_red≈1.331,
+   n_blue≈1.340), so each channel focuses at a slightly different spot —
+   real caustic cells carry a red/blue fringe on opposite edges */
+vec3 causticRGB(vec3 wp){
+  const float disp = 0.035;
+  float r = causticTerm(wp, 1.0 - disp);
+  float g = causticTerm(wp, 1.0);
+  float b = causticTerm(wp, 1.0 + disp);
+  return vec3(pow(smoothstep(0.85, 2.5, r), 1.35),
+              pow(smoothstep(0.85, 2.5, g), 1.35),
+              pow(smoothstep(0.85, 2.5, b), 1.35));
 }
 
 void main(){
@@ -268,10 +280,9 @@ void main(){
 
   if (vW.y < 0.0){
     float depth = -vW.y;
-    float c = causticTerm(vW);
-    float shape = pow(smoothstep(0.85, 2.5, c), 1.35);
+    vec3 shape = causticRGB(vW)*(uCaustics > 0.5 ? 1.0 : 0.0);
     float atten = exp(-depth*0.055)*sat(uSunDir.y*3.0);
-    col += alb*sunL*shape*uCaustics*atten*2.4;
+    col += alb*sunL*shape*atten*2.4;
     col *= mix(1.0, 0.55, sat(depth/45.0));   // ambient occlusion with depth
   }
 
