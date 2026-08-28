@@ -54,7 +54,8 @@ button { border: 0; color: inherit; }
 .pause-button.is-playing .pause-icon i:first-child { height: 0; width: 0; border-top: 5.5px solid transparent; border-bottom: 5.5px solid transparent; border-left: 8px solid currentColor; }
 .pause-button.is-playing .pause-icon i:last-child { display: none; }
 
-.hero-copy { position: absolute; left: 42px; top: 26.5%; }
+.hero-copy { position: absolute; z-index: 0; isolation: isolate; left: 42px; top: 26.5%; }
+.hero-copy::before { content: ''; position: absolute; z-index: -1; left: -46px; top: -48px; width: 440px; height: 300px; pointer-events: none; background: radial-gradient(ellipse at 32% 48%, rgba(2, 10, 14, .44), rgba(2, 10, 14, .12) 47%, transparent 75%); filter: blur(8px); }
 .eyebrow { margin: 0; color: var(--accent); font: 10px var(--mono); letter-spacing: .17em; }
 .eyebrow span { color: var(--faint); margin-right: 13px; }
 .hero-copy h1 { margin: 20px 0 22px; font-size: clamp(52px, 5.65vw, 91px); line-height: .91; letter-spacing: -.075em; font-weight: 500; }
