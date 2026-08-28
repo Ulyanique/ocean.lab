@@ -1,11 +1,13 @@
 /* ══════════════════════════════════════════════════════════════════════
-   UI — parameter panel
+   UI — минималистичная панель: всё скрыто за «☰», картинку не закрывает.
+   Группы: пресеты, компоненты (вкл/выкл), качество, камера, физика, свет.
    ══════════════════════════════════════════════════════════════════════ */
-import { P, PRESETS, N, IS_PHONE } from './config.js';
+import { P, F, Q, C, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
 import { markDirty } from './ocean/sim.js';
 
 const uiRoot = document.getElementById('ui');
 const REFRESH = [];
+export function refreshUI(){ REFRESH.forEach(f => f()); }
 
 function group(title, build, closed){
   const g = document.createElement('div'); g.className = 'grp' + (closed ? ' closed' : '');
@@ -14,132 +16,190 @@ function group(title, build, closed){
   b.addEventListener('click', () => g.classList.toggle('closed'));
   g.appendChild(b); g.appendChild(body); uiRoot.appendChild(g); build(body);
 }
-function slider(par, key, label, min, max, stp, unit, dirty, dig){
+function slider(par, obj, key, label, min, max, stp, unit, opts){
+  opts = opts || {};
   const w = document.createElement('div'); w.className = 'rowfull';
   const hd = document.createElement('div'); hd.className = 'hd';
   const l = document.createElement('span'); l.textContent = label;
   const v = document.createElement('span');
   const inp = document.createElement('input');
-  inp.type = 'range'; inp.min = min; inp.max = max; inp.step = stp; inp.value = P[key];
-  const fmt = () => { v.textContent = (+P[key]).toFixed(dig == null ? 2 : dig) + (unit || ''); };
+  inp.type = 'range'; inp.min = min; inp.max = max; inp.step = stp; inp.value = obj[key];
+  const fmt = () => { v.textContent = (+obj[key]).toFixed(opts.dig == null ? 2 : opts.dig) + (unit || ''); };
   fmt();
-  inp.addEventListener('input', () => { P[key] = parseFloat(inp.value); fmt(); if (dirty) markDirty(); });
-  REFRESH.push(() => { inp.value = P[key]; fmt(); });
+  inp.addEventListener('input', () => {
+    obj[key] = parseFloat(inp.value); fmt();
+    if (opts.dirty) markDirty();
+    if (opts.onchange) opts.onchange();
+  });
+  REFRESH.push(() => { inp.value = obj[key]; fmt(); });
   hd.appendChild(l); hd.appendChild(v); w.appendChild(hd); w.appendChild(inp); par.appendChild(w);
 }
-function check(par, key, label, onchange){
+function check(par, obj, key, label, onchange){
   const w = document.createElement('label'); w.className = 'chk';
-  const i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!P[key];
+  const i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!obj[key];
   const s = document.createElement('span'); s.textContent = label;
-  i.addEventListener('change', () => { P[key] = i.checked; if (onchange) onchange(); });
-  REFRESH.push(() => { i.checked = !!P[key]; });
+  i.addEventListener('change', () => { obj[key] = i.checked; if (onchange) onchange(i.checked); });
+  REFRESH.push(() => { i.checked = !!obj[key]; });
   w.appendChild(i); w.appendChild(s); par.appendChild(w);
 }
-function colorRow(par, key, label){
+function colorRow(par, obj, key, label){
   const w = document.createElement('div'); w.className = 'row';
   const l = document.createElement('label'); l.textContent = label;
-  const i = document.createElement('input'); i.type = 'color'; i.value = P[key];
-  i.addEventListener('input', () => { P[key] = i.value; });
-  REFRESH.push(() => { i.value = P[key]; });
+  const i = document.createElement('input'); i.type = 'color'; i.value = obj[key];
+  i.addEventListener('input', () => { obj[key] = i.value; });
+  REFRESH.push(() => { i.value = obj[key]; });
   w.appendChild(l); w.appendChild(i); par.appendChild(w);
 }
-
-export function buildUI(onScaleChange){
-  group('Spectrum', b => {
-    slider(b, 'windSpeed', 'Wind speed', 0.5, 32, 0.1, ' m/s', true, 1);
-    slider(b, 'windDir', 'Wind direction', 0, 360, 1, '°', true, 0);
-    slider(b, 'fetch', 'Fetch', 5, 900, 1, ' km', true, 0);
-    slider(b, 'depth', 'Sea depth', 3, 3000, 1, ' m', true, 0);
-    slider(b, 'swell', 'Swell', 0, 1, 0.01, '', true);
-    slider(b, 'spread', 'Directionality', 0, 1, 0.01, '', true);
-    slider(b, 'shortWaves', 'Short-wave cutoff', 0, 0.05, 0.0005, '', true, 4);
-    slider(b, 'amplitude', 'Amplitude', 0, 3, 0.01, '', true);
-    slider(b, 'choppiness', 'Choppiness', 0, 2.5, 0.01, '', false);
-    slider(b, 'timeScale', 'Time scale', 0, 3, 0.01, '×', false);
+function selectRow(par, label, options, getVal, setVal){
+  const r = document.createElement('div'); r.className = 'row';
+  const l = document.createElement('label'); l.textContent = label;
+  const s = document.createElement('select');
+  options.forEach(([v, t]) => {
+    const o = document.createElement('option'); o.value = v; o.textContent = t;
+    s.appendChild(o);
   });
-  group('Secondary swell', b => {
-    slider(b, 'swellHs', 'Height Hs', 0, 4, 0.05, ' m', true);
-    slider(b, 'swellPeriod', 'Period', 4, 25, 0.1, ' s', true, 1);
-    slider(b, 'swellDir', 'Direction', 0, 360, 1, '°', true, 0);
-    slider(b, 'swellSpread', 'Spread', 0.03, 0.6, 0.01, '', true);
-  }, true);
-  group('Interaction', b => {
-    slider(b, 'rain', 'Rain rate', 0, 200, 1, ' /s', false, 0);
-    slider(b, 'splashStrength', 'Splash strength', 0.2, 4, 0.05, '', false);
-    slider(b, 'rippleAmp', 'Ripple visibility', 0, 3, 0.05, '', false);
-    const tip = document.createElement('div');
-    tip.className = 'chk'; tip.style.cursor = 'default';
-    tip.innerHTML = '<span style="color:var(--dim)">double-click the water → splash</span>';
-    b.appendChild(tip);
-  }, true);
-  group('Foam', b => {
-    slider(b, 'foamThreshold', 'Break threshold', -0.5, 1.5, 0.01, '', false);
-    slider(b, 'foamStrength', 'Injection', 0, 4, 0.01, '', false);
-    slider(b, 'foamDecay', 'Decay', 0.02, 2, 0.01, '', false);
-    slider(b, 'foamAmount', 'Coverage', 0, 2, 0.01, '', false);
-    slider(b, 'foamDrift', 'Wind drift', 0, 3, 0.05, '×', false);
-    slider(b, 'shoreWidth', 'Shoreline width', 0.2, 12, 0.1, ' m', false, 1);
-    check(b, 'showFoam', 'Enable foam');
-  }, true);
-  group('Sun & sky', b => {
-    slider(b, 'sunElev', 'Sun elevation', -4, 89, 0.1, '°', false, 1);
-    slider(b, 'sunAzim', 'Sun azimuth', 0, 360, 1, '°', false, 0);
-    slider(b, 'turbidity', 'Turbidity', 1, 12, 0.05, '', false);
-    slider(b, 'rayleigh', 'Rayleigh', 0, 4, 0.01, '', false);
-    slider(b, 'mie', 'Mie', 0, 0.05, 0.0005, '', false, 4);
-    slider(b, 'mieG', 'Mie G', 0, 0.99, 0.005, '', false, 3);
-    slider(b, 'sunPower', 'Sun intensity', 0, 8, 0.05, '', false);
-    slider(b, 'skyGain', 'Sky gain', 0.1, 3, 0.01, '', false);
-  }, IS_PHONE);
-  group('Water optics', b => {
-    slider(b, 'clarity', 'Clarity', 0.2, 4, 0.01, '×', false);
-    slider(b, 'absorbR', 'Absorption R', 0, 1.2, 0.005, '', false, 3);
-    slider(b, 'absorbG', 'Absorption G', 0, 1.2, 0.005, '', false, 3);
-    slider(b, 'absorbB', 'Absorption B', 0, 1.2, 0.005, '', false, 3);
-    colorRow(b, 'scatter', 'Scatter colour');
-    colorRow(b, 'sss', 'Subsurface colour');
-    slider(b, 'sssStrength', 'Subsurface', 0, 5, 0.01, '', false);
-    slider(b, 'refract', 'Refraction', 0, 2, 0.01, '', false);
-  }, true);
-  group('Render', b => {
-    slider(b, 'exposure', 'Exposure', 0.05, 4, 0.01, '', false);
-    slider(b, 'bloom', 'Bloom', 0, 1.5, 0.01, '', false);
-    slider(b, 'godRays', 'God rays', 0, 2, 0.01, '', false);
-    slider(b, 'glitter', 'Sun glitter', 0, 3, 0.01, '', false);
-    check(b, 'ssr', 'Screen-space reflections');
-    check(b, 'wire', 'Wireframe');
-    const r = document.createElement('div'); r.className = 'row';
-    const l = document.createElement('label'); l.textContent = 'Supersample';
-    const s = document.createElement('select');
-    [['1.0', '1.0×'], ['1.25', '1.25×'], ['1.5', '1.5×'], ['1.75', '1.75×'], ['2.0', '2.0×']].forEach(([v, t]) => {
-      const o = document.createElement('option'); o.value = v; o.textContent = t;
-      if (Math.abs(parseFloat(v) - P.scale) < 0.01) o.selected = true; s.appendChild(o);
-    });
-    s.addEventListener('change', () => { P.scale = parseFloat(s.value); onScaleChange(); });
-    r.appendChild(l); r.appendChild(s); b.appendChild(r);
+  s.value = String(getVal());
+  s.addEventListener('change', () => setVal(s.value));
+  REFRESH.push(() => { s.value = String(getVal()); });
+  r.appendChild(l); r.appendChild(s); par.appendChild(r);
+  return s;
+}
+function buttonRow(par, label, fn){
+  const btn = document.createElement('div');
+  btn.className = 'chk'; btn.style.cursor = 'pointer';
+  btn.innerHTML = '<span style="color:var(--acc)">▸</span><span>' + label + '</span>';
+  btn.addEventListener('click', fn);
+  par.appendChild(btn);
+}
 
-    const r2 = document.createElement('div'); r2.className = 'row';
-    const l2 = document.createElement('label'); l2.textContent = 'FFT size';
-    const s2 = document.createElement('select');
-    [128, 256, 512, 1024].forEach(v => {
-      const o = document.createElement('option'); o.value = v; o.textContent = v + '²';
-      if (v === N) o.selected = true; s2.appendChild(o);
-    });
-    s2.addEventListener('change', () => { location.search = '?n=' + s2.value; });
-    r2.appendChild(l2); r2.appendChild(s2); b.appendChild(r2);
-  }, IS_PHONE);
+/* hooks — устанавливаются из main */
+export function buildUI(hooks){
+  const { onScaleChange, onMeshChange, onIslandChange, onBloomChange } = hooks;
 
-  group('Presets', b => {
-    Object.keys(PRESETS).forEach(name => {
-      const btn = document.createElement('div');
-      btn.className = 'chk'; btn.style.cursor = 'pointer';
-      btn.innerHTML = '<span style="color:var(--acc)">▸</span><span>' + name + '</span>';
-      btn.addEventListener('click', () => {
-        Object.assign(P, PRESETS[name]);
-        markDirty();
-        REFRESH.forEach(f => f());
-      });
-      b.appendChild(btn);
-    });
+  group('Пресеты сцены', b => {
+    Object.keys(PRESETS).forEach(name => buttonRow(b, name, () => {
+      Object.assign(P, PRESETS[name]);
+      markDirty(); refreshUI();
+    }));
+  });
+
+  group('Качество', b => {
+    Object.keys(QUALITY_PRESETS).forEach(name => buttonRow(b, name, () => {
+      const qp = QUALITY_PRESETS[name];
+      Object.assign(Q, qp.Q); Object.assign(F, qp.F);
+      onScaleChange(); onMeshChange(); onBloomChange(); refreshUI();
+    }));
+    slider(b, Q, 'scale', 'Масштаб рендера', 0.4, 2.0, 0.05, '×', { onchange: onScaleChange });
+    slider(b, Q, 'cascades', 'Каскады FFT', 1, 3, 1, '', { dig: 0 });
+    slider(b, Q, 'simRate', 'Частота физики', 0, 60, 5, ' Гц', { dig: 0 });
+    slider(b, Q, 'ssrSteps', 'Шаги SSR', 8, 64, 4, '', { dig: 0 });
+    slider(b, Q, 'bloomLevels', 'Уровни bloom', 1, 5, 1, '', { dig: 0, onchange: onBloomChange });
+    slider(b, Q, 'meshRings', 'Кольца сетки', 120, 640, 20, '', { dig: 0, onchange: onMeshChange });
+    slider(b, Q, 'meshSegs', 'Сегменты сетки', 180, 960, 20, '', { dig: 0, onchange: onMeshChange });
+    const n = document.createElement('div'); n.className = 'note';
+    n.textContent = '0 Гц = каждый кадр';
+    b.appendChild(n);
+    selectRow(b, 'Размер FFT', [[128, '128²'], [256, '256²'], [512, '512²'], [1024, '1024²']],
+      () => N, v => { location.search = '?n=' + v; });
+  }, true);
+
+  group('Компоненты', b => {
+    check(b, F, 'waves',      'Волновая физика (FFT)');
+    check(b, F, 'ripples',    'Интерактивная рябь');
+    check(b, F, 'foam',       'Пена');
+    check(b, F, 'swell2',     'Второй свелл', () => markDirty());
+    check(b, F, 'island',     'Остров (выкл = открытый океан)', onIslandChange);
+    check(b, F, 'buoys',      'Буи', onIslandChange);
+    check(b, F, 'sky',        'Аналитическое небо');
+    check(b, F, 'ssr',        'Отражения (SSR)');
+    check(b, F, 'refraction', 'Рефракция');
+    check(b, F, 'sss',        'Подповерхностное рассеяние');
+    check(b, F, 'glitter',    'Солнечный глиттер');
+    check(b, F, 'caustics',   'Каустика');
+    check(b, F, 'godRays',    'God rays (под водой)');
+    check(b, F, 'bloom',      'Bloom');
+    check(b, F, 'vignette',   'Виньетка и зерно');
+    check(b, F, 'probe',      'Проба высоты (погружение)');
+  }, true);
+
+  group('Камера', b => {
+    selectRow(b, 'Режим', [['fly', 'Полёт'], ['orbit', 'Орбита']],
+      () => C.mode, v => { C.mode = v; });
+    slider(b, C, 'fov', 'Поле зрения', 25, 100, 1, '°', { dig: 0 });
+    slider(b, C, 'sensitivity', 'Чувствительность', 0.2, 3, 0.05, '×');
+    slider(b, C, 'inertia', 'Инерция', 0, 0.6, 0.01, ' с');
+    slider(b, C, 'speed', 'Скорость', 2, 300, 1, ' м/с', { dig: 0 });
+    slider(b, C, 'boost', 'Ускорение (Shift)', 1, 8, 0.1, '×', { dig: 1 });
+    slider(b, C, 'orbitDist', 'Дистанция орбиты', 4, 2000, 1, ' м', { dig: 0 });
+    check(b, C, 'invertY', 'Инвертировать Y');
+    check(b, C, 'collide', 'Не тонуть (мягкий пол)');
+  }, true);
+
+  group('Спектр волн', b => {
+    slider(b, P, 'windSpeed', 'Ветер', 0.5, 32, 0.1, ' м/с', { dirty: true, dig: 1 });
+    slider(b, P, 'windDir', 'Направление', 0, 360, 1, '°', { dirty: true, dig: 0 });
+    slider(b, P, 'fetch', 'Разгон', 5, 900, 1, ' км', { dirty: true, dig: 0 });
+    slider(b, P, 'depth', 'Глубина', 3, 3000, 1, ' м', { dirty: true, dig: 0 });
+    slider(b, P, 'swell', 'Свелл', 0, 1, 0.01, '', { dirty: true });
+    slider(b, P, 'spread', 'Направленность', 0, 1, 0.01, '', { dirty: true });
+    slider(b, P, 'shortWaves', 'Срез коротких', 0, 0.05, 0.0005, '', { dirty: true, dig: 4 });
+    slider(b, P, 'amplitude', 'Амплитуда', 0, 3, 0.01, '', { dirty: true });
+    slider(b, P, 'choppiness', 'Острота', 0, 2.5, 0.01, '');
+    slider(b, P, 'timeScale', 'Скорость времени', 0, 3, 0.01, '×');
+  }, true);
+
+  group('Второй свелл', b => {
+    slider(b, P, 'swellHs', 'Высота Hs', 0, 4, 0.05, ' м', { dirty: true });
+    slider(b, P, 'swellPeriod', 'Период', 4, 25, 0.1, ' с', { dirty: true, dig: 1 });
+    slider(b, P, 'swellDir', 'Направление', 0, 360, 1, '°', { dirty: true, dig: 0 });
+    slider(b, P, 'swellSpread', 'Ширина', 0.03, 0.6, 0.01, '', { dirty: true });
+  }, true);
+
+  group('Взаимодействие', b => {
+    slider(b, P, 'rain', 'Дождь', 0, 200, 1, ' /с', { dig: 0 });
+    slider(b, P, 'splashStrength', 'Сила всплеска', 0.2, 4, 0.05, '');
+    slider(b, P, 'rippleAmp', 'Видимость ряби', 0, 3, 0.05, '');
+    const n = document.createElement('div'); n.className = 'note';
+    n.textContent = 'двойной клик по воде — всплеск';
+    b.appendChild(n);
+  }, true);
+
+  group('Пена', b => {
+    slider(b, P, 'foamThreshold', 'Порог обрушения', -0.5, 1.5, 0.01, '');
+    slider(b, P, 'foamStrength', 'Инъекция', 0, 4, 0.01, '');
+    slider(b, P, 'foamDecay', 'Затухание', 0.02, 2, 0.01, '');
+    slider(b, P, 'foamAmount', 'Покрытие', 0, 2, 0.01, '');
+    slider(b, P, 'foamDrift', 'Дрейф ветром', 0, 3, 0.05, '×');
+    slider(b, P, 'shoreWidth', 'Прибойная полоса', 0.2, 12, 0.1, ' м', { dig: 1 });
+  }, true);
+
+  group('Солнце и небо', b => {
+    slider(b, P, 'sunElev', 'Высота солнца', -4, 89, 0.1, '°', { dig: 1 });
+    slider(b, P, 'sunAzim', 'Азимут', 0, 360, 1, '°', { dig: 0 });
+    slider(b, P, 'turbidity', 'Мутность', 1, 12, 0.05, '');
+    slider(b, P, 'rayleigh', 'Рэлей', 0, 4, 0.01, '');
+    slider(b, P, 'mie', 'Ми', 0, 0.05, 0.0005, '', { dig: 4 });
+    slider(b, P, 'mieG', 'Ми G', 0, 0.99, 0.005, '', { dig: 3 });
+    slider(b, P, 'sunPower', 'Яркость солнца', 0, 8, 0.05, '');
+    slider(b, P, 'skyGain', 'Яркость неба', 0.1, 3, 0.01, '');
+  }, true);
+
+  group('Оптика воды', b => {
+    slider(b, P, 'clarity', 'Прозрачность', 0.2, 4, 0.01, '×');
+    slider(b, P, 'absorbR', 'Поглощение R', 0, 1.2, 0.005, '', { dig: 3 });
+    slider(b, P, 'absorbG', 'Поглощение G', 0, 1.2, 0.005, '', { dig: 3 });
+    slider(b, P, 'absorbB', 'Поглощение B', 0, 1.2, 0.005, '', { dig: 3 });
+    colorRow(b, P, 'scatter', 'Цвет рассеяния');
+    colorRow(b, P, 'sss', 'Цвет SSS');
+    slider(b, P, 'sssStrength', 'Сила SSS', 0, 5, 0.01, '');
+    slider(b, P, 'refract', 'Рефракция', 0, 2, 0.01, '');
+  }, true);
+
+  group('Рендер', b => {
+    slider(b, P, 'exposure', 'Экспозиция', 0.05, 4, 0.01, '');
+    slider(b, P, 'bloom', 'Bloom', 0, 1.5, 0.01, '');
+    slider(b, P, 'godRays', 'God rays', 0, 2, 0.01, '');
+    slider(b, P, 'glitter', 'Глиттер', 0, 3, 0.01, '');
+    check(b, P, 'wire', 'Каркас');
   }, true);
 }

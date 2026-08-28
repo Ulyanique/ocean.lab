@@ -40,6 +40,7 @@ uniform vec3  uBetaM;
 uniform float uSunE;
 uniform float uMieG;
 uniform float uSkyGain;
+uniform float uSkySimple;      // 1 → cheap gradient sky (F.sky off)
 const float RAY_ZENITH = 8.4e3;
 const float MIE_ZENITH = 1.25e3;
 const float SUN_COS    = 0.9999566769464484;
@@ -49,7 +50,18 @@ float hgPhase(float c, float g){
   float g2 = g*g;
   return (1.0/(4.0*PI))*((1.0-g2)/pow(max(1.0 - 2.0*g*c + g2, 1e-4), 1.5));
 }
+/* cheap analytic gradient tuned to roughly match Preetham at mid elevations */
+vec3 skySimple(vec3 dir){
+  float h = sat(dir.y*0.5 + 0.5);
+  vec3 horizon = vec3(0.62, 0.71, 0.78), zenith = vec3(0.11, 0.26, 0.48);
+  vec3 c = mix(horizon, zenith, pow(h, 0.55));
+  float sunAmt = pow(sat(dot(dir, uSunDir)), 8.0);
+  c += vec3(1.0, 0.75, 0.45)*sunAmt*0.55;
+  c += vec3(40.0)*smoothstep(SUN_COS, SUN_COS + 0.00006, dot(dir, uSunDir));
+  return c*uSkyGain*sat(uSunDir.y*3.0 + 0.25);
+}
 vec3 skyRadiance(vec3 dir){
+  if (uSkySimple > 0.5) return skySimple(dir);
   vec3 up = vec3(0.0,1.0,0.0);
   float zen = acos(max(0.0, dot(up, dir)));
   float inv = 1.0/(cos(zen) + 0.15*pow(max(93.885 - degrees(zen), 1e-3), -1.253));

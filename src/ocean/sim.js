@@ -7,7 +7,7 @@
    ── Jacobian foam with wind-drift advection
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { N, LOG2N, CASC, CASC_L, CUT_LO, CUT_HI, P } from '../config.js';
+import { N, LOG2N, CASC, CASC_L, CUT_LO, CUT_HI, P, F, Q } from '../config.js';
 import { makePass, rtRaw, rtSmooth, renderer } from '../gfx.js';
 import { GL_HEAD, GL_DISPERSION } from '../shaders/chunks.js';
 
@@ -286,7 +286,8 @@ function rebuildSpectrum(){
     u.uDepth.value = P.depth; u.uSwell.value = P.swell; u.uSpread.value = P.spread;
     u.uShort.value = P.shortWaves; u.uCutLo.value = CUT_LO[c]; u.uCutHi.value = CUT_HI[c];
     u.uAmp.value = P.amplitude; u.uWindDir.value.set(Math.cos(ang), Math.sin(ang));
-    u.uSwHs.value = P.swellHs; u.uSwWp.value = wpS;
+    u.uSwHs.value = F.swell2 ? P.swellHs : 0.0;      // secondary swell is toggleable
+    u.uSwWp.value = wpS;
     u.uSwSpread.value = P.swellSpread;
     u.uSwDir.value.set(Math.cos(angS), Math.sin(angS));
     h0Pass.to(h0RT[c]);
@@ -294,11 +295,13 @@ function rebuildSpectrum(){
   h0Dirty = false;
 }
 
+/* simulate the active cascades; foam sim can be skipped entirely */
 export function simulate(t, dt){
   if (h0Dirty) rebuildSpectrum();
+  const nCasc = Math.max(1, Math.min(CASC, Q.cascades | 0));
   const ang = P.windDir * Math.PI / 180;
   const drift = 0.008 * P.windSpeed * P.foamDrift;   // surface drift ≈ 0.8% of U10
-  for (let c = 0; c < CASC; c++){
+  for (let c = 0; c < nCasc; c++){
     specPass.u.uH0.value = h0RT[c].texture;
     specPass.u.uL.value = CASC_L[c];
     specPass.u.uTime.value = t;
@@ -321,16 +324,18 @@ export function simulate(t, dt){
     asmPass.u.uChop.value = P.choppiness;
     asmPass.to(resRT[c]);
 
-    foamPass.u.uDisp.value = resRT[c].textures[0];
-    foamPass.u.uPrev.value = foamRT[c][foamIdx].texture;
-    foamPass.u.uThresh.value = P.foamThreshold;
-    foamPass.u.uStrength.value = P.foamStrength;
-    foamPass.u.uDecay.value = P.foamDecay;
-    foamPass.u.uDt.value = dt;
-    foamPass.u.uAdv.value.set(Math.cos(ang) * drift / CASC_L[c], Math.sin(ang) * drift / CASC_L[c]);
-    foamPass.to(foamRT[c][1 - foamIdx]);
+    if (F.foam){
+      foamPass.u.uDisp.value = resRT[c].textures[0];
+      foamPass.u.uPrev.value = foamRT[c][foamIdx].texture;
+      foamPass.u.uThresh.value = P.foamThreshold;
+      foamPass.u.uStrength.value = P.foamStrength;
+      foamPass.u.uDecay.value = P.foamDecay;
+      foamPass.u.uDt.value = dt;
+      foamPass.u.uAdv.value.set(Math.cos(ang) * drift / CASC_L[c], Math.sin(ang) * drift / CASC_L[c]);
+      foamPass.to(foamRT[c][1 - foamIdx]);
+    }
   }
-  foamIdx = 1 - foamIdx;
+  if (F.foam) foamIdx = 1 - foamIdx;
 }
 
 export function clearFoam(){

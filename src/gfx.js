@@ -1,7 +1,8 @@
 /* ══════════════════════════════════════════════════════════════════════
-   RENDERER, CAMERA CONTROLLER, PASS HELPERS, RT FACTORIES
+   RENDERER, FLEXIBLE CAMERA CONTROLLER, PASS HELPERS, RT FACTORIES
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
+import { C } from './config.js';
 
 const boot    = document.getElementById('boot');
 const bootmsg = document.getElementById('bootmsg');
@@ -44,24 +45,44 @@ renderer.autoClear = false;
 }
 renderer.setClearColor(0x000000, 1);
 
-export const camera = new THREE.PerspectiveCamera(50, viewSize().w / viewSize().h, 0.25, 40000);
+export const camera = new THREE.PerspectiveCamera(C.fov, viewSize().w / viewSize().h, 0.25, 40000);
 camera.position.set(-95, 16.0, 585);
 
-/* ── free-look camera controller ─────────────────────────────────────── */
-export const ctl = { yaw: Math.PI + 0.16, pitch: -0.055, speed: 26, keys: Object.create(null),
-                     drag: false, lx: 0, ly: 0, lookYaw: 0, lookPitch: 0, moved: 0 };
+/* ══════════════════════════════════════════════════════════════════════
+   CAMERA CONTROLLER — fly / orbit, inertia, boost, collision, touch
+   ══════════════════════════════════════════════════════════════════════ */
+export const ctl = {
+  yaw: Math.PI + 0.16, pitch: -0.055,
+  // smoothed values actually applied to the camera (inertia)
+  sYaw: Math.PI + 0.16, sPitch: -0.055,
+  vel: new THREE.Vector3(),           // smoothed velocity for fly inertia
+  keys: Object.create(null),
+  drag: false, lx: 0, ly: 0, lookYaw: 0, lookPitch: 0, moved: 0,
+  orbitTarget: new THREE.Vector3(0, 0, 500),
+  paused: false
+};
 
-/* double-click / double-tap → splash callback, installed by main */
+/* callbacks installed by main */
 export let onSplash = null;
 export function setSplashHandler(fn){ onSplash = fn; }
 let lastTap = 0;
 
+/* pinch state for touch orbit-zoom / fly-speed */
+const touches = new Map();
+let pinchD0 = 0;
+
 canvas.addEventListener('pointerdown', e => {
   ctl.drag = true; ctl.lx = e.clientX; ctl.ly = e.clientY; ctl.moved = 0;
   canvas.setPointerCapture(e.pointerId);
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.size === 2){
+    const [a, b] = [...touches.values()];
+    pinchD0 = Math.hypot(a.x - b.x, a.y - b.y);
+  }
 });
 canvas.addEventListener('pointerup', e => {
   ctl.drag = false;
+  touches.delete(e.pointerId);
   try{ canvas.releasePointerCapture(e.pointerId); }catch(_){}
   if (ctl.moved < 6){
     const now = performance.now();
@@ -69,32 +90,55 @@ canvas.addEventListener('pointerup', e => {
     lastTap = now;
   }
 });
+canvas.addEventListener('pointercancel', e => { touches.delete(e.pointerId); ctl.drag = false; });
 canvas.addEventListener('pointermove', e => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.size === 2){
+    const [a, b] = [...touches.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinchD0 > 0){
+      const r = d / pinchD0;
+      if (C.mode === 'orbit') C.orbitDist = Math.max(C.orbitMinD, Math.min(C.orbitMaxD, C.orbitDist / r));
+      else C.speed = Math.max(1.5, Math.min(900, C.speed * r));
+      pinchD0 = d;
+    }
+    return;
+  }
   if (!ctl.drag) return;
+  const sx = 0.0026 * C.sensitivity, sy = 0.0026 * C.sensitivity * (C.invertY ? -1 : 1);
   ctl.moved += Math.abs(e.clientX - ctl.lx) + Math.abs(e.clientY - ctl.ly);
-  ctl.yaw   -= (e.clientX - ctl.lx) * 0.0026;
-  ctl.pitch -= (e.clientY - ctl.ly) * 0.0026;
+  ctl.yaw   -= (e.clientX - ctl.lx) * sx;
+  ctl.pitch -= (e.clientY - ctl.ly) * sy;
   ctl.pitch  = Math.max(-1.5533, Math.min(1.5533, ctl.pitch));
   ctl.lx = e.clientX; ctl.ly = e.clientY;
 });
 canvas.addEventListener('wheel', e => {
-  ctl.speed = Math.max(1.5, Math.min(900, ctl.speed * Math.exp(-e.deltaY * 0.0011)));
+  if (C.mode === 'orbit'){
+    C.orbitDist = Math.max(C.orbitMinD, Math.min(C.orbitMaxD, C.orbitDist * Math.exp(e.deltaY * 0.0011)));
+  } else {
+    C.speed = Math.max(1.5, Math.min(900, C.speed * Math.exp(-e.deltaY * 0.0011)));
+  }
   e.preventDefault();
 }, { passive: false });
-addEventListener('keydown', e => { ctl.keys[e.code] = true;  if (e.code === 'Space') e.preventDefault(); });
+
+export const hotkeys = {};          // code → fn, installed by main/ui
+addEventListener('keydown', e => {
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+  ctl.keys[e.code] = true;
+  if (e.code === 'Space') e.preventDefault();
+  if (hotkeys[e.code]) hotkeys[e.code]();
+});
 addEventListener('keyup',   e => { ctl.keys[e.code] = false; });
 addEventListener('blur',    () => { ctl.keys = Object.create(null); ctl.drag = false; ctl.lookYaw = 0; ctl.lookPitch = 0; });
 
+/* panel chip */
 {
-  const hideBtn = document.getElementById('tools-hide');
-  const showBtn = document.getElementById('tools-show');
-  const setTools = (open) => {
-    document.body.classList.toggle('tools-hidden', !open);
-    hideBtn.setAttribute('aria-expanded', String(open));
-    showBtn.setAttribute('aria-expanded', String(open));
-  };
-  hideBtn.addEventListener('click', e => { e.preventDefault(); setTools(false); });
-  showBtn.addEventListener('click', e => { e.preventDefault(); setTools(true); });
+  const menuBtn = document.getElementById('chip-menu');
+  menuBtn.addEventListener('click', () => {
+    const open = !document.body.classList.contains('panel-open');
+    document.body.classList.toggle('panel-open', open);
+    menuBtn.setAttribute('aria-expanded', String(open));
+  });
 }
 
 document.getElementById('pads').querySelectorAll('button').forEach(btn => {
@@ -132,24 +176,77 @@ document.addEventListener('touchmove', e => {
 }, { passive: false });
 
 const _fwd = new THREE.Vector3(), _rgt = new THREE.Vector3(), _mv = new THREE.Vector3();
-export function updateCamera(dt){
-  if (ctl.lookYaw) ctl.yaw += ctl.lookYaw * dt * 1.55;
+const _e = new THREE.Euler(0, 0, 0, 'YXZ');
+
+/* exponential smoothing factor for time-constant tau */
+const smooth = (tau, dt) => tau <= 0.0001 ? 1 : 1 - Math.exp(-dt / tau);
+
+export function updateCamera(dt, waterY){
+  if (ctl.lookYaw) ctl.yaw += ctl.lookYaw * dt * 1.55 * C.sensitivity;
   if (ctl.lookPitch){
-    ctl.pitch += ctl.lookPitch * dt * 1.25;
+    ctl.pitch += ctl.lookPitch * dt * 1.25 * C.sensitivity;
     ctl.pitch = Math.max(-1.5533, Math.min(1.5533, ctl.pitch));
   }
-  const k = ctl.keys;
-  camera.quaternion.setFromEuler(new THREE.Euler(ctl.pitch, ctl.yaw, 0, 'YXZ'));
-  _fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
-  _rgt.set(1, 0,  0).applyQuaternion(camera.quaternion);
-  _mv.set(0, 0, 0);
-  if (k.KeyW || k.KeyZ || k.ArrowUp)    _mv.add(_fwd);
-  if (k.KeyS || k.ArrowDown)            _mv.sub(_fwd);
-  if (k.KeyD || k.ArrowRight)           _mv.add(_rgt);
-  if (k.KeyA || k.KeyQ || k.ArrowLeft)  _mv.sub(_rgt);
-  if (k.Space)                          _mv.y += 1;
-  if (k.ControlLeft || k.ShiftLeft || k.KeyC) _mv.y -= 1;
-  if (_mv.lengthSq() > 0) camera.position.addScaledVector(_mv.normalize(), ctl.speed * dt);
+
+  /* inertial look smoothing */
+  const kLook = smooth(C.inertia, dt);
+  ctl.sYaw   += (ctl.yaw   - ctl.sYaw)   * kLook;
+  ctl.sPitch += (ctl.pitch - ctl.sPitch) * kLook;
+
+  if (camera.fov !== C.fov){ camera.fov = C.fov; camera.updateProjectionMatrix(); }
+
+  if (C.mode === 'orbit'){
+    /* orbit: camera circles orbitTarget at orbitDist */
+    const cy = Math.cos(ctl.sPitch), sy = Math.sin(ctl.sPitch);
+    camera.position.set(
+      ctl.orbitTarget.x + C.orbitDist * cy * Math.sin(ctl.sYaw),
+      Math.max(ctl.orbitTarget.y + C.orbitDist * -sy, waterY == null ? -1e9 : waterY - 200),
+      ctl.orbitTarget.z + C.orbitDist * cy * Math.cos(ctl.sYaw)
+    );
+    camera.lookAt(ctl.orbitTarget);
+    /* WASD pans the orbit target on the horizontal plane */
+    const k = ctl.keys;
+    _fwd.set(Math.sin(ctl.sYaw), 0, Math.cos(ctl.sYaw)).multiplyScalar(-1);
+    _rgt.set(_fwd.z, 0, -_fwd.x).multiplyScalar(-1);
+    _mv.set(0, 0, 0);
+    if (k.KeyW || k.KeyZ || k.ArrowUp)    _mv.add(_fwd);
+    if (k.KeyS || k.ArrowDown)            _mv.sub(_fwd);
+    if (k.KeyD || k.ArrowRight)           _mv.add(_rgt);
+    if (k.KeyA || k.KeyQ || k.ArrowLeft)  _mv.sub(_rgt);
+    if (k.Space)                          _mv.y += 1;
+    if (k.ControlLeft || k.KeyC)          _mv.y -= 1;
+    if (_mv.lengthSq() > 0)
+      ctl.orbitTarget.addScaledVector(_mv.normalize(), C.speed * dt * (ctl.keys.ShiftLeft ? C.boost : 1));
+  } else {
+    /* fly: quaternion from smoothed yaw/pitch, velocity with inertia */
+    _e.set(ctl.sPitch, ctl.sYaw, 0);
+    camera.quaternion.setFromEuler(_e);
+    const k = ctl.keys;
+    _fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    _rgt.set(1, 0,  0).applyQuaternion(camera.quaternion);
+    _mv.set(0, 0, 0);
+    if (k.KeyW || k.KeyZ || k.ArrowUp)    _mv.add(_fwd);
+    if (k.KeyS || k.ArrowDown)            _mv.sub(_fwd);
+    if (k.KeyD || k.ArrowRight)           _mv.add(_rgt);
+    if (k.KeyA || k.KeyQ || k.ArrowLeft)  _mv.sub(_rgt);
+    if (k.Space)                          _mv.y += 1;
+    if (k.ControlLeft || k.KeyC)          _mv.y -= 1;
+    const target = _mv.lengthSq() > 0
+      ? _mv.normalize().multiplyScalar(C.speed * (k.ShiftLeft ? C.boost : 1))
+      : _mv.set(0, 0, 0);
+    const kv = smooth(Math.max(C.inertia, 0.001) * 1.6, dt);
+    ctl.vel.lerp(target, kv);
+    camera.position.addScaledVector(ctl.vel, dt);
+
+    /* soft water-surface collision: hold the camera just above the waves
+       unless the user is actively diving (holding descend) */
+    if (C.collide && waterY != null){
+      const diving = k.ControlLeft || k.KeyC;
+      const minY = waterY + 0.55;
+      if (!diving && camera.position.y < minY && camera.position.y > waterY - 3.0)
+        camera.position.y += (minY - camera.position.y) * Math.min(1, dt * 8);
+    }
+  }
   camera.updateMatrixWorld(true);
 }
 

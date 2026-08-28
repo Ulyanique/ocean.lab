@@ -1,5 +1,5 @@
 /* ══════════════════════════════════════════════════════════════════════
-   CONFIGURATION — resolution, cascades, tweakable parameters
+   CONFIGURATION — resolution, cascades, feature toggles, quality knobs
    ══════════════════════════════════════════════════════════════════════ */
 export const QS = new URLSearchParams(location.search);
 export const IS_PHONE = matchMedia('(pointer: coarse)').matches || innerWidth <= 820;
@@ -16,12 +16,59 @@ export const CUT_HI = [BOUND[0], BOUND[1], 9999.0];
 export const TERRAIN_SIZE = 2400.0;   // world extent of the island / seabed patch
 export const TERRAIN_RES  = 768;      // heightfield resolution (mesh + lookup texture)
 
-export const OCEAN_RINGS = 480, OCEAN_SEGS = 720, OCEAN_RMIN = 1.5, OCEAN_RMAX = 24000;
+export const OCEAN_RMIN = 1.5, OCEAN_RMAX = 24000;
 
 /* interactive ripple simulation (2-D damped wave equation on the GPU) */
 export const RIP_N    = IS_PHONE ? 256 : 512;   // ripple grid resolution
 export const RIP_SIZE = 170.0;                  // ripple domain extent (m), follows the camera
 
+/* ── F : feature toggles — every component can be switched off at runtime.
+        Disabling a feature skips its GPU passes entirely (not just hides it). */
+export const F = {
+  waves:     true,          // spectral FFT animation (off → frozen surface, sim paused)
+  ripples:   true,          // interactive ripple layer (rain / splashes)
+  foam:      true,          // Jacobian foam sim + shading
+  swell2:    true,          // secondary swell system in the spectrum
+  island:    false,         // procedural island + seabed (off → infinite open ocean)
+  buoys:     false,         // GPU-buoyancy buoys
+  ssr:       !IS_PHONE,     // screen-space reflections
+  sss:       true,          // subsurface scattering through crests
+  refraction:true,          // screen-space refraction + absorption
+  glitter:   true,          // GGX sun specular
+  caustics:  true,          // wave-derived caustics on the seabed (needs island)
+  godRays:   true,          // underwater light shafts
+  bloom:     true,          // bloom post-pass
+  vignette:  true,          // vignette + grain in the composite
+  probe:     true,          // GPU water-height probe (underwater detection)
+  sky:       true           // analytic sky (off → simple gradient, cheaper)
+};
+
+/* ── Q : quality knobs — continuous / stepped controls, hot-swappable. */
+export const Q = {
+  scale:      IS_PHONE ? 1.0 : 1.5,   // render scale (supersampling ↔ upscale)
+  simRate:    0,                      // FFT sim updates per second (0 = every frame)
+  cascades:   3,                      // active cascades 1..3 (3 = full detail)
+  ssrSteps:   40,                     // SSR ray-march steps 8..64
+  bloomLevels:5,                      // bloom mip chain depth 1..5
+  meshRings:  IS_PHONE ? 320 : 480,   // ocean grid rings
+  meshSegs:   IS_PHONE ? 480 : 720,   // ocean grid segments
+  anisotropy: 1
+};
+
+/* ── C : camera behaviour ────────────────────────────────────────────── */
+export const C = {
+  mode: 'fly',            // 'fly' | 'orbit'
+  fov: 50,
+  sensitivity: 1.0,       // look sensitivity multiplier
+  inertia: 0.12,          // smoothing time-constant (s), 0 = instant
+  invertY: false,
+  speed: 26,              // base fly speed m/s
+  boost: 3.2,             // Shift multiplier
+  collide: true,          // keep the camera out of the water unless diving
+  orbitDist: 60, orbitMinD: 4, orbitMaxD: 4000
+};
+
+/* ── P : physical / visual parameters ────────────────────────────────── */
 export const P = {
   // spectrum (JONSWAP + TMA + Donelan-Banner spreading, gravity-capillary dispersion)
   windSpeed: 11.0, windDir: 38.0, fetch: 210.0 /*km*/, depth: 420.0,
@@ -41,8 +88,8 @@ export const P = {
   clarity: 1.0, absorbR: 0.34, absorbG: 0.085, absorbB: 0.048,
   scatter: '#0f5f6b', sss: '#2fbfa2', sssStrength: 1.5, refract: 0.55,
   // render
-  exposure: 1.05, bloom: 0.42, godRays: 0.85, ssr: !IS_PHONE, glitter: 1.0,
-  scale: IS_PHONE ? 1.0 : 1.5, wire: false, showFoam: true
+  exposure: 1.05, bloom: 0.42, godRays: 0.85, glitter: 1.0,
+  wire: false
 };
 
 export const PRESETS = {
@@ -62,4 +109,20 @@ export const PRESETS = {
   'Monsoon rain': { windSpeed: 15, fetch: 320, swell: 0.5, spread: 0.7, choppiness: 1.5,
     amplitude: 1.05, swellHs: 1.4, swellPeriod: 10, rain: 60, sunElev: 33, turbidity: 9.5,
     rayleigh: 0.8, clarity: 0.7, foamAmount: 1.1, scatter: '#0e4750', exposure: 0.9, bloom: 0.3 }
+};
+
+/* quality presets: one click → coherent set of F/Q switches */
+export const QUALITY_PRESETS = {
+  'Минимум': {
+    Q: { scale: 0.6, simRate: 30, cascades: 2, ssrSteps: 12, bloomLevels: 2, meshRings: 200, meshSegs: 320 },
+    F: { ssr: false, godRays: false, bloom: false, vignette: false, sss: false, caustics: false }
+  },
+  'Баланс': {
+    Q: { scale: 1.0, simRate: 0, cascades: 3, ssrSteps: 24, bloomLevels: 4, meshRings: 360, meshSegs: 540 },
+    F: { ssr: !IS_PHONE, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
+  },
+  'Максимум': {
+    Q: { scale: 1.75, simRate: 0, cascades: 3, ssrSteps: 56, bloomLevels: 5, meshRings: 560, meshSegs: 840 },
+    F: { ssr: true, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
+  }
 };

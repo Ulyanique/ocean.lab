@@ -100,7 +100,7 @@ export const finalPass = makePass(`${GL_HEAD}${GL_DEPTH}
 in vec2 vUv;
 uniform sampler2D uScene, uBloom, uDepth, uRays;
 uniform vec2 uTexel;
-uniform float uExposure, uBloomStr, uUnder, uUWDensity, uTime, uVignette;
+uniform float uExposure, uBloomStr, uUnder, uUWDensity, uTime, uVignette, uGrain, uRaysOn;
 uniform vec3 uUWColor;
 layout(location=0) out vec4 oC;
 
@@ -127,20 +127,21 @@ void main(){
     float d = linearZ(texture(uDepth, vUv).r);
     float f = 1.0 - exp(-d*uUWDensity);
     col = mix(col, uUWColor, sat(f));
-    col += texture(uRays, vUv).rgb;
+    if (uRaysOn > 0.5) col += texture(uRays, vUv).rgb;
   }
-  col += texture(uBloom, vUv).rgb*uBloomStr;
+  if (uBloomStr > 0.0001) col += texture(uBloom, vUv).rgb*uBloomStr;
   col *= uExposure;
   col = aces(col);
 
   vec2 q = vUv - 0.5;
   col *= 1.0 - uVignette*dot(q, q)*1.35;
-  col += (fract(sin(dot(vUv*vec2(1.0 + uTime), vec2(12.9898, 78.233)))*43758.5453) - 0.5)*0.0035;
+  col += (fract(sin(dot(vUv*vec2(1.0 + uTime), vec2(12.9898, 78.233)))*43758.5453) - 0.5)*0.0035*uGrain;
   oC = vec4(toSRGB(max(col, vec3(0.0))), 1.0);
 }`, {
   uScene:{ value: null }, uBloom:{ value: null }, uDepth:{ value: null }, uRays:{ value: null },
   uTexel:{ value: new THREE.Vector2() }, uExposure:{ value: 1 }, uBloomStr:{ value: 0.4 },
   uUnder:{ value: 0 }, uUWDensity:{ value: 0.035 }, uTime:{ value: 0 }, uVignette:{ value: 0.34 },
+  uGrain:{ value: 1 }, uRaysOn:{ value: 0 },
   uUWColor:{ value: new THREE.Vector3(0.02, 0.14, 0.18) },
   uNear:{ value: camera.near }, uFar:{ value: camera.far }
 });

@@ -1,19 +1,21 @@
 /* ══════════════════════════════════════════════════════════════════════
    OCEAN SURFACE — camera-centred exponential radial grid to the horizon.
-   FFT cascades + interactive ripple field, SSR, GGX glitter, SSS,
-   refraction/absorption, Snell's window from below.
+   Infinite by construction: the grid follows the camera, cascades tile
+   all of k-space.  Every shading component is individually switchable
+   via uniforms (no shader recompilation, no quality loss when off).
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { OCEAN_RINGS, OCEAN_SEGS, OCEAN_RMIN, OCEAN_RMAX, CASC_L, TERRAIN_SIZE, RIP_SIZE } from '../config.js';
+import { OCEAN_RMIN, OCEAN_RMAX, CASC_L, TERRAIN_SIZE, RIP_SIZE, Q } from '../config.js';
 import { camera, step } from '../gfx.js';
 import { SKY_U, SUN, mix2 } from '../sky.js';
 import { terrainTex } from '../terrain.js';
 import { GL_HEAD, GL_SKY, GL_NOISE, GL_DEPTH, GL_RIPPLE } from '../shaders/chunks.js';
 
 step('building ocean grid…');
-const oceanGeo = new THREE.BufferGeometry();
-{
-  const rings = OCEAN_RINGS, segs = OCEAN_SEGS;
+
+/* rebuildable radial grid — quality knob can change density at runtime */
+export function buildOceanGeo(rings, segs){
+  const geo = new THREE.BufferGeometry();
   const growth = Math.pow(OCEAN_RMAX / OCEAN_RMIN, 1 / rings);
   const nv = (rings + 1) * segs + 1;
   const pos = new Float32Array(nv * 3);
@@ -36,8 +38,9 @@ const oceanGeo = new THREE.BufferGeometry();
       idx[q++] = a0 + j; idx[q++] = a0 + jn; idx[q++] = a1 + jn;
     }
   }
-  oceanGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  oceanGeo.setIndex(new THREE.BufferAttribute(idx, 1));
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  return geo;
 }
 
 export const oceanU = mix2(SKY_U, {
@@ -47,7 +50,9 @@ export const oceanU = mix2(SKY_U, {
   uV0:{ value: null }, uV1:{ value: null }, uV2:{ value: null },
   uF0:{ value: null }, uF1:{ value: null }, uF2:{ value: null },
   uL0:{ value: CASC_L[0] }, uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] },
+  uCasc:{ value: 3 },                                     // active cascade count
   uTerrain:{ value: terrainTex }, uTerrainSize:{ value: TERRAIN_SIZE },
+  uIsland:{ value: 0.0 },                                 // 0 → infinite open ocean
   uSceneColor:{ value: null }, uSceneDepth:{ value: null },
   uResolution:{ value: new THREE.Vector2(1, 1) },
   uNear:{ value: camera.near }, uFar:{ value: camera.far },
@@ -57,11 +62,13 @@ export const oceanU = mix2(SKY_U, {
   uSSSColor:{ value: new THREE.Vector3(0.18, 0.75, 0.63) },
   uFoamColor:{ value: new THREE.Vector3(0.92, 0.96, 0.98) },
   uSSSStrength:{ value: 1.5 }, uFoamAmount:{ value: 0.9 }, uShoreWidth:{ value: 2.6 },
-  uRefract:{ value: 0.55 }, uSSR:{ value: 1.0 }, uUnderwater:{ value: 0.0 },
+  uRefract:{ value: 0.55 }, uUseRefract:{ value: 1.0 },
+  uSSR:{ value: 1.0 }, uSSRSteps:{ value: 40 },
+  uUnderwater:{ value: 0.0 },
   uFogDensity:{ value: 0.000085 }, uGlitter:{ value: 1.0 },
   /* interactive ripple field */
   uRip:{ value: null }, uRipCenter:{ value: new THREE.Vector2() },
-  uRipSize:{ value: RIP_SIZE }, uRippleAmp:{ value: 1.0 }
+  uRipSize:{ value: RIP_SIZE }, uRippleAmp:{ value: 1.0 }, uUseRip:{ value: 1.0 }
 });
 
 export const oceanMat = new THREE.RawShaderMaterial({
@@ -71,7 +78,8 @@ in vec3 position;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos;
 uniform sampler2D uD0, uD1, uD2, uTerrain;
-uniform float uL0, uL1, uL2, uTerrainSize;
+uniform float uL0, uL1, uL2, uTerrainSize, uIsland, uUseRip;
+uniform int uCasc;
 out vec3 vW; out vec3 vDisp; out float vDist; out float vShoal; out float vViewZ;
 float bedAt(vec2 p){
   vec2 uv = p/uTerrainSize + 0.5;
@@ -84,15 +92,18 @@ void main(){
   float w0 = 1.0 - smoothstep(6000.0, 15000.0, d);
   float w1 = 1.0 - smoothstep(3000.0, 11000.0, d);
   float w2 = 1.0 - smoothstep( 300.0,  1600.0, d);
-  vec3 disp = textureLod(uD0, p.xz/uL0, 0.0).xyz*w0
-            + textureLod(uD1, p.xz/uL1, 0.0).xyz*w1
-            + textureLod(uD2, p.xz/uL2, 0.0).xyz*w2;
-  float bed   = bedAt(p.xz);
-  float shoal = smoothstep(0.0, 9.0, -bed);
-  disp.xz *= mix(0.12, 1.0, shoal);
-  disp.y  *= mix(0.20, 1.0, shoal);
+  vec3 disp = textureLod(uD0, p.xz/uL0, 0.0).xyz*w0;
+  if (uCasc > 1) disp += textureLod(uD1, p.xz/uL1, 0.0).xyz*w1;
+  if (uCasc > 2) disp += textureLod(uD2, p.xz/uL2, 0.0).xyz*w2;
+  float shoal = 1.0;
+  if (uIsland > 0.5){
+    float bed = bedAt(p.xz);
+    shoal = smoothstep(0.0, 9.0, -bed);
+    disp.xz *= mix(0.12, 1.0, shoal);
+    disp.y  *= mix(0.20, 1.0, shoal);
+  }
   /* interactive ripples ride on top of the spectral field */
-  disp.y += rippleAt(p.xz).x;
+  if (uUseRip > 0.5) disp.y += rippleAt(p.xz).x;
   p += disp;
   vW = p; vDisp = disp; vShoal = shoal; vDist = d;
   vec4 mv = viewMatrix*vec4(p, 1.0);
@@ -104,8 +115,9 @@ in vec3 vW; in vec3 vDisp; in float vDist; in float vShoal; in float vViewZ;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uSSSColor, uFoamColor;
 uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uTerrain;
-uniform float uL0,uL1,uL2,uTerrainSize,uTime,uFoamAmount,uShoreWidth,
-              uSSSStrength,uRefract,uSSR,uUnderwater,uFogDensity,uGlitter;
+uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
+              uSSSStrength,uRefract,uUseRefract,uSSR,uUnderwater,uFogDensity,uGlitter,uUseRip;
+uniform int uCasc, uSSRSteps;
 uniform vec2 uResolution;
 layout(location=0) out vec4 oC;
 
@@ -123,55 +135,78 @@ void main(){
   /* ---- surface normal from the cascade slope fields ------------------ */
   float n1 = 1.0 - smoothstep(2500.0, 9000.0, dist);
   float n2 = 1.0 - smoothstep( 260.0, 1500.0, dist);
-  vec4 dv = texture(uV0, vW.xz/uL0)
-          + texture(uV1, vW.xz/uL1)*n1
-          + texture(uV2, vW.xz/uL2)*n2;
+  vec4 dv = texture(uV0, vW.xz/uL0);
+  if (uCasc > 1) dv += texture(uV1, vW.xz/uL1)*n1;
+  if (uCasc > 2) dv += texture(uV2, vW.xz/uL2)*n2;
   float sn = mix(0.22, 1.0, vShoal);
   /* ripple gradient perturbs the slope near the camera */
-  vec4 rip = rippleAt(vW.xz);
-  float rw = (1.0 - smoothstep(30.0, 90.0, dist));
+  vec4 rip = vec4(0.0);
+  float rw = 0.0;
+  if (uUseRip > 0.5){
+    rip = rippleAt(vW.xz);
+    rw  = (1.0 - smoothstep(30.0, 90.0, dist));
+  }
   vec3 N = normalize(vec3(-(dv.x*sn + rip.y*rw*1.6)/(1.0 + dv.z), 1.0,
                           -(dv.y*sn + rip.z*rw*1.6)/(1.0 + dv.w)));
   float facing = dot(V, N);
 
   /* microfacet roughness rises as we lose cascades to distance --------- */
-  float rough = clamp(0.008 + 0.115*(1.0 - n2) + 0.075*(1.0 - n1), 0.006, 0.32);
+  float lodBoost = (uCasc > 2) ? 0.0 : 0.05;      // fewer cascades ⇒ rougher micro-scale
+  float rough = clamp(0.008 + lodBoost + 0.115*(1.0 - n2) + 0.075*(1.0 - n1), 0.006, 0.32);
 
   /* ---- foam: whitecaps (Jacobian) + ambient breakup + shoreline ------ */
-  float foam = texture(uF0, vW.xz/uL0).r*0.7
-             + texture(uF1, vW.xz/uL1).r*n1
-             + texture(uF2, vW.xz/uL2).r*n2*0.85;
-  float fn = fbm(vW.xz*0.85 + vec2(uTime*0.04, -uTime*0.03), 4);
-  foam = sat(foam*uFoamAmount*(0.45 + 1.05*fn));
-  float bed = bedAt(vW.xz);
-  if (bed > -200.0){
-    float wd = max(0.0, vW.y - bed);
-    float shore = 1.0 - smoothstep(0.0, uShoreWidth, wd);
-    shore *= 0.5 + 0.5*sin(wd*2.7 - uTime*1.7 + fbm(vW.xz*0.22, 3)*7.0);
-    foam = sat(foam + shore*1.25);
+  float foam = 0.0;
+  if (uFoamAmount > 0.001){
+    foam = texture(uF0, vW.xz/uL0).r*0.7;
+    if (uCasc > 1) foam += texture(uF1, vW.xz/uL1).r*n1;
+    if (uCasc > 2) foam += texture(uF2, vW.xz/uL2).r*n2*0.85;
+    float fn = fbm(vW.xz*0.85 + vec2(uTime*0.04, -uTime*0.03), 4);
+    foam = sat(foam*uFoamAmount*(0.45 + 1.05*fn));
+    if (uIsland > 0.5){
+      float bed = bedAt(vW.xz);
+      if (bed > -200.0){
+        float wd = max(0.0, vW.y - bed);
+        float shore = 1.0 - smoothstep(0.0, uShoreWidth, wd);
+        shore *= 0.5 + 0.5*sin(wd*2.7 - uTime*1.7 + fbm(vW.xz*0.22, 3)*7.0);
+        foam = sat(foam + shore*1.25);
+      }
+    }
+    /* splash rings whiten slightly */
+    foam = sat(foam + abs(rip.x)*rw*4.5);
   }
-  /* splash rings whiten slightly */
-  foam = sat(foam + abs(rip.x)*rw*4.5);
 
   /* ---- refraction, absorption, in-scattering ------------------------- */
   vec2 suv = gl_FragCoord.xy/uResolution;
-  float z0 = linearZ(texture(uSceneDepth, suv).r);
-  vec2 off = N.xz*uRefract*min(0.09, 3.2/max(vViewZ, 1.0));
-  vec2 ruv = clamp(suv + off, vec2(0.0015), vec2(0.9985));
-  float zr = linearZ(texture(uSceneDepth, ruv).r);
-  if (zr < vViewZ){ ruv = suv; zr = z0; }
-  float path = max(zr - vViewZ, 0.0);
-  vec3 behind = texture(uSceneColor, ruv).rgb;
-  vec3 T = exp(-uAbsorb*min(path, 600.0));
   vec3 inScat = uScatter*(uSunColor*0.30 + skyRadiance(vec3(0.0,1.0,0.0))*0.75);
-  vec3 refracted = behind*T + inScat*(vec3(1.0) - T);
+  vec3 behind = vec3(0.0);
+  vec3 refracted;
+  if (uUseRefract > 0.5){
+    float z0 = linearZ(texture(uSceneDepth, suv).r);
+    vec2 off = N.xz*uRefract*min(0.09, 3.2/max(vViewZ, 1.0));
+    vec2 ruv = clamp(suv + off, vec2(0.0015), vec2(0.9985));
+    float zr = linearZ(texture(uSceneDepth, ruv).r);
+    if (zr < vViewZ){ ruv = suv; zr = z0; }
+    float path = max(zr - vViewZ, 0.0);
+    behind = texture(uSceneColor, ruv).rgb;
+    vec3 T = exp(-uAbsorb*min(path, 600.0));
+    refracted = behind*T + inScat*(vec3(1.0) - T);
+  } else {
+    /* volumetric fallback: view-angle path through deep water — keeps the
+       colour response identical for deep pixels, just skips the lookups  */
+    float path = clamp(14.0/max(abs(V.y), 0.08), 8.0, 600.0);
+    vec3 T = exp(-uAbsorb*path);
+    refracted = inScat*(vec3(1.0) - T);
+  }
 
   /* ---- subsurface scattering through wave crests --------------------- */
-  vec3 rd = refract(-uSunDir, N, 1.0/1.333);
-  float sss = pow(sat(dot(V, -rd)), 4.0);
-  sss *= sat(vDisp.y*0.5 + 0.30);
-  sss *= sat(1.0 - dot(N, uSunDir))*sat(uSunDir.y*4.0);
-  vec3 sssCol = uSSSColor*uSunColor*sss*uSSSStrength;
+  vec3 sssCol = vec3(0.0);
+  if (uSSSStrength > 0.001){
+    vec3 rd = refract(-uSunDir, N, 1.0/1.333);
+    float sss = pow(sat(dot(V, -rd)), 4.0);
+    sss *= sat(vDisp.y*0.5 + 0.30);
+    sss *= sat(1.0 - dot(N, uSunDir))*sat(uSunDir.y*4.0);
+    sssCol = uSSSColor*uSunColor*sss*uSSSStrength;
+  }
 
   /* ---- reflection: sky + screen-space ray march ---------------------- */
   vec3 R = reflect(-V, N);
@@ -181,7 +216,8 @@ void main(){
   if (uSSR > 0.5 && facing > 0.0){
     vec3 pos = vW + N*0.06;
     float sl = max(0.4, dist*0.004);
-    for (int i = 0; i < 40; i++){
+    for (int i = 0; i < 64; i++){
+      if (i >= uSSRSteps) break;
       pos += R*sl; sl *= 1.20;
       vec4 clip = projectionMatrix*viewMatrix*vec4(pos, 1.0);
       if (clip.w <= 0.0) break;
@@ -199,20 +235,23 @@ void main(){
   }
 
   /* ---- sun specular (GGX, widened by solar disc) --------------------- */
-  float a  = max(rough, 0.013) + 0.0047; a *= a;
-  vec3  H  = normalize(uSunDir + V);
-  float nh = sat(dot(N, H)), nv = max(dot(N, V), 1e-3), nl = sat(dot(N, uSunDir));
-  float D  = a*a/(PI*pow(nh*nh*(a*a - 1.0) + 1.0, 2.0));
-  float kk = a*0.5;
-  float G  = (nv/(nv*(1.0-kk)+kk))*(nl/(nl*(1.0-kk)+kk));
-  float Fs = 0.02 + 0.98*pow(1.0 - sat(dot(H, V)), 5.0);
-  vec3  spec = min(uSunColor*(D*G*Fs)/(4.0*nv)*uGlitter, vec3(600.0));
+  vec3 spec = vec3(0.0);
+  if (uGlitter > 0.001){
+    float a  = max(rough, 0.013) + 0.0047; a *= a;
+    vec3  H  = normalize(uSunDir + V);
+    float nh = sat(dot(N, H)), nv = max(dot(N, V), 1e-3), nl = sat(dot(N, uSunDir));
+    float D  = a*a/(PI*pow(nh*nh*(a*a - 1.0) + 1.0, 2.0));
+    float kk = a*0.5;
+    float G  = (nv/(nv*(1.0-kk)+kk))*(nl/(nl*(1.0-kk)+kk));
+    float Fs = 0.02 + 0.98*pow(1.0 - sat(dot(H, V)), 5.0);
+    spec = min(uSunColor*(D*G*Fs)/(4.0*nv)*uGlitter, vec3(600.0));
+  }
 
   /* ---- composite ----------------------------------------------------- */
-  float ct = sat(nv);
-  float F  = 0.02 + 0.98*pow(1.0 - ct, 5.0);
-  F *= (1.0 - foam*0.85);
-  vec3 col = mix(refracted + sssCol, refl, F) + spec*(1.0 - foam*0.7);
+  float ct = sat(max(dot(N, V), 1e-3));
+  float Fr = 0.02 + 0.98*pow(1.0 - ct, 5.0);
+  Fr *= (1.0 - foam*0.85);
+  vec3 col = mix(refracted + sssCol, refl, Fr) + spec*(1.0 - foam*0.7);
 
   vec3 foamLit = uFoamColor*(uSunColor*(0.30 + 0.70*sat(dot(N, uSunDir)))
                + skyRadiance(vec3(0.0,1.0,0.0))*1.25);
@@ -237,5 +276,13 @@ void main(){
   oC = vec4(min(col, vec3(900.0)), 1.0);
 }`
 });
-export const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+
+export const oceanMesh = new THREE.Mesh(buildOceanGeo(Q.meshRings, Q.meshSegs), oceanMat);
 oceanMesh.frustumCulled = false;
+
+/* hot-swap grid density without touching the material */
+export function rebuildOceanMesh(){
+  const old = oceanMesh.geometry;
+  oceanMesh.geometry = buildOceanGeo(Q.meshRings, Q.meshSegs);
+  old.dispose();
+}
