@@ -1,0 +1,726 @@
+import { Matrix4, MathUtils, PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, Vector4 } from 'three';
+import './style.css';
+
+const canvas = document.querySelector('#ocean-canvas');
+const ui = {
+  windSpeed: document.querySelector('#wind-speed'),
+  windSpeedValue: document.querySelector('#wind-speed-value'),
+  directionValue: document.querySelector('#wind-direction-value'),
+  swell: document.querySelector('#swell'),
+  swellValue: document.querySelector('#swell-value'),
+  choppiness: document.querySelector('#choppiness'),
+  choppinessValue: document.querySelector('#choppiness-value'),
+  compass: document.querySelector('#compass'),
+  needle: document.querySelector('.compass-needle'),
+  pauseButton: document.querySelector('#pause-button'),
+  pauseLabel: document.querySelector('#pause-label'),
+  surfaceState: document.querySelector('#surface-state'),
+  surfaceSubstate: document.querySelector('#surface-substate'),
+  fpsValue: document.querySelector('#fps-value'),
+  seaHeight: document.querySelector('#sea-height'),
+  clock: document.querySelector('#clock'),
+};
+
+const oceanShader = /* wgsl */ `
+struct OceanUniforms {
+  viewProj: mat4x4<f32>,
+  cameraPos: vec4<f32>,
+  sunDir: vec4<f32>,
+  params0: vec4<f32>, // time, wind speed, wind heading radians, swell
+  params1: vec4<f32>, // choppiness, foam, weather mood, unused
+  impulses: array<vec4<f32>, 4>,
+};
+
+@group(0) @binding(0) var<uniform> u: OceanUniforms;
+
+struct Sample {
+  height: f32,
+  gradient: vec2<f32>,
+  lateral: vec2<f32>,
+  gerstnerNormal: vec3<f32>,
+};
+
+struct VertexOutput {
+  @builtin(position) position: vec4<f32>,
+  @location(0) worldPosition: vec3<f32>,
+  @location(1) normal: vec3<f32>,
+  @location(2) foam: f32,
+  @location(3) viewDistance: f32,
+};
+
+const PI: f32 = 3.14159265359;
+const GRAVITY: f32 = 9.81;
+const SPECTRAL_WAVES: i32 = 20;
+
+fn hash11(value: f32) -> f32 {
+  var p = fract(value * 0.1031);
+  p = p * (p + 33.33);
+  p = p * (p + p);
+  return fract(p);
+}
+
+fn hash21(point: vec2<f32>) -> f32 {
+  var p = fract(point * vec2<f32>(123.34, 456.21));
+  p = p + dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+fn noise2(point: vec2<f32>) -> f32 {
+  let cell = floor(point);
+  var local = fract(point);
+  local = local * local * (3.0 - 2.0 * local);
+  return mix(
+    mix(hash21(cell), hash21(cell + vec2<f32>(1.0, 0.0)), local.x),
+    mix(hash21(cell + vec2<f32>(0.0, 1.0)), hash21(cell + vec2<f32>(1.0, 1.0)), local.x),
+    local.y
+  );
+}
+
+fn headingDirection(angle: f32) -> vec2<f32> {
+  return normalize(vec2<f32>(sin(angle), -cos(angle)));
+}
+
+fn spectralEnergy(k: f32, direction: vec2<f32>, wind: vec2<f32>) -> f32 {
+  let windSpeed = u.params0.y;
+  let windLength = max(4.0, windSpeed * windSpeed / GRAVITY);
+  let alignment = max(dot(direction, wind), 0.0);
+  var phillips = 0.00082 * exp(-1.0 / max(k * k * windLength * windLength, 0.0001));
+  phillips = phillips * pow(alignment, 2.8) / max(pow(k, 4.0), 0.0001);
+  phillips = phillips * exp(-k * k * 0.018);
+
+  let peakK = GRAVITY / max(windSpeed * windSpeed, 4.0);
+  let peak = exp(-pow((k - peakK) / max(peakK * 0.65, 0.025), 2.0));
+  return phillips * (1.0 + 1.45 * peak);
+}
+
+fn oceanSample(point: vec2<f32>) -> Sample {
+  var result: Sample;
+  result.height = 0.0;
+  result.gradient = vec2<f32>(0.0);
+  result.lateral = vec2<f32>(0.0);
+  result.gerstnerNormal = vec3<f32>(0.0);
+
+  let time = u.params0.x;
+  let windSpeed = u.params0.y;
+  let windHeading = u.params0.z;
+  let swell = u.params0.w;
+  let choppiness = u.params1.x;
+  let wind = headingDirection(windHeading);
+  let windScale = mix(0.72, 1.52, clamp(windSpeed / 22.0, 0.0, 1.0));
+  let spread = mix(1.8, 0.72, clamp(windSpeed / 20.0, 0.0, 1.0));
+
+  for (var i: i32 = 0; i < SPECTRAL_WAVES; i = i + 1) {
+    let fi = f32(i);
+    let normalizedIndex = (fi + 0.5) / f32(SPECTRAL_WAVES);
+    let wavelength = mix(2.8, 66.0, pow(normalizedIndex, 1.24)) * swell * windScale;
+    let k = 2.0 * PI / wavelength;
+    let angle = windHeading + (hash11(fi * 9.17 + 2.4) - 0.5) * spread;
+    let direction = headingDirection(angle);
+    let energy = spectralEnergy(k, direction, wind);
+    var amplitude = 0.034 * sqrt(max(energy * k * k, 0.0));
+    amplitude = amplitude * mix(0.62, 1.28, clamp(windSpeed / 18.0, 0.0, 1.0));
+    amplitude = amplitude * (0.78 + 0.22 * hash11(fi + 4.7));
+    amplitude = clamp(amplitude, 0.004, 0.46) * swell;
+
+    let frequency = sqrt(GRAVITY * k);
+    let phase = dot(point, direction) * k + frequency * time * 0.72 + hash11(fi * 3.1) * 6.28318;
+    let sine = sin(phase);
+    let cosine = cos(phase);
+    let steepness = clamp(choppiness * amplitude * k * 1.42, 0.0, 0.82);
+
+    result.height = result.height + amplitude * cosine;
+    result.gradient = result.gradient - amplitude * k * sine * direction;
+    result.lateral = result.lateral + direction * (amplitude * steepness * sine);
+
+    let horizontalAmplitude = amplitude * steepness;
+    let tangentX = vec3<f32>(
+      1.0 + horizontalAmplitude * k * direction.x * direction.x * cosine,
+      -amplitude * k * direction.x * sine,
+      horizontalAmplitude * k * direction.x * direction.y * cosine,
+    );
+    let tangentZ = vec3<f32>(
+      horizontalAmplitude * k * direction.x * direction.y * cosine,
+      -amplitude * k * direction.y * sine,
+      1.0 + horizontalAmplitude * k * direction.y * direction.y * cosine,
+    );
+    result.gerstnerNormal = result.gerstnerNormal + cross(tangentZ, tangentX);
+  }
+
+  for (var i: i32 = 0; i < 4; i = i + 1) {
+    let fi = f32(i);
+    let wavelength = (0.82 + fi * 0.38) * (0.78 + windSpeed * 0.018);
+    let k = 2.0 * PI / wavelength;
+    let angle = windHeading + (hash11(fi * 7.31 + 19.0) - 0.5) * 2.7;
+    let direction = headingDirection(angle);
+    let amplitude = (0.004 + 0.0012 * hash11(fi + 3.0)) * (0.42 + choppiness * 0.72);
+    let phase = dot(point, direction) * k + sqrt(GRAVITY * k) * time * 0.92 + fi * 1.7;
+    result.height = result.height + amplitude * cos(phase);
+    result.gradient = result.gradient - amplitude * k * sin(phase) * direction;
+  }
+
+  for (var i: i32 = 0; i < 4; i = i + 1) {
+    let impulse = u.impulses[i];
+    let age = time - impulse.z;
+    if (age > 0.0 && age < 5.5 && impulse.w > 0.0) {
+      let offset = point - impulse.xy;
+      let distanceToImpact = length(offset);
+      let radius = age * (2.9 + windSpeed * 0.075);
+      let width = 0.11 + age * 0.042;
+      let ringDistance = distanceToImpact - radius;
+      let ring = exp(-pow(ringDistance / width, 2.0));
+      let envelope = exp(-age * 0.82) * impulse.w;
+      let wave = sin(ringDistance * 10.0) * ring * envelope;
+      result.height = result.height + wave * 0.46;
+      if (distanceToImpact > 0.001) {
+        result.gradient = result.gradient + normalize(offset) * wave * 1.4;
+      }
+    }
+  }
+
+  result.gerstnerNormal = normalize(result.gerstnerNormal);
+  return result;
+}
+
+@vertex
+fn vertexMain(@location(0) position: vec2<f32>) -> VertexOutput {
+  let sample = oceanSample(position);
+  let surfaceXZ = position + sample.lateral * u.params1.x;
+  let worldPosition = vec3<f32>(surfaceXZ.x, sample.height, surfaceXZ.y);
+  let slopeNormal = normalize(vec3<f32>(-sample.gradient.x * 0.72, 1.0, -sample.gradient.y * 0.72));
+  let normal = normalize(mix(sample.gerstnerNormal, slopeNormal, 0.22));
+  let slope = length(sample.gradient);
+  let crest = smoothstep(0.34, 1.18, slope);
+  let foamBreakup = 0.64 + 0.36 * noise2(surfaceXZ * 0.075 + vec2<f32>(u.params0.x * 0.018, -u.params0.x * 0.011));
+
+  var output: VertexOutput;
+  output.position = u.viewProj * vec4<f32>(worldPosition, 1.0);
+  output.worldPosition = worldPosition;
+  output.normal = normal;
+  output.foam = clamp(crest * foamBreakup, 0.0, 1.0);
+  output.viewDistance = distance(u.cameraPos.xyz, worldPosition);
+  return output;
+}
+
+fn skyRadiance(direction: vec3<f32>) -> vec3<f32> {
+  let rd = normalize(direction);
+  let horizon = smoothstep(-0.16, 0.62, rd.y);
+  let storm = clamp(u.params1.z, 0.0, 1.0);
+  let blueHour = clamp(-u.params1.z, 0.0, 1.0);
+  var horizonColor = vec3<f32>(0.34, 0.49, 0.54);
+  var zenithColor = vec3<f32>(0.014, 0.034, 0.078);
+  horizonColor = mix(horizonColor, vec3<f32>(0.23, 0.33, 0.36), storm);
+  horizonColor = mix(horizonColor, vec3<f32>(0.27, 0.43, 0.56), blueHour);
+  zenithColor = mix(zenithColor, vec3<f32>(0.008, 0.016, 0.032), storm);
+  zenithColor = mix(zenithColor, vec3<f32>(0.012, 0.037, 0.095), blueHour);
+  var color = mix(horizonColor, zenithColor, horizon);
+  let haze = exp(-abs(rd.y + 0.015) * 14.0);
+  color = color + vec3<f32>(0.12, 0.105, 0.075) * haze * (1.0 - blueHour * 0.35);
+  let sunDot = max(dot(rd, normalize(u.sunDir.xyz)), 0.0);
+  let sunEnergy = mix(1.0, 0.42, storm) * mix(1.0, 0.72, blueHour);
+  color = color + vec3<f32>(1.0, 0.58, 0.27) * pow(sunDot, 520.0) * 8.0 * sunEnergy;
+  color = color + vec3<f32>(1.0, 0.3, 0.09) * pow(sunDot, 86.0) * 0.075 * sunEnergy;
+  return color;
+}
+
+fn microGradient(point: vec2<f32>) -> vec2<f32> {
+  var gradient = vec2<f32>(0.0);
+  for (var i: i32 = 0; i < 3; i = i + 1) {
+    let fi = f32(i);
+    let k = mix(7.2, 15.0, fi / 2.0);
+    let angle = u.params0.z + (fi - 1.0) * 1.17;
+    let direction = headingDirection(angle);
+    let amplitude = (0.0022 + fi * 0.0008) * (0.7 + u.params0.y * 0.018);
+    let phase = dot(point, direction) * k + u.params0.x * (1.6 + fi * 0.4) + fi * 2.1;
+    gradient = gradient - amplitude * k * sin(phase) * direction;
+  }
+  return gradient;
+}
+
+@fragment
+fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
+  var normal = normalize(input.normal);
+  let micro = microGradient(input.worldPosition.xz);
+  normal = normalize(normal + vec3<f32>(-micro.x * 0.72, 0.0, -micro.y * 0.72));
+  let viewDirection = normalize(u.cameraPos.xyz - input.worldPosition);
+  let reflectedDirection = reflect(-viewDirection, normal);
+  let reflectedSky = skyRadiance(reflectedDirection);
+
+  let facing = max(dot(normal, viewDirection), 0.0);
+  let fresnel = 0.035 + 0.965 * pow(1.0 - facing, 5.0);
+  let horizonLift = smoothstep(0.0, 0.75, 1.0 - normal.y);
+  let deepWater = vec3<f32>(0.006, 0.052, 0.075);
+  let bodyWater = vec3<f32>(0.012, 0.19, 0.215);
+  var water = mix(deepWater, bodyWater, clamp(0.26 + horizonLift * 0.4 + fresnel * 0.7, 0.0, 1.0));
+  water = water + vec3<f32>(0.0, 0.045, 0.037) * (0.5 + 0.5 * sin(input.worldPosition.x * 0.045 + u.params0.x * 0.15));
+  var color = mix(water, reflectedSky, clamp(fresnel * 0.84 + 0.035, 0.0, 0.94));
+
+  let roughness = clamp(0.14 + length(normal.xz) * 0.28, 0.14, 0.46);
+  let sunAlignment = max(dot(reflect(-normalize(u.sunDir.xyz), normal), viewDirection), 0.0);
+  let sunSpecular = pow(sunAlignment, mix(330.0, 88.0, roughness));
+  let broadSpecular = pow(sunAlignment, mix(72.0, 32.0, roughness));
+  color = color + vec3<f32>(1.0, 0.67, 0.38) * sunSpecular * (2.0 - roughness * 0.65);
+  color = color + vec3<f32>(0.46, 0.78, 0.71) * broadSpecular * 0.09;
+
+  let foamNoise = smoothstep(0.28, 0.78, noise2(input.worldPosition.xz * 0.16 + vec2<f32>(u.params0.x * 0.025, 0.0)));
+  let foam = clamp(input.foam * (0.7 + foamNoise * 0.55) * u.params1.y, 0.0, 1.0);
+  let foamColor = mix(vec3<f32>(0.45, 0.72, 0.7), vec3<f32>(0.88, 0.98, 0.91), foam);
+  color = mix(color, foamColor, foam * 0.74);
+
+  let fog = smoothstep(102.0, 235.0, input.viewDistance);
+  let horizonSky = skyRadiance(normalize(u.cameraPos.xyz - input.worldPosition + vec3<f32>(0.0, 2.0, -8.0)));
+  color = mix(color, horizonSky, fog * 0.72);
+  let sparkle = pow(max(dot(reflectedDirection, normalize(u.sunDir.xyz)), 0.0), 75.0);
+  color = color + vec3<f32>(0.6, 0.86, 0.77) * sparkle * (1.0 - fog) * 0.12;
+  return vec4<f32>(color, 1.0);
+}
+`;
+
+const skyShader = /* wgsl */ `
+struct SkyUniforms {
+  invViewProj: mat4x4<f32>,
+  cameraPos: vec4<f32>,
+  sunDir: vec4<f32>,
+  timeMood: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: SkyUniforms;
+
+struct SkyVertexOutput {
+  @builtin(position) position: vec4<f32>,
+  @location(0) ndc: vec2<f32>,
+};
+
+fn hash21(point: vec2<f32>) -> f32 {
+  var p = fract(point * vec2<f32>(123.34, 456.21));
+  p = p + dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+fn noise2(point: vec2<f32>) -> f32 {
+  let cell = floor(point);
+  var local = fract(point);
+  local = local * local * (3.0 - 2.0 * local);
+  return mix(
+    mix(hash21(cell), hash21(cell + vec2<f32>(1.0, 0.0)), local.x),
+    mix(hash21(cell + vec2<f32>(0.0, 1.0)), hash21(cell + vec2<f32>(1.0, 1.0)), local.x),
+    local.y
+  );
+}
+
+fn fbm(point: vec2<f32>) -> f32 {
+  var p = point;
+  var value = 0.0;
+  var amplitude = 0.5;
+  for (var i: i32 = 0; i < 4; i = i + 1) {
+    value = value + noise2(p) * amplitude;
+    p = p * 2.03 + 17.1;
+    amplitude = amplitude * 0.5;
+  }
+  return value;
+}
+
+fn skyRadiance(direction: vec3<f32>) -> vec3<f32> {
+  let rd = normalize(direction);
+  let horizon = smoothstep(-0.16, 0.62, rd.y);
+  let mood = u.timeMood.z;
+  let storm = clamp(mood, 0.0, 1.0);
+  let blueHour = clamp(-mood, 0.0, 1.0);
+  var horizonColor = vec3<f32>(0.34, 0.49, 0.54);
+  var zenithColor = vec3<f32>(0.014, 0.034, 0.078);
+  horizonColor = mix(horizonColor, vec3<f32>(0.23, 0.33, 0.36), storm);
+  horizonColor = mix(horizonColor, vec3<f32>(0.27, 0.43, 0.56), blueHour);
+  zenithColor = mix(zenithColor, vec3<f32>(0.008, 0.016, 0.032), storm);
+  zenithColor = mix(zenithColor, vec3<f32>(0.012, 0.037, 0.095), blueHour);
+  var color = mix(horizonColor, zenithColor, horizon);
+  let haze = exp(-abs(rd.y + 0.015) * 14.0);
+  color = color + vec3<f32>(0.12, 0.105, 0.075) * haze * (1.0 - blueHour * 0.35);
+  let cloudUv = rd.xz / max(0.12, rd.y + 0.38);
+  let cloudBand = smoothstep(0.57, 0.82, fbm(cloudUv * 0.42 + vec2<f32>(u.timeMood.x * 0.0015, 0.0))) * smoothstep(0.04, 0.52, rd.y);
+  color = mix(color, color + vec3<f32>(0.09, 0.095, 0.085), cloudBand * mix(0.18, 0.68, storm));
+  let sunDot = max(dot(rd, normalize(u.sunDir.xyz)), 0.0);
+  let sunEnergy = mix(1.0, 0.42, storm) * mix(1.0, 0.72, blueHour);
+  color = color + vec3<f32>(1.0, 0.58, 0.27) * pow(sunDot, 520.0) * 8.0 * sunEnergy;
+  color = color + vec3<f32>(1.0, 0.3, 0.09) * pow(sunDot, 86.0) * 0.075 * sunEnergy;
+  return color;
+}
+
+@vertex
+fn skyVertex(@builtin(vertex_index) vertexIndex: u32) -> SkyVertexOutput {
+  var positions = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -1.0),
+    vec2<f32>(3.0, -1.0),
+    vec2<f32>(-1.0, 3.0),
+  );
+  var output: SkyVertexOutput;
+  output.position = vec4<f32>(positions[vertexIndex], 1.0, 1.0);
+  output.ndc = positions[vertexIndex];
+  return output;
+}
+
+@fragment
+fn skyFragment(input: SkyVertexOutput) -> @location(0) vec4<f32> {
+  let clip = vec4<f32>(input.ndc, 1.0, 1.0);
+  let farPoint = u.invViewProj * clip;
+  let worldPoint = farPoint.xyz / farPoint.w;
+  let ray = normalize(worldPoint - u.cameraPos.xyz);
+  return vec4<f32>(skyRadiance(ray), 1.0);
+}
+`;
+
+const state = {
+  windSpeed: 13,
+  direction: 315,
+  swell: 1,
+  choppiness: 0.72,
+  foam: 0.78,
+  mood: 0,
+  running: true,
+  simulationTime: 0,
+  orbitX: 0,
+  orbitY: 0,
+};
+
+const sunDirection = new Vector3(-0.28, 0.26, -0.925).normalize();
+const impulses = Array.from({ length: 4 }, () => new Vector4(0, 0, -100, 0));
+const camera = new PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 600);
+camera.position.set(0, 10.5, 28);
+camera.lookAt(0, 0, -36);
+const viewProjection = new Matrix4();
+const inverseViewProjection = new Matrix4();
+const raycaster = new Raycaster();
+const pointer = new Vector2();
+const waterPlane = new Plane(new Vector3(0, 1, 0), 0);
+const impactPoint = new Vector3();
+const desiredCamera = new Vector3();
+const lookTarget = new Vector3();
+let impulseIndex = 0;
+let webgpu = null;
+let depthTexture = null;
+let oceanUniformBuffer = null;
+let skyUniformBuffer = null;
+let oceanBindGroup = null;
+let skyBindGroup = null;
+let oceanPipeline = null;
+let skyPipeline = null;
+let vertexBuffer = null;
+let indexBuffer = null;
+let indexCount = 0;
+let device = null;
+let context = null;
+let canvasFormat = null;
+
+function cardinalDirection(degrees) {
+  const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  return names[Math.round((degrees % 360) / 45) % 8];
+}
+
+function setRangeFill(input) {
+  const percent = ((Number(input.value) - Number(input.min)) / (Number(input.max) - Number(input.min))) * 100;
+  input.style.setProperty('--fill', `${percent}%`);
+}
+
+function updateDirectionUI() {
+  const degree = (state.direction + 360) % 360;
+  ui.directionValue.innerHTML = `${cardinalDirection(degree)} <small>${Math.round(degree)}°</small>`;
+  ui.needle.style.transform = `rotate(${degree}deg)`;
+}
+
+function syncUI() {
+  ui.windSpeed.value = state.windSpeed;
+  ui.swell.value = state.swell;
+  ui.choppiness.value = state.choppiness;
+  setRangeFill(ui.windSpeed);
+  setRangeFill(ui.swell);
+  setRangeFill(ui.choppiness);
+  ui.windSpeedValue.innerHTML = `${state.windSpeed.toFixed(1)} <small>m/s</small>`;
+  ui.swellValue.innerHTML = `${state.swell.toFixed(2)} <small>×</small>`;
+  ui.choppinessValue.innerHTML = `${state.choppiness.toFixed(2)} <small>κ</small>`;
+  ui.seaHeight.textContent = (0.22 + state.windSpeed * 0.075 * state.swell).toFixed(2);
+  updateDirectionUI();
+}
+
+function setPreset(name) {
+  const presets = {
+    open: { windSpeed: 13, direction: 315, swell: 1, choppiness: 0.72, foam: 0.78, mood: 0 },
+    storm: { windSpeed: 22.4, direction: 28, swell: 1.5, choppiness: 1.04, foam: 1.0, mood: 1 },
+    calm: { windSpeed: 5.6, direction: 248, swell: 0.68, choppiness: 0.3, foam: 0.25, mood: -1 },
+  };
+  Object.assign(state, presets[name]);
+  document.querySelectorAll('.preset').forEach((button) => button.classList.toggle('active', button.dataset.preset === name));
+  syncUI();
+}
+
+function setPaused(paused) {
+  state.running = !paused;
+  ui.pauseButton.classList.toggle('is-playing', paused);
+  ui.pauseLabel.textContent = paused ? 'RESUME' : 'PAUSE';
+  ui.surfaceState.textContent = paused ? 'PAUSED' : 'ACTIVE';
+  ui.surfaceSubstate.textContent = paused ? 'clock frozen' : 'WGSL analytical normal';
+}
+
+function resetView() {
+  state.orbitX = 0;
+  state.orbitY = 0;
+  setPreset('open');
+}
+
+ui.windSpeed.addEventListener('input', () => {
+  state.windSpeed = Number(ui.windSpeed.value);
+  document.querySelectorAll('.preset').forEach((button) => button.classList.remove('active'));
+  syncUI();
+});
+ui.swell.addEventListener('input', () => {
+  state.swell = Number(ui.swell.value);
+  document.querySelectorAll('.preset').forEach((button) => button.classList.remove('active'));
+  syncUI();
+});
+ui.choppiness.addEventListener('input', () => {
+  state.choppiness = Number(ui.choppiness.value);
+  document.querySelectorAll('.preset').forEach((button) => button.classList.remove('active'));
+  syncUI();
+});
+document.querySelectorAll('.preset').forEach((button) => button.addEventListener('click', () => setPreset(button.dataset.preset)));
+ui.pauseButton.addEventListener('click', () => setPaused(state.running));
+document.querySelector('#reset-view').addEventListener('click', resetView);
+window.addEventListener('keydown', (event) => {
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLButtonElement) return;
+  if (event.key.toLowerCase() === 'r') resetView();
+  if (event.code === 'Space') {
+    event.preventDefault();
+    setPaused(state.running);
+  }
+});
+
+let compassDragging = false;
+function updateCompassFromPointer(event) {
+  const rect = ui.compass.getBoundingClientRect();
+  const x = event.clientX - (rect.left + rect.width / 2);
+  const y = event.clientY - (rect.top + rect.height / 2);
+  if (Math.hypot(x, y) < 8) return;
+  state.direction = Math.round((Math.atan2(x, -y) * 180 / Math.PI + 360) % 360);
+  document.querySelectorAll('.preset').forEach((button) => button.classList.remove('active'));
+  updateDirectionUI();
+}
+ui.compass.addEventListener('pointerdown', (event) => {
+  compassDragging = true;
+  ui.compass.setPointerCapture(event.pointerId);
+  updateCompassFromPointer(event);
+});
+ui.compass.addEventListener('pointermove', (event) => { if (compassDragging) updateCompassFromPointer(event); });
+ui.compass.addEventListener('pointerup', () => { compassDragging = false; });
+ui.compass.addEventListener('pointercancel', () => { compassDragging = false; });
+
+let pointerDown = false;
+let pointerMoved = false;
+let lastPointer = { x: 0, y: 0 };
+canvas.addEventListener('pointerdown', (event) => {
+  pointerDown = true;
+  pointerMoved = false;
+  lastPointer = { x: event.clientX, y: event.clientY };
+  canvas.setPointerCapture(event.pointerId);
+});
+canvas.addEventListener('pointermove', (event) => {
+  if (!pointerDown) return;
+  const dx = event.clientX - lastPointer.x;
+  const dy = event.clientY - lastPointer.y;
+  if (Math.abs(dx) + Math.abs(dy) > 2) pointerMoved = true;
+  state.orbitX = MathUtils.clamp(state.orbitX - dx * 0.0021, -0.72, 0.72);
+  state.orbitY = MathUtils.clamp(state.orbitY + dy * 0.0015, -0.38, 0.38);
+  lastPointer = { x: event.clientX, y: event.clientY };
+});
+canvas.addEventListener('pointerup', (event) => {
+  if (pointerDown && !pointerMoved) {
+    pointer.set((event.clientX / window.innerWidth) * 2 - 1, -(event.clientY / window.innerHeight) * 2 + 1);
+    raycaster.setFromCamera(pointer, camera);
+    if (raycaster.ray.intersectPlane(waterPlane, impactPoint) && Math.abs(impactPoint.x) < 122 && Math.abs(impactPoint.z) < 122) {
+      impulses[impulseIndex].set(impactPoint.x, impactPoint.z, state.simulationTime, 1.0);
+      impulseIndex = (impulseIndex + 1) % impulses.length;
+    }
+  }
+  pointerDown = false;
+  pointerMoved = false;
+});
+canvas.addEventListener('pointercancel', () => { pointerDown = false; pointerMoved = false; });
+
+function applyCamera() {
+  desiredCamera.set(
+    Math.sin(state.orbitX) * 35,
+    10.5 + state.orbitY * 17,
+    Math.cos(state.orbitX) * 28,
+  );
+  camera.position.lerp(desiredCamera, 0.075);
+  lookTarget.set(state.orbitX * 3.2, 0.15 + state.orbitY * 1.5, -36);
+  camera.lookAt(lookTarget);
+  camera.updateMatrixWorld();
+  viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  inverseViewProjection.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
+}
+
+function createGrid(size = 260, segments = window.innerWidth < 700 ? 190 : 340) {
+  const vertices = new Float32Array((segments + 1) * (segments + 1) * 2);
+  let vertexOffset = 0;
+  for (let z = 0; z <= segments; z += 1) {
+    for (let x = 0; x <= segments; x += 1) {
+      vertices[vertexOffset++] = (x / segments - 0.5) * size;
+      vertices[vertexOffset++] = (z / segments - 0.5) * size;
+    }
+  }
+  const indices = new Uint32Array(segments * segments * 6);
+  let indexOffset = 0;
+  const row = segments + 1;
+  for (let z = 0; z < segments; z += 1) {
+    for (let x = 0; x < segments; x += 1) {
+      const topLeft = z * row + x;
+      const topRight = topLeft + 1;
+      const bottomLeft = topLeft + row;
+      const bottomRight = bottomLeft + 1;
+      indices[indexOffset++] = topLeft;
+      indices[indexOffset++] = bottomLeft;
+      indices[indexOffset++] = topRight;
+      indices[indexOffset++] = topRight;
+      indices[indexOffset++] = bottomLeft;
+      indices[indexOffset++] = bottomRight;
+    }
+  }
+  return { vertices, indices };
+}
+
+function writeOceanUniforms() {
+  const data = new Float32Array(44);
+  data.set(viewProjection.elements, 0);
+  data.set([camera.position.x, camera.position.y, camera.position.z, 1], 16);
+  data.set([sunDirection.x, sunDirection.y, sunDirection.z, 1], 20);
+  data.set([state.simulationTime, state.windSpeed, MathUtils.degToRad(state.direction), state.swell], 24);
+  data.set([state.choppiness, state.foam, state.mood, 0], 28);
+  for (let i = 0; i < impulses.length; i += 1) data.set(impulses[i].toArray(), 32 + i * 4);
+  device.queue.writeBuffer(oceanUniformBuffer, 0, data);
+
+  const skyData = new Float32Array(28);
+  skyData.set(inverseViewProjection.elements, 0);
+  skyData.set([camera.position.x, camera.position.y, camera.position.z, 1], 16);
+  skyData.set([sunDirection.x, sunDirection.y, sunDirection.z, 1], 20);
+  skyData.set([state.simulationTime, 0, state.mood, 0], 24);
+  device.queue.writeBuffer(skyUniformBuffer, 0, skyData);
+}
+
+function resize() {
+  if (!webgpu) return;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const pixelRatio = Math.min(window.devicePixelRatio, width < 700 ? 1.35 : 1.8);
+  const pixelWidth = Math.max(1, Math.floor(width * pixelRatio));
+  const pixelHeight = Math.max(1, Math.floor(height * pixelRatio));
+  canvas.width = pixelWidth;
+  canvas.height = pixelHeight;
+  context.configure({ device, format: canvasFormat, alphaMode: 'opaque' });
+  if (depthTexture) depthTexture.destroy();
+  depthTexture = device.createTexture({ size: [pixelWidth, pixelHeight, 1], format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+}
+
+async function initWebGPU() {
+  if (!navigator.gpu) throw new Error('WebGPU is not available in this browser.');
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) throw new Error('No compatible WebGPU adapter was found.');
+  device = await adapter.requestDevice();
+  context = canvas.getContext('webgpu');
+  canvasFormat = navigator.gpu.getPreferredCanvasFormat();
+
+  const grid = createGrid();
+  vertexBuffer = device.createBuffer({ size: grid.vertices.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  indexBuffer = device.createBuffer({ size: grid.indices.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(vertexBuffer, 0, grid.vertices);
+  device.queue.writeBuffer(indexBuffer, 0, grid.indices);
+  indexCount = grid.indices.length;
+
+  oceanUniformBuffer = device.createBuffer({ size: 44 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  skyUniformBuffer = device.createBuffer({ size: 28 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+
+  const oceanModule = device.createShaderModule({ code: oceanShader });
+  const skyModule = device.createShaderModule({ code: skyShader });
+  oceanPipeline = device.createRenderPipeline({
+    layout: 'auto',
+    vertex: {
+      module: oceanModule,
+      entryPoint: 'vertexMain',
+      buffers: [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] }],
+    },
+    fragment: { module: oceanModule, entryPoint: 'fragmentMain', targets: [{ format: canvasFormat }] },
+    primitive: { topology: 'triangle-list', cullMode: 'none' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+  });
+  skyPipeline = device.createRenderPipeline({
+    layout: 'auto',
+    vertex: { module: skyModule, entryPoint: 'skyVertex' },
+    fragment: { module: skyModule, entryPoint: 'skyFragment', targets: [{ format: canvasFormat }] },
+    primitive: { topology: 'triangle-list' },
+  });
+  oceanBindGroup = device.createBindGroup({ layout: oceanPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: oceanUniformBuffer } }] });
+  skyBindGroup = device.createBindGroup({ layout: skyPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: skyUniformBuffer } }] });
+  webgpu = true;
+  resize();
+  window.addEventListener('resize', resize);
+  ui.surfaceSubstate.textContent = 'WGSL analytical normal';
+}
+
+function showWebGPUError(error) {
+  console.error(error);
+  const message = document.createElement('div');
+  message.className = 'gpu-error';
+  message.innerHTML = '<strong>WebGPU required</strong><span>Enable WebGPU in a current Chromium, Edge or Safari browser to run this ocean field.</span>';
+  document.querySelector('#app').appendChild(message);
+  ui.surfaceState.textContent = 'NO GPU';
+  ui.surfaceSubstate.textContent = 'WebGPU unavailable';
+}
+
+function render() {
+  const encoder = device.createCommandEncoder();
+  const pass = encoder.beginRenderPass({
+    colorAttachments: [{ view: context.getCurrentTexture().createView(), clearValue: { r: 0.004, g: 0.012, b: 0.018, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+    depthStencilAttachment: { view: depthTexture.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+  });
+  pass.setPipeline(skyPipeline);
+  pass.setBindGroup(0, skyBindGroup);
+  pass.draw(3);
+  pass.setPipeline(oceanPipeline);
+  pass.setBindGroup(0, oceanBindGroup);
+  pass.setVertexBuffer(0, vertexBuffer);
+  pass.setIndexBuffer(indexBuffer, 'uint32');
+  pass.drawIndexed(indexCount);
+  pass.end();
+  device.queue.submit([encoder.finish()]);
+}
+
+syncUI();
+setPaused(false);
+let lastFrame = performance.now();
+let frameAccumulator = 0;
+let frameCount = 0;
+const startedAt = performance.now();
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  if (!webgpu) return;
+  const delta = Math.min((now - lastFrame) / 1000, 0.08);
+  lastFrame = now;
+  if (state.running) state.simulationTime += delta;
+  applyCamera();
+  writeOceanUniforms();
+  render();
+
+  frameAccumulator += delta;
+  frameCount += 1;
+  if (frameAccumulator > 0.5) {
+    ui.fpsValue.textContent = String(Math.min(99, Math.round(frameCount / frameAccumulator)));
+    frameAccumulator = 0;
+    frameCount = 0;
+  }
+  const elapsed = Math.floor((now - startedAt) / 1000);
+  const hours = String(Math.floor(elapsed / 3600)).padStart(2, '0');
+  const minutes = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0');
+  const seconds = String(elapsed % 60).padStart(2, '0');
+  ui.clock.textContent = `${hours}:${minutes}:${seconds}`;
+}
+
+initWebGPU().then(() => requestAnimationFrame(animate)).catch(showWebGPUError);
