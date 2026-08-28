@@ -1,0 +1,72 @@
+/* ══════════════════════════════════════════════════════════════════════
+   SUN / SKY — Preetham analytic model, CPU-side derived uniforms + dome
+   ══════════════════════════════════════════════════════════════════════ */
+import * as THREE from 'three';
+import { P } from './config.js';
+import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
+
+export const SUN = {
+  dir:   new THREE.Vector3(0, 1, 0),
+  betaR: new THREE.Vector3(),
+  betaM: new THREE.Vector3(),
+  E: 1000, color: new THREE.Vector3(1, 1, 1)
+};
+const MIE_K = [0.686, 0.678, 0.666];
+const MIE_CONST = 1.8399918514433978e14;
+const SIMPLE_RAYLEIGH = [0.0005 / 94, 0.0005 / 40, 0.0005 / 18];
+
+export function updateSun(){
+  const el = P.sunElev * Math.PI / 180, az = P.sunAzim * Math.PI / 180;
+  SUN.dir.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).normalize();
+
+  const fade = 1.0 - Math.min(1, Math.max(0, 1.0 - Math.exp(SUN.dir.y)));
+  const rc   = P.rayleigh - (1.0 - fade);
+  SUN.betaR.set(SIMPLE_RAYLEIGH[0] * rc, SIMPLE_RAYLEIGH[1] * rc, SIMPLE_RAYLEIGH[2] * rc);
+  const mc = 0.434 * ((0.2 * P.turbidity) * 10e-18) * MIE_CONST * P.mie;
+  SUN.betaM.set(mc * MIE_K[0], mc * MIE_K[1], mc * MIE_K[2]);
+
+  const cutoff = Math.PI / 1.95, steep = 1.5, EE = 1000.0;
+  const cz = Math.min(1, Math.max(-1, SUN.dir.y));
+  SUN.E = EE * Math.max(0, 1.0 - Math.exp(-((cutoff - Math.acos(cz)) / steep)));
+
+  // direct-sun transmittance along the slant path → warm colour at low elevation
+  const zen = Math.acos(Math.max(0, cz));
+  const inv = 1.0 / (Math.cos(zen) + 0.15 * Math.pow(Math.max(93.885 - zen * 180 / Math.PI, 1e-3), -1.253));
+  const bR = [SUN.betaR.x, SUN.betaR.y, SUN.betaR.z], bM = [SUN.betaM.x, SUN.betaM.y, SUN.betaM.z];
+  const fx = bR.map((b, i) => Math.exp(-(b * 8.4e3 + bM[i] * 1.25e3) * inv));
+  const vis = Math.max(0, Math.min(1, (SUN.dir.y + 0.035) * 14.0));
+  SUN.color.set(fx[0], fx[1], fx[2]).multiplyScalar(P.sunPower * vis);
+}
+updateSun();
+
+export const SKY_U = {
+  uSunDir:{ value: SUN.dir }, uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
+  uSunE:{ value: SUN.E }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain }
+};
+export function refreshSkyUniforms(){
+  updateSun();
+  SKY_U.uSunE.value = SUN.E;
+  SKY_U.uMieG.value = P.mieG;
+  SKY_U.uSkyGain.value = P.skyGain;
+}
+export const mix2 = (...o) => Object.assign({}, ...o);
+
+/* ── sky dome ────────────────────────────────────────────────────────── */
+export const skyMat = new THREE.RawShaderMaterial({
+  glslVersion: THREE.GLSL3, side: THREE.BackSide, depthWrite: false, depthTest: false,
+  uniforms: mix2(SKY_U, { uCamPos:{ value: new THREE.Vector3() } }),
+  vertexShader: `${GL_HEAD}
+in vec3 position;
+uniform mat4 modelViewMatrix, projectionMatrix, modelMatrix;
+out vec3 vW;
+void main(){ vW = (modelMatrix*vec4(position,1.0)).xyz;
+             gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+  fragmentShader: `${GL_HEAD}${GL_SKY}
+in vec3 vW;
+uniform vec3 uCamPos;
+layout(location=0) out vec4 oC;
+void main(){ oC = vec4(skyRadiance(normalize(vW - uCamPos)), 1.0); }`
+});
+export const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(20000, 48, 32), skyMat);
+skyMesh.frustumCulled = false;
+skyMesh.renderOrder = -1000;

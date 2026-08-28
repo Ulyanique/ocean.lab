@@ -1,0 +1,65 @@
+/* ══════════════════════════════════════════════════════════════════════
+   CONFIGURATION — resolution, cascades, tweakable parameters
+   ══════════════════════════════════════════════════════════════════════ */
+export const QS = new URLSearchParams(location.search);
+export const IS_PHONE = matchMedia('(pointer: coarse)').matches || innerWidth <= 820;
+
+export const N     = [128, 256, 512, 1024].includes(+QS.get('n')) ? +QS.get('n') : (IS_PHONE ? 256 : 512);
+export const LOG2N = Math.round(Math.log2(N));
+export const CASC   = 3;                                   // number of spectral cascades
+export const CASC_L = [768.0, 121.0, 19.0];                // tile size (m) per cascade
+// spectral band boundaries so cascades partition k-space without overlap
+const BOUND = [2 * Math.PI * 6.0 / CASC_L[1], 2 * Math.PI * 6.0 / CASC_L[2]];
+export const CUT_LO = [0.0001, BOUND[0], BOUND[1]];
+export const CUT_HI = [BOUND[0], BOUND[1], 9999.0];
+
+export const TERRAIN_SIZE = 2400.0;   // world extent of the island / seabed patch
+export const TERRAIN_RES  = 768;      // heightfield resolution (mesh + lookup texture)
+
+export const OCEAN_RINGS = 480, OCEAN_SEGS = 720, OCEAN_RMIN = 1.5, OCEAN_RMAX = 24000;
+
+/* interactive ripple simulation (2-D damped wave equation on the GPU) */
+export const RIP_N    = IS_PHONE ? 256 : 512;   // ripple grid resolution
+export const RIP_SIZE = 170.0;                  // ripple domain extent (m), follows the camera
+
+export const P = {
+  // spectrum (JONSWAP + TMA + Donelan-Banner spreading, gravity-capillary dispersion)
+  windSpeed: 11.0, windDir: 38.0, fetch: 210.0 /*km*/, depth: 420.0,
+  swell: 0.72, spread: 0.62, shortWaves: 0.0075, amplitude: 1.0, choppiness: 1.30,
+  timeScale: 1.0,
+  // independent secondary swell (crossed sea)
+  swellHs: 0.9, swellPeriod: 11.5, swellDir: 305.0, swellSpread: 0.16,
+  // foam
+  foamThreshold: 0.62, foamStrength: 1.05, foamDecay: 0.42, foamAmount: 0.90,
+  foamDrift: 1.0, shoreWidth: 2.6,
+  // interaction (ripple physics)
+  rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0,
+  // sky / sun
+  sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
+  mie: 0.0075, mieG: 0.80, sunPower: 2.6, skyGain: 1.0,
+  // water optics
+  clarity: 1.0, absorbR: 0.34, absorbG: 0.085, absorbB: 0.048,
+  scatter: '#0f5f6b', sss: '#2fbfa2', sssStrength: 1.5, refract: 0.55,
+  // render
+  exposure: 1.05, bloom: 0.42, godRays: 0.85, ssr: !IS_PHONE, glitter: 1.0,
+  scale: IS_PHONE ? 1.0 : 1.5, wire: false, showFoam: true
+};
+
+export const PRESETS = {
+  'Tropical calm': { windSpeed: 6.5, fetch: 120, swell: 0.85, choppiness: 1.05, amplitude: 1.0,
+    swellHs: 0.6, swellPeriod: 13, sunElev: 52, sunAzim: 150, turbidity: 2.2, clarity: 1.6,
+    foamAmount: 0.55, absorbR: 0.30, absorbG: 0.055, absorbB: 0.030, scatter: '#12707d', exposure: 1.0 },
+  'Golden hour': { windSpeed: 10.5, fetch: 230, swell: 0.7, choppiness: 1.3, amplitude: 1.0,
+    swellHs: 1.1, swellPeriod: 11, sunElev: 5.5, sunAzim: 118, turbidity: 3.4, rayleigh: 2.4,
+    clarity: 1.0, foamAmount: 0.85, scatter: '#0d5560', exposure: 1.15, bloom: 0.55 },
+  'Open storm': { windSpeed: 24, fetch: 700, depth: 1500, swell: 0.35, spread: 0.85,
+    swellHs: 2.6, swellPeriod: 14, swellDir: 250, choppiness: 1.75, amplitude: 1.15,
+    sunElev: 26, turbidity: 7.5, rayleigh: 1.1, clarity: 0.55, foamAmount: 1.5,
+    foamStrength: 2.0, foamDecay: 0.28, scatter: '#124049', exposure: 0.85, bloom: 0.32 },
+  'Glass morning': { windSpeed: 3.2, fetch: 60, swell: 0.95, choppiness: 0.8, amplitude: 0.9,
+    swellHs: 0.35, swellPeriod: 15, sunElev: 11, sunAzim: 96, turbidity: 2.0, rayleigh: 2.6,
+    clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 1.1, bloom: 0.5 },
+  'Monsoon rain': { windSpeed: 15, fetch: 320, swell: 0.5, spread: 0.7, choppiness: 1.5,
+    amplitude: 1.05, swellHs: 1.4, swellPeriod: 10, rain: 60, sunElev: 33, turbidity: 9.5,
+    rayleigh: 0.8, clarity: 0.7, foamAmount: 1.1, scatter: '#0e4750', exposure: 0.9, bloom: 0.3 }
+};
