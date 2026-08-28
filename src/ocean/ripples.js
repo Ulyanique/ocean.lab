@@ -77,7 +77,18 @@ export function addDrop(wx, wz, radiusM, amp){
 }
 
 const _tmp = new THREE.Vector2();
+let idleT = 999;                            // seconds since last excitation
+
+/* true while the field carries visible energy — lets the caller skip
+   both this GPU pass and the surface shader's ripple sampling */
+export function ripplesActive(){ return idleT < 12; }
+
 export function stepRipples(dt, camX, camZ){
+  /* idle sleep: with no rain and no queued drops the field decays to
+     nothing in ~10 s (damp 0.72^t) — stop burning a GPU pass on it */
+  if (P.rain > 0 || drops.length > 0) idleT = 0; else idleT += dt;
+  if (!ripplesActive()) return;
+
   /* recentre the grid on the camera in whole-texel steps so the field
      translates without resampling blur */
   const texel = RIP_SIZE / RIP_N;
