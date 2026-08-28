@@ -148,11 +148,11 @@ fn oceanSample(point: vec2<f32>) -> Sample {
 
   for (var i: i32 = 0; i < 4; i = i + 1) {
     let fi = f32(i);
-    let wavelength = (0.82 + fi * 0.38) * (0.78 + windSpeed * 0.018);
+    let wavelength = (1.45 + fi * 0.62) * (0.82 + windSpeed * 0.014);
     let k = 2.0 * PI / wavelength;
     let angle = windHeading + (hash11(fi * 7.31 + 19.0) - 0.5) * 2.7;
     let direction = headingDirection(angle);
-    let amplitude = (0.004 + 0.0012 * hash11(fi + 3.0)) * (0.42 + choppiness * 0.72);
+    let amplitude = (0.0022 + 0.0007 * hash11(fi + 3.0)) * (0.42 + choppiness * 0.56);
     let phase = dot(point, direction) * k + sqrt(GRAVITY * k) * time * 0.92 + fi * 1.7;
     result.height = result.height + amplitude * cos(phase);
     result.gradient = result.gradient - amplitude * k * sin(phase) * direction;
@@ -222,8 +222,8 @@ fn skyRadiance(direction: vec3<f32>) -> vec3<f32> {
   color = color + vec3<f32>(0.12, 0.105, 0.075) * haze * (1.0 - blueHour * 0.35);
   let sunDot = max(dot(rd, normalize(u.sunDir.xyz)), 0.0);
   let sunEnergy = mix(1.0, 0.42, storm) * mix(1.0, 0.72, blueHour);
-  color = color + vec3<f32>(1.0, 0.58, 0.27) * pow(sunDot, 520.0) * 8.0 * sunEnergy;
-  color = color + vec3<f32>(1.0, 0.3, 0.09) * pow(sunDot, 86.0) * 0.075 * sunEnergy;
+  color = color + vec3<f32>(1.0, 0.58, 0.27) * pow(sunDot, 720.0) * 7.0 * sunEnergy;
+  color = color + vec3<f32>(1.0, 0.3, 0.09) * pow(sunDot, 190.0) * 0.045 * sunEnergy;
   return color;
 }
 
@@ -231,10 +231,10 @@ fn microGradient(point: vec2<f32>) -> vec2<f32> {
   var gradient = vec2<f32>(0.0);
   for (var i: i32 = 0; i < 3; i = i + 1) {
     let fi = f32(i);
-    let k = mix(7.2, 15.0, fi / 2.0);
+    let k = mix(5.0, 10.5, fi / 2.0);
     let angle = u.params0.z + (fi - 1.0) * 1.17;
     let direction = headingDirection(angle);
-    let amplitude = (0.0022 + fi * 0.0008) * (0.7 + u.params0.y * 0.018);
+    let amplitude = (0.0011 + fi * 0.00045) * (0.7 + u.params0.y * 0.014);
     let phase = dot(point, direction) * k + u.params0.x * (1.6 + fi * 0.4) + fi * 2.1;
     gradient = gradient - amplitude * k * sin(phase) * direction;
   }
@@ -351,8 +351,8 @@ fn skyRadiance(direction: vec3<f32>) -> vec3<f32> {
   color = mix(color, color + vec3<f32>(0.09, 0.095, 0.085), cloudBand * mix(0.18, 0.68, storm));
   let sunDot = max(dot(rd, normalize(u.sunDir.xyz)), 0.0);
   let sunEnergy = mix(1.0, 0.42, storm) * mix(1.0, 0.72, blueHour);
-  color = color + vec3<f32>(1.0, 0.58, 0.27) * pow(sunDot, 520.0) * 8.0 * sunEnergy;
-  color = color + vec3<f32>(1.0, 0.3, 0.09) * pow(sunDot, 86.0) * 0.075 * sunEnergy;
+  color = color + vec3<f32>(1.0, 0.58, 0.27) * pow(sunDot, 720.0) * 7.0 * sunEnergy;
+  color = color + vec3<f32>(1.0, 0.3, 0.09) * pow(sunDot, 190.0) * 0.045 * sunEnergy;
   return color;
 }
 
