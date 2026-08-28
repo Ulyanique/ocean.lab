@@ -38,6 +38,7 @@ struct Sample {
   gradient: vec2<f32>,
   lateral: vec2<f32>,
   gerstnerNormal: vec3<f32>,
+  foam: f32,
 };
 
 struct VertexOutput {
@@ -99,6 +100,7 @@ fn oceanSample(point: vec2<f32>) -> Sample {
   result.gradient = vec2<f32>(0.0);
   result.lateral = vec2<f32>(0.0);
   result.gerstnerNormal = vec3<f32>(0.0);
+  result.foam = 0.0;
 
   let time = u.params0.x;
   let windSpeed = u.params0.y;
@@ -117,7 +119,7 @@ fn oceanSample(point: vec2<f32>) -> Sample {
     let angle = windHeading + (hash11(fi * 9.17 + 2.4) - 0.5) * spread;
     let direction = headingDirection(angle);
     let energy = spectralEnergy(k, direction, wind);
-    var amplitude = 0.034 * sqrt(max(energy * k * k, 0.0));
+    var amplitude = 0.075 * sqrt(max(energy * k * k, 0.0));
     amplitude = amplitude * mix(0.62, 1.28, clamp(windSpeed / 18.0, 0.0, 1.0));
     amplitude = amplitude * (0.78 + 0.22 * hash11(fi + 4.7));
     amplitude = clamp(amplitude, 0.004, 0.46) * swell;
@@ -144,6 +146,8 @@ fn oceanSample(point: vec2<f32>) -> Sample {
       1.0 + horizontalAmplitude * k * direction.y * direction.y * cosine,
     );
     result.gerstnerNormal = result.gerstnerNormal + cross(tangentZ, tangentX);
+    let horizontalJacobian = tangentX.x * tangentZ.z - tangentX.z * tangentZ.x;
+    result.foam = result.foam + max(0.0, 1.0 - horizontalJacobian) * 0.24;
   }
 
   for (var i: i32 = 0; i < 4; i = i + 1) {
@@ -189,7 +193,9 @@ fn vertexMain(@location(0) position: vec2<f32>) -> VertexOutput {
   let slopeNormal = normalize(vec3<f32>(-sample.gradient.x * 0.72, 1.0, -sample.gradient.y * 0.72));
   let normal = normalize(mix(sample.gerstnerNormal, slopeNormal, 0.22));
   let slope = length(sample.gradient);
-  let crest = smoothstep(0.34, 1.18, slope);
+  let slopeCrest = smoothstep(0.34, 1.18, slope);
+  let jacobianCrest = clamp(sample.foam * 0.68, 0.0, 1.0);
+  let crest = max(slopeCrest, jacobianCrest);
   let foamBreakup = 0.64 + 0.36 * noise2(surfaceXZ * 0.075 + vec2<f32>(u.params0.x * 0.018, -u.params0.x * 0.011));
 
   var output: VertexOutput;
@@ -213,15 +219,15 @@ fn skyRadiance(direction: vec3<f32>) -> vec3<f32> {
   let blueHour = clamp(-u.params1.z, 0.0, 1.0);
   var horizonColor = vec3<f32>(0.34, 0.49, 0.54);
   var zenithColor = vec3<f32>(0.014, 0.034, 0.078);
-  horizonColor = mix(horizonColor, vec3<f32>(0.23, 0.33, 0.36), storm);
+  horizonColor = mix(horizonColor, vec3<f32>(0.15, 0.23, 0.27), storm);
   horizonColor = mix(horizonColor, vec3<f32>(0.27, 0.43, 0.56), blueHour);
-  zenithColor = mix(zenithColor, vec3<f32>(0.008, 0.016, 0.032), storm);
+  zenithColor = mix(zenithColor, vec3<f32>(0.004, 0.009, 0.02), storm);
   zenithColor = mix(zenithColor, vec3<f32>(0.012, 0.037, 0.095), blueHour);
   var color = mix(horizonColor, zenithColor, horizon);
   let haze = exp(-abs(rd.y + 0.015) * 14.0);
   color = color + vec3<f32>(0.12, 0.105, 0.075) * haze * (1.0 - blueHour * 0.35);
   let sunDot = max(dot(rd, normalize(u.sunDir.xyz)), 0.0);
-  let sunEnergy = mix(1.0, 0.42, storm) * mix(1.0, 0.72, blueHour);
+  let sunEnergy = mix(1.0, 0.28, storm) * mix(1.0, 0.72, blueHour);
   color = color + vec3<f32>(1.0, 0.58, 0.27) * pow(sunDot, 720.0) * 7.0 * sunEnergy;
   color = color + vec3<f32>(1.0, 0.3, 0.09) * pow(sunDot, 190.0) * 0.045 * sunEnergy;
   return color;
@@ -339,9 +345,9 @@ fn skyRadiance(direction: vec3<f32>) -> vec3<f32> {
   let blueHour = clamp(-mood, 0.0, 1.0);
   var horizonColor = vec3<f32>(0.34, 0.49, 0.54);
   var zenithColor = vec3<f32>(0.014, 0.034, 0.078);
-  horizonColor = mix(horizonColor, vec3<f32>(0.23, 0.33, 0.36), storm);
+  horizonColor = mix(horizonColor, vec3<f32>(0.15, 0.23, 0.27), storm);
   horizonColor = mix(horizonColor, vec3<f32>(0.27, 0.43, 0.56), blueHour);
-  zenithColor = mix(zenithColor, vec3<f32>(0.008, 0.016, 0.032), storm);
+  zenithColor = mix(zenithColor, vec3<f32>(0.004, 0.009, 0.02), storm);
   zenithColor = mix(zenithColor, vec3<f32>(0.012, 0.037, 0.095), blueHour);
   var color = mix(horizonColor, zenithColor, horizon);
   let haze = exp(-abs(rd.y + 0.015) * 14.0);
@@ -350,7 +356,7 @@ fn skyRadiance(direction: vec3<f32>) -> vec3<f32> {
   let cloudBand = smoothstep(0.57, 0.82, fbm(cloudUv * 0.42 + vec2<f32>(u.timeMood.x * 0.0015, 0.0))) * smoothstep(0.04, 0.52, rd.y);
   color = mix(color, color + vec3<f32>(0.09, 0.095, 0.085), cloudBand * mix(0.18, 0.68, storm));
   let sunDot = max(dot(rd, normalize(u.sunDir.xyz)), 0.0);
-  let sunEnergy = mix(1.0, 0.42, storm) * mix(1.0, 0.72, blueHour);
+  let sunEnergy = mix(1.0, 0.28, storm) * mix(1.0, 0.72, blueHour);
   color = color + vec3<f32>(1.0, 0.58, 0.27) * pow(sunDot, 720.0) * 7.0 * sunEnergy;
   color = color + vec3<f32>(1.0, 0.3, 0.09) * pow(sunDot, 190.0) * 0.045 * sunEnergy;
   return color;

@@ -7,7 +7,7 @@ Realtime океан на native WebGPU + WGSL с Three.js math utilities и бе
 - **Spectral displacement** — длина волн зависит от скорости ветра и swell, направление и энергия распределены относительно wind vector.
 - **Gerstner chop** — горизонтальное смещение гребней добавляет нелинейную резкость поверхности.
 - **Analytical normals** — нормаль вычисляется из градиента поля в vertex shader, поэтому specular и Fresnel следуют за каждой волной.
-- **Crest foam** — пена появляется по локальному уклону и разбивается процедурным noise breakup.
+- **Crest foam** — пена появляется по локальному уклону и по compression/Jacobian Gerstner displacement, затем разбивается процедурным noise breakup.
 - **Atmospheric sky** — процедурный sky dome, haze, облачный band, солнце и reflection без текстур; пресеты меняют mood неба (open / storm / blue hour).
 - **Continuous micro-normals** — отдельный fragment-level capillary pass делает солнечные блики непрерывными между вершинами.
 - **Local interaction** — клик по поверхности запускает radial wave; drag меняет точку наблюдения.
