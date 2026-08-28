@@ -11,6 +11,8 @@ Realtime океан на native WebGPU + WGSL с Three.js math utilities и бе
 - **Subsurface light** — тонкие гребни получают мягкое зелёное forward-scattering свечение вместо плоского diffuse.
 - **Atmospheric sky** — процедурный sky dome, haze, облачный band, солнце и reflection без текстур; пресеты меняют mood неба (open / storm / blue hour).
 - **Continuous micro-normals** — отдельный fragment-level capillary pass делает солнечные блики непрерывными между вершинами.
+- **Tropical environment** — процедурный остров, песчаная мелководная полоса, пальмы, shallow-water tint и каустические полосы.
+- **Underwater camera** — surface / dive / deep camera modes с blue-green volume tint и underwater caustics.
 - **Local interaction** — клик по поверхности запускает radial wave; drag меняет точку наблюдения.
 - **GPU-first** — native WebGPU compute + render passes, WGSL pipelines, одна батченная сетка и никаких CPU heightfield updates на каждом кадре.
 

@@ -147,6 +147,9 @@ button { border: 0; color: inherit; }
 .quality-readout span { display: inline-flex; align-items: center; gap: 6px; }
 .quality-readout .status-dot { width: 4px; height: 4px; }
 .quality-readout strong { color: var(--accent); font: 8px var(--mono); font-weight: 400; text-align: right; }
+.camera-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 14px 0 0; }
+.camera-preset { padding: 8px 4px; color: var(--muted); background: transparent; border: 1px solid var(--line); cursor: pointer; font: 8px var(--mono); letter-spacing: .08em; transition: color .2s, border-color .2s, background .2s; }
+.camera-preset:hover, .camera-preset.active { color: var(--accent); border-color: rgba(183,255,207,.28); background: var(--accent-soft); }
 .camera-help { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 16px 0 5px; color: var(--faint); font: 8px var(--mono); }
 .key-chip { padding: 4px 5px; color: var(--muted); border: 1px solid var(--line-strong); }
 .panel-footer { display: flex; align-items: center; justify-content: space-between; padding-top: 14px; color: var(--faint); font: 8px var(--mono); letter-spacing: .09em; }
