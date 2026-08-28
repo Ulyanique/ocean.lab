@@ -146,7 +146,11 @@ export const PRESETS = {
   'Moonlit night': { windSpeed: 7.5, fetch: 180, swell: 0.8, choppiness: 1.1, amplitude: 1.0,
     swellHs: 0.7, swellPeriod: 12, sunElev: -12, sunAzim: 128, turbidity: 2.0, rayleigh: 2.2,
     cloudCover: 0.12, moonPhase: 1.0, nightAmount: 1.0, clarity: 1.2, foamAmount: 0.5,
-    scatter: '#0a3540', exposure: 1.35, bloom: 0.5, glitter: 1.4 }
+    scatter: '#0a3540', exposure: 1.35, bloom: 0.5, glitter: 1.4 },
+  'Регата': { windSpeed: 9, fetch: 200, swell: 0.75, choppiness: 1.25, amplitude: 1.0,
+    swellHs: 0.8, swellPeriod: 12, sunElev: 38, sunAzim: 140, turbidity: 2.6, rayleigh: 2.0,
+    cloudCover: 0.30, clarity: 1.4, foamAmount: 0.8, boatSpeed: 13, wakeAmp: 1.4,
+    sprayAmount: 1.3, scatter: '#106a76', exposure: 1.05, bloom: 0.45, rain: 0 }
 };
 
 /* quality presets: one click → coherent set of F/Q switches */
