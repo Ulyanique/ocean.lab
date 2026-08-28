@@ -66,6 +66,7 @@ export const Q = {
   targetFps:  60,                     // auto-quality target
   simRate:    0,                      // FFT sim updates per second (0 = every frame)
   fftInterleave: true,                // cascade 0 IFFT every other frame (invisible)
+  gerstner:   false,                  // analytic Gerstner sum instead of FFT (weak GPUs)
   cascades:   3,                      // active cascades 1..3 (3 = full detail)
   ssrSteps:   40,                     // SSR ray-march steps 8..64
   bloomLevels:5,                      // bloom mip chain depth 1..5
@@ -150,15 +151,15 @@ export const PRESETS = {
 /* quality presets: one click → coherent set of F/Q switches */
 export const QUALITY_PRESETS = {
   'Минимум': {
-    Q: { scale: 0.6, simRate: 30, cascades: 2, ssrSteps: 12, bloomLevels: 2, meshRings: 200, meshSegs: 320 },
+    Q: { scale: 0.6, simRate: 30, cascades: 2, ssrSteps: 12, bloomLevels: 2, meshRings: 200, meshSegs: 320, gerstner: true },
     F: { ssr: false, godRays: false, bloom: false, vignette: false, sss: false, caustics: false }
   },
   'Баланс': {
-    Q: { scale: 1.0, simRate: 0, cascades: 3, ssrSteps: 24, bloomLevels: 4, meshRings: 360, meshSegs: 540 },
+    Q: { scale: 1.0, simRate: 0, cascades: 3, ssrSteps: 24, bloomLevels: 4, meshRings: 360, meshSegs: 540, gerstner: false },
     F: { ssr: !IS_PHONE, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
   },
   'Максимум': {
-    Q: { scale: 1.75, simRate: 0, cascades: 3, ssrSteps: 56, bloomLevels: 5, meshRings: 560, meshSegs: 840 },
+    Q: { scale: 1.75, simRate: 0, cascades: 3, ssrSteps: 56, bloomLevels: 5, meshRings: 560, meshSegs: 840, gerstner: false },
     F: { ssr: true, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
   }
 };
