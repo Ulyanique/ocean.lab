@@ -42,7 +42,8 @@ export const F = {
   probe:     true,          // GPU water-height probe (underwater detection)
   sky:       true,          // analytic sky (off → simple gradient, cheaper)
   starsCat:  true,          // real stars: Yale catalog + analytic bright ones
-  starsProc: false          // procedural star layer (extra faint fill)
+  starsProc: false,         // procedural star layer (extra faint fill)
+  taa:       true           // temporal antialiasing (jitter + history)
 };
 
 /* ── ISL : procedural island generator — seeded, rebuildable at runtime */

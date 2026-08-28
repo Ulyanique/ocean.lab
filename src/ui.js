@@ -122,6 +122,7 @@ export function buildUI(hooks){
     check(b, F, 'island',     'Остров (выкл = открытый океан)', onIslandChange);
     check(b, F, 'buoys',      'Буи', onIslandChange);
     check(b, F, 'sky',        'Аналитическое небо');
+    check(b, F, 'taa',        'TAA (временное сглаживание)');
     check(b, F, 'starsCat',   'Звёзды: каталог (Йель)');
     slider(b, P, 'starsCatGain', '— яркость каталога', 0, 3, 0.05, '×');
     check(b, F, 'starsProc',  'Звёзды: процедурные');

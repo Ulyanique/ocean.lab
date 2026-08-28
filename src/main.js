@@ -27,7 +27,11 @@ import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './
 import { oceanU, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
 import { blitPass, finalPass } from './post.js';
 import { buildUI, refreshUI, refreshAstroUI } from './ui.js';
-import { T, allocTargets } from './app/targets.js';
+import { T, allocTargets as allocTargetsBase } from './app/targets.js';
+import { taaJitter, taaResolve, taaResize } from './app/taa.js';
+
+/* target realloc + TAA history realloc always go together */
+function allocTargets(){ allocTargetsBase(); taaResize(); }
 import { syncUniforms } from './app/uniformSync.js';
 import { renderRays } from './app/rays.js';
 import { renderBloom } from './app/bloom.js';
@@ -131,6 +135,7 @@ function loop(now){
   updateCamera(dt, waterY);
   if (updateAstro(dt)) refreshAstroUI();
   syncUniforms(simTime);
+  taaJitter();               // sub-pixel jitter for temporal supersampling
 
   gpuFrameBegin();
 
@@ -179,10 +184,11 @@ function loop(now){
   renderer.render(sceneO, camera);
 
   /* ---- post chain ---- */
-  renderRays(under);
-  const nBloom = renderBloom();
+  const sceneTex = taaResolve();       // TAA history (or mainRT when off)
+  renderRays(under, sceneTex);
+  const nBloom = renderBloom(sceneTex);
 
-  finalPass.u.uScene.value = T.mainRT.texture;
+  finalPass.u.uScene.value = sceneTex;
   finalPass.u.uBloom.value = nBloom > 0 ? T.bloomRT[0].texture : null;
   finalPass.u.uBloomStr.value = nBloom > 0 ? P.bloom : 0.0;
   finalPass.u.uDepth.value = T.mainRT.depthTexture;
