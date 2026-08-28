@@ -201,6 +201,11 @@ fn vertexMain(@location(0) position: vec2<f32>) -> VertexOutput {
   return output;
 }
 
+fn displayColor(color: vec3<f32>) -> vec3<f32> {
+  let mapped = color / (color + vec3<f32>(1.0));
+  return pow(max(mapped, vec3<f32>(0.0)), vec3<f32>(0.454545));
+}
+
 fn skyRadiance(direction: vec3<f32>) -> vec3<f32> {
   let rd = normalize(direction);
   let horizon = smoothstep(-0.16, 0.62, rd.y);
@@ -271,16 +276,18 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   color = mix(color, horizonSky, fog * 0.72);
   let sparkle = pow(max(dot(reflectedDirection, normalize(u.sunDir.xyz)), 0.0), 75.0);
   color = color + vec3<f32>(0.6, 0.86, 0.77) * sparkle * (1.0 - fog) * 0.12;
-  return vec4<f32>(color, 1.0);
+  return vec4<f32>(displayColor(color), 1.0);
 }
 `;
 
 const skyShader = /* wgsl */ `
 struct SkyUniforms {
-  invViewProj: mat4x4<f32>,
   cameraPos: vec4<f32>,
+  cameraRight: vec4<f32>,
+  cameraUp: vec4<f32>,
+  cameraForward: vec4<f32>,
   sunDir: vec4<f32>,
-  timeMood: vec4<f32>,
+  timeMood: vec4<f32>, // time, mood, tan half fov, aspect
 };
 
 @group(0) @binding(0) var<uniform> u: SkyUniforms;
@@ -319,10 +326,15 @@ fn fbm(point: vec2<f32>) -> f32 {
   return value;
 }
 
+fn displayColor(color: vec3<f32>) -> vec3<f32> {
+  let mapped = color / (color + vec3<f32>(1.0));
+  return pow(max(mapped, vec3<f32>(0.0)), vec3<f32>(0.454545));
+}
+
 fn skyRadiance(direction: vec3<f32>) -> vec3<f32> {
   let rd = normalize(direction);
   let horizon = smoothstep(-0.16, 0.62, rd.y);
-  let mood = u.timeMood.z;
+  let mood = u.timeMood.y;
   let storm = clamp(mood, 0.0, 1.0);
   let blueHour = clamp(-mood, 0.0, 1.0);
   var horizonColor = vec3<f32>(0.34, 0.49, 0.54);
@@ -359,11 +371,14 @@ fn skyVertex(@builtin(vertex_index) vertexIndex: u32) -> SkyVertexOutput {
 
 @fragment
 fn skyFragment(input: SkyVertexOutput) -> @location(0) vec4<f32> {
-  let clip = vec4<f32>(input.ndc, 1.0, 1.0);
-  let farPoint = u.invViewProj * clip;
-  let worldPoint = farPoint.xyz / farPoint.w;
-  let ray = normalize(worldPoint - u.cameraPos.xyz);
-  return vec4<f32>(skyRadiance(ray), 1.0);
+  let tanHalfFov = u.timeMood.z;
+  let aspect = u.timeMood.w;
+  let ray = normalize(
+    u.cameraForward.xyz
+      + u.cameraRight.xyz * input.ndc.x * tanHalfFov * aspect
+      + u.cameraUp.xyz * input.ndc.y * tanHalfFov
+  );
+  return vec4<f32>(displayColor(skyRadiance(ray)), 1.0);
 }
 `;
 
@@ -386,7 +401,6 @@ const camera = new PerspectiveCamera(48, window.innerWidth / window.innerHeight,
 camera.position.set(0, 10.5, 28);
 camera.lookAt(0, 0, -36);
 const viewProjection = new Matrix4();
-const inverseViewProjection = new Matrix4();
 const raycaster = new Raycaster();
 const pointer = new Vector2();
 const waterPlane = new Plane(new Vector3(0, 1, 0), 0);
@@ -553,7 +567,7 @@ function applyCamera() {
   camera.lookAt(lookTarget);
   camera.updateMatrixWorld();
   viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-  inverseViewProjection.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
+
 }
 
 function createGrid(size = 260, segments = window.innerWidth < 700 ? 190 : 340) {
@@ -595,11 +609,14 @@ function writeOceanUniforms() {
   for (let i = 0; i < impulses.length; i += 1) data.set(impulses[i].toArray(), 32 + i * 4);
   device.queue.writeBuffer(oceanUniformBuffer, 0, data);
 
-  const skyData = new Float32Array(28);
-  skyData.set(inverseViewProjection.elements, 0);
-  skyData.set([camera.position.x, camera.position.y, camera.position.z, 1], 16);
-  skyData.set([sunDirection.x, sunDirection.y, sunDirection.z, 1], 20);
-  skyData.set([state.simulationTime, 0, state.mood, 0], 24);
+  const skyData = new Float32Array(24);
+  const cameraElements = camera.matrixWorld.elements;
+  skyData.set([camera.position.x, camera.position.y, camera.position.z, 1], 0);
+  skyData.set([cameraElements[0], cameraElements[1], cameraElements[2], 0], 4);
+  skyData.set([cameraElements[4], cameraElements[5], cameraElements[6], 0], 8);
+  skyData.set([-cameraElements[8], -cameraElements[9], -cameraElements[10], 0], 12);
+  skyData.set([sunDirection.x, sunDirection.y, sunDirection.z, 1], 16);
+  skyData.set([state.simulationTime, state.mood, Math.tan(MathUtils.degToRad(camera.fov * 0.5)), camera.aspect], 20);
   device.queue.writeBuffer(skyUniformBuffer, 0, skyData);
 }
 
@@ -635,7 +652,7 @@ async function initWebGPU() {
   indexCount = grid.indices.length;
 
   oceanUniformBuffer = device.createBuffer({ size: 44 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  skyUniformBuffer = device.createBuffer({ size: 28 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  skyUniformBuffer = device.createBuffer({ size: 24 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
   const oceanModule = device.createShaderModule({ code: oceanShader });
   const skyModule = device.createShaderModule({ code: skyShader });
