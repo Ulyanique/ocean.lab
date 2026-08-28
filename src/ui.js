@@ -122,6 +122,8 @@ export function buildUI(hooks){
     check(b, F, 'island',     'Остров (выкл = открытый океан)', onIslandChange);
     check(b, F, 'buoys',      'Буи', onIslandChange);
     check(b, F, 'sky',        'Аналитическое небо');
+    check(b, F, 'starsCat',   'Звёзды: каталог (Йель)');
+    check(b, F, 'starsProc',  'Звёзды: процедурные');
     check(b, F, 'ssr',        'Отражения (SSR)');
     check(b, F, 'refraction', 'Рефракция');
     check(b, F, 'sss',        'Подповерхностное рассеяние');

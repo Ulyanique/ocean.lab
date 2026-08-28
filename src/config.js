@@ -40,7 +40,9 @@ export const F = {
   bloom:     true,          // bloom post-pass
   vignette:  true,          // vignette + grain in the composite
   probe:     true,          // GPU water-height probe (underwater detection)
-  sky:       true           // analytic sky (off → simple gradient, cheaper)
+  sky:       true,          // analytic sky (off → simple gradient, cheaper)
+  starsCat:  true,          // real stars: Yale catalog + analytic bright ones
+  starsProc: false          // procedural star layer (extra faint fill)
 };
 
 /* ── ISL : procedural island generator — seeded, rebuildable at runtime */

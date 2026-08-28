@@ -23,11 +23,42 @@ function kelvinToRGB(k){
   return [r / m, g / m, b / m];
 }
 
+/* stars brighter than this are drawn analytically in the shader —
+   at texture resolution they collapse into blocky blobs */
+export const BRIGHT_V_LIMIT = 2.0;
+
+/* the 50 brightest stars as celestial-frame unit vectors + colour.
+   Returns { dirs: Vector4[50] (xyz dir, w flux), cols: Vector4[50]
+   (rgb colour, w rank) } ready to upload as uniforms. */
+export function buildBrightStars(THREE_NS){
+  const dirs = [], cols = [];
+  const D2R = Math.PI / 180;
+  for (let i = 0; i < STAR_COUNT && dirs.length < 50; i++){
+    const ra = STARS[i * 4] * D2R, dec = STARS[i * 4 + 1] * D2R;
+    const V = STARS[i * 4 + 2], K = STARS[i * 4 + 3];
+    if (V > BRIGHT_V_LIMIT) continue;            // catalog is V-sorted, but be safe
+    const [cr, cg, cb] = kelvinToRGB(K);
+    const rank = Math.min(1, Math.max(0, (5.5 - V) / 7.0));
+    dirs.push(new THREE_NS.Vector4(
+      Math.cos(dec) * Math.cos(ra),              // celestial x (ra 0)
+      Math.cos(dec) * Math.sin(ra),              // celestial y (ra 90)
+      Math.sin(dec),                             // celestial z (pole)
+      Math.pow(10, -0.4 * V) * 3.0));
+    cols.push(new THREE_NS.Vector4(cr, cg, cb, rank));
+  }
+  while (dirs.length < 50){                      // pad (flux 0 → skipped)
+    dirs.push(new THREE_NS.Vector4(0, 0, 1, 0));
+    cols.push(new THREE_NS.Vector4(0, 0, 0, 0));
+  }
+  return { dirs, cols };
+}
+
 export function buildStarTexture(W = 2048, H = 1024){
   const acc = new Float32Array(W * H * 4);
   const D2R = Math.PI / 180;
   for (let i = 0; i < STAR_COUNT; i++){
     const ra = STARS[i * 4], dec = STARS[i * 4 + 1], V = STARS[i * 4 + 2], K = STARS[i * 4 + 3];
+    if (V <= BRIGHT_V_LIMIT) continue;           // drawn analytically instead
     const L = Math.pow(10, -0.4 * V) * 3.0;              // linear flux, V0 anchor
     const [cr, cg, cb] = kelvinToRGB(K);
     const rank = Math.min(1, Math.max(0, (5.5 - V) / 7.0));
