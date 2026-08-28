@@ -1,6 +1,6 @@
 # Ocean / Lab
 
-Realtime океан на Three.js + WebGL2 без внешних ассетов. Поверхность собрана как гибридный спектральный vertex-проход: 20 волн из Phillips/JONSWAP-inspired energy distribution, четыре капиллярные гармоники и короткоживущие радиальные gravity-wave impulses от клика по воде.
+Realtime океан на native WebGPU + WGSL с Three.js math utilities и без внешних ассетов. Поверхность собрана как гибридный спектральный vertex-проход: 20 волн из Phillips/JONSWAP-inspired energy distribution, четыре капиллярные гармоники и короткоживущие радиальные gravity-wave impulses от клика по воде.
 
 ## Что внутри
 
@@ -11,7 +11,7 @@ Realtime океан на Three.js + WebGL2 без внешних ассетов.
 - **Atmospheric sky** — процедурный sky dome, haze, облачный band, солнце и reflection без текстур; пресеты меняют mood неба (open / storm / blue hour).
 - **Continuous micro-normals** — отдельный fragment-level capillary pass делает солнечные блики непрерывными между вершинами.
 - **Local interaction** — клик по поверхности запускает radial wave; drag меняет точку наблюдения.
-- **GPU-first** — одна батченная сетка и кастомные GLSL passes, никаких CPU heightfield updates на каждом кадре.
+- **GPU-first** — native WebGPU render pass, WGSL vertex/fragment pipelines, одна батченная сетка и никаких CPU heightfield updates на каждом кадре.
 
 ## Запуск
 
@@ -36,4 +36,4 @@ npm run build
 
 ## Архитектурное решение
 
-Для визуального realtime-слоя используется аналитический spectral field вместо полного 2D IFFT: это сохраняет высокую частоту кадров и позволяет иметь интерактивные локальные импульсы в одном vertex pass. Спектральный слой легко заменить на ping-pong WebGL2 IFFT backend, не меняя fragment shading, UI и camera layer.
+Для визуального realtime-слоя используется аналитический spectral field вместо полного 2D IFFT: это сохраняет высокую частоту кадров и позволяет иметь интерактивные локальные импульсы в одном WGSL vertex pass. Спектральный слой можно заменить на WebGPU compute + ping-pong IFFT backend, не меняя fragment shading, UI и camera layer.
