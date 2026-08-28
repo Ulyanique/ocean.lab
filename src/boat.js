@@ -32,6 +32,7 @@ export const boatU = mix2(SKY_U, {
   uCamPos:{ value: new THREE.Vector3() }, uSunColor:{ value: SUN.color },
   uPos:{ value: new THREE.Vector2(BOAT_R, 0) },
   uFwd:{ value: new THREE.Vector2(0, 1) },
+  uHeel:{ value: 0 },                      // roll on the turn, radians
   uD0:{ value: null }, uD1:{ value: null }, uD2:{ value: null },
   uV0:{ value: null }, uV1:{ value: null }, uV2:{ value: null },
   uL0:{ value: CASC_L[0] }, uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] }
@@ -44,7 +45,7 @@ in vec3 position; in vec3 normal;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform sampler2D uD0,uD1,uD2,uV0,uV1,uV2;
 uniform vec2 uPos, uFwd;
-uniform float uL0,uL1,uL2;
+uniform float uL0,uL1,uL2,uHeel;
 out vec3 vW; out vec3 vN; out vec3 vL;
 void main(){
   vec2 p = uPos;
@@ -59,6 +60,10 @@ void main(){
   vec3 up  = normalize(mix(vec3(0.0, 1.0, 0.0), upW, 0.55));
   vec3 fwd = normalize(vec3(uFwd.x, 0.0, uFwd.y));
   vec3 rt  = normalize(cross(up, fwd));
+  /* heel on the turn: roll the up/right pair around the forward axis */
+  float ch = cos(uHeel), sh = sin(uHeel);
+  vec3 up2 = up*ch + rt*sh;
+  rt = rt*ch - up*sh; up = up2;
   vec3 fw  = cross(rt, up);
   vec3 anchorPos = vec3(uPos.x, 0.0, uPos.y) + disp;
   vW = anchorPos + mat3(rt, up, fw)*position + vec3(0.0, 0.30, 0.0);

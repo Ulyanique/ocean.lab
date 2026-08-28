@@ -190,6 +190,8 @@ function loop(now){
     boatU.uPos.value.set(boatState.x, boatState.z);
     boatU.uFwd.value.set(boatState.fx, boatState.fz);
     boatU.uCamPos.value.copy(camera.position);
+    /* outward heel on the circle: tan φ = a_c/g = U²/(R·g), softened */
+    boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed / (330 * 9.81)) * 2.2;
     oceanU.uWakeAmp.value = P.wakeAmp;
     oceanU.uBoatPhase.value = boatState.angle;
     oceanU.uBoatU.value = Math.max(P.boatSpeed, 2.0);
