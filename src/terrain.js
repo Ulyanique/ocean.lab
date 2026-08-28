@@ -1,15 +1,19 @@
 /* ══════════════════════════════════════════════════════════════════════
-   TERRAIN — procedural island + seabed (CPU heightfield → mesh + lookup)
-   with wave-derived caustics and aerial fog
+   TERRAIN — seeded procedural island generator (island / atoll /
+   archipelago), rebuildable at runtime.  CPU heightfield → mesh +
+   lookup texture (used by the water shader for shoreline + shoaling).
+   Wave-derived caustics and aerial fog in the material.
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { TERRAIN_SIZE, TERRAIN_RES, CASC_L } from './config.js';
+import { TERRAIN_SIZE, TERRAIN_RES, CASC_L, ISL } from './config.js';
 import { step } from './gfx.js';
 import { SKY_U, SUN, mix2 } from './sky.js';
 import { GL_HEAD, GL_SKY, GL_NOISE } from './shaders/chunks.js';
 
+/* ── seeded hash / noise ─────────────────────────────────────────────── */
+let SEED = 1337;
 function h2i(x, y){
-  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263);
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(SEED, 951274213);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
 }
@@ -25,63 +29,128 @@ function fbmJs(x, y, oct){
   return s;
 }
 function sstep(a, b, x){ const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
-
-export function terrainH(x, z){
-  const d = Math.hypot(x, z);
-  let h = -4.0 - sstep(230, 560, d) * 8.5 - sstep(520, 1010, d) * 64.0;
-  h += Math.exp(-Math.pow(d / 195.0, 2.4)) * 46.0;                                          // main cone
-  h += fbmJs(x * 0.0035, z * 0.0035, 5) * 23.0 * Math.exp(-Math.pow(d / 250.0, 3.0));       // ridges
-  h += Math.exp(-Math.pow((d - 425.0) / 92.0, 2.0)) * (4.2 + fbmJs(x * 0.006, z * 0.006, 3) * 3.6); // reef
-  h += fbmJs(x * 0.02, z * 0.02, 4) * 1.5;                                                  // dunes
-  h += fbmJs(x * 0.09, z * 0.09, 3) * 0.34;                                                 // grain
-  return h;
+/* deterministic per-seed random stream (mulberry32) */
+function rng(seed){
+  let t = seed >>> 0;
+  return () => {
+    t += 0x6D2B79F5;
+    let r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
+/* ── height functions per island type ────────────────────────────────── */
+function makeHeightFn(){
+  SEED = ISL.seed | 0;
+  const R = rng(SEED);
+  const S = ISL.size, H = ISL.height, RGH = ISL.rough;
+
+  /* domain warp: irregular, seed-dependent coastline */
+  const wAng = R() * Math.PI * 2, wAmp = 55 * RGH, wFrq = 0.004 + R() * 0.003;
+  const warp = (x, z) => {
+    const wx = fbmJs(x * wFrq + 7.3, z * wFrq - 3.1, 3) * wAmp;
+    const wz = fbmJs(x * wFrq - 11.7, z * wFrq + 5.9, 3) * wAmp;
+    return [x + wx * Math.cos(wAng) - wz * Math.sin(wAng),
+            z + wx * Math.sin(wAng) + wz * Math.cos(wAng)];
+  };
+  /* shared deep-sea floor */
+  const seafloor = d =>
+    -4.0 - sstep(230 * S, 560 * S, d) * 8.5 - sstep(520 * S, 1010 * S, d) * 64.0;
+
+  if (ISL.type === 'atoll'){
+    /* ring reef around a shallow lagoon, with motu (sand islets) on the rim */
+    const rimR   = (330 + R() * 80) * S;          // ring radius
+    const rimW   = (55 + R() * 25) * S;           // ring width
+    const nMotu  = 3 + Math.floor(R() * 4 * Math.min(ISL.reef, 1.5));
+    const motu   = [];
+    for (let i = 0; i < nMotu; i++){
+      const a = R() * Math.PI * 2;
+      motu.push({ a, spread: 0.25 + R() * 0.55, h: (2.2 + R() * 2.8) * H });
+    }
+    return (x0, z0) => {
+      const [x, z] = warp(x0, z0);
+      const d = Math.hypot(x, z);
+      const ang = Math.atan2(z, x);
+      let h = seafloor(d);
+      /* lagoon: flat shallow bowl inside the ring */
+      const inside = 1 - sstep(rimR - rimW, rimR, d);
+      h = h * (1 - inside) + inside * (-ISL.lagoon - fbmJs(x * 0.01, z * 0.01, 3) * 1.5);
+      /* reef ring: rises to just below/above sea level */
+      const ring = Math.exp(-Math.pow((d - rimR) / (rimW * 0.55), 2.0));
+      const ringNoise = 0.5 + 0.5 * fbmJs(Math.cos(ang) * 4 + 9, Math.sin(ang) * 4 - 6, 3);
+      h += ring * (ISL.lagoon + 0.4 + ringNoise * 1.6) * Math.min(ISL.reef, 1.5);
+      /* motu: sandy islets on the rim */
+      for (const m of motu){
+        let da = Math.abs(ang - m.a); da = Math.min(da, Math.PI * 2 - da);
+        const along = Math.exp(-Math.pow(da / m.spread, 2.0));
+        h += ring * along * m.h * (0.7 + 0.6 * fbmJs(x * 0.02, z * 0.02, 3));
+      }
+      /* fine grain */
+      h += fbmJs(x * 0.09, z * 0.09, 3) * 0.30 * H;
+      return h;
+    };
+  }
+
+  if (ISL.type === 'archipelago'){
+    /* 3–6 scattered volcanic islets */
+    const n = 3 + Math.floor(R() * 4);
+    const isles = [];
+    for (let i = 0; i < n; i++){
+      const a = R() * Math.PI * 2, rr = (120 + R() * 380) * S;
+      isles.push({
+        x: Math.cos(a) * rr, z: Math.sin(a) * rr,
+        r: (60 + R() * 130) * S, h: (18 + R() * 42) * H
+      });
+    }
+    return (x0, z0) => {
+      const [x, z] = warp(x0, z0);
+      const d = Math.hypot(x, z);
+      let h = seafloor(d);
+      for (const il of isles){
+        const dd = Math.hypot(x - il.x, z - il.z);
+        h += Math.exp(-Math.pow(dd / il.r, 2.3)) * il.h;
+        h += fbmJs((x - il.x) * 0.004, (z - il.z) * 0.004, 4) * il.h * 0.4
+           * Math.exp(-Math.pow(dd / (il.r * 1.3), 3.0));
+      }
+      h += fbmJs(x * 0.02, z * 0.02, 4) * 1.5 * H;
+      h += fbmJs(x * 0.09, z * 0.09, 3) * 0.34 * H;
+      return h;
+    };
+  }
+
+  /* default: single volcanic island with fringing reef */
+  const coneR = (160 + R() * 80) * S, coneH = (36 + R() * 22) * H;
+  const reefR = (380 + R() * 90) * S;
+  return (x0, z0) => {
+    const [x, z] = warp(x0, z0);
+    const d = Math.hypot(x, z);
+    let h = seafloor(d);
+    h += Math.exp(-Math.pow(d / coneR, 2.4)) * coneH;                                  // main cone
+    h += fbmJs(x * 0.0035, z * 0.0035, 5) * 23.0 * H * Math.exp(-Math.pow(d / (coneR * 1.28), 3.0)); // ridges
+    h += Math.exp(-Math.pow((d - reefR) / (92 * S), 2.0))
+       * (4.2 + fbmJs(x * 0.006, z * 0.006, 3) * 3.6) * Math.min(ISL.reef, 1.5);       // fringing reef
+    h += fbmJs(x * 0.02, z * 0.02, 4) * 1.5 * H;                                       // dunes
+    h += fbmJs(x * 0.09, z * 0.09, 3) * 0.34 * H;                                      // grain
+    return h;
+  };
+}
+
+/* ── heightfield + GPU resources (allocated once, refilled on rebuild) ─ */
 step('generating island…');
 const TR = TERRAIN_RES;
 const heights = new Float32Array((TR + 1) * (TR + 1));
-{
-  const stepW = TERRAIN_SIZE / TR, half = TERRAIN_SIZE * 0.5;
-  for (let j = 0; j <= TR; j++){
-    const z = -half + j * stepW;
-    for (let i = 0; i <= TR; i++) heights[j * (TR + 1) + i] = terrainH(-half + i * stepW, z);
-  }
-}
-function sampleH(i, j){
-  i = Math.min(TR, Math.max(0, i)); j = Math.min(TR, Math.max(0, j));
-  return heights[j * (TR + 1) + i];
-}
-
-/* heightfield lookup texture (used by the water shader for shoreline + shoaling) */
 const terrainTexData = new Uint16Array((TR + 1) * (TR + 1) * 4);
-for (let j = 0; j <= TR; j++) for (let i = 0; i <= TR; i++){
-  const o = (j * (TR + 1) + i) * 4, h = heights[j * (TR + 1) + i];
-  const v = THREE.DataUtils.toHalfFloat(h);
-  terrainTexData[o] = v; terrainTexData[o + 1] = v; terrainTexData[o + 2] = v;
-  terrainTexData[o + 3] = THREE.DataUtils.toHalfFloat(1.0);
-}
+
 export const terrainTex = new THREE.DataTexture(terrainTexData, TR + 1, TR + 1, THREE.RGBAFormat, THREE.HalfFloatType);
 terrainTex.minFilter = terrainTex.magFilter = THREE.LinearFilter;
 terrainTex.wrapS = terrainTex.wrapT = THREE.ClampToEdgeWrapping;
-terrainTex.needsUpdate = true;
 
-/* terrain mesh */
-step('building terrain mesh…');
 const terrainGeo = new THREE.BufferGeometry();
 {
-  const stepW = TERRAIN_SIZE / TR, half = TERRAIN_SIZE * 0.5;
   const nv = (TR + 1) * (TR + 1);
-  const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3);
-  for (let j = 0; j <= TR; j++){
-    for (let i = 0; i <= TR; i++){
-      const o = (j * (TR + 1) + i) * 3;
-      pos[o] = -half + i * stepW; pos[o + 1] = heights[j * (TR + 1) + i]; pos[o + 2] = -half + j * stepW;
-      const hl = sampleH(i - 1, j), hr = sampleH(i + 1, j), hd = sampleH(i, j - 1), hu = sampleH(i, j + 1);
-      const nx = (hl - hr), ny = 2.0 * stepW, nz = (hd - hu);
-      const inv = 1.0 / Math.hypot(nx, ny, nz);
-      nor[o] = nx * inv; nor[o + 1] = ny * inv; nor[o + 2] = nz * inv;
-    }
-  }
+  terrainGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(nv * 3), 3));
+  terrainGeo.setAttribute('normal',   new THREE.BufferAttribute(new Float32Array(nv * 3), 3));
   const idx = new Uint32Array(TR * TR * 6);
   let p = 0;
   for (let j = 0; j < TR; j++) for (let i = 0; i < TR; i++){
@@ -89,12 +158,48 @@ const terrainGeo = new THREE.BufferGeometry();
     idx[p++] = a; idx[p++] = c; idx[p++] = b;
     idx[p++] = b; idx[p++] = c; idx[p++] = d;
   }
-  terrainGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  terrainGeo.setAttribute('normal',   new THREE.BufferAttribute(nor, 3));
   terrainGeo.setIndex(new THREE.BufferAttribute(idx, 1));
-  terrainGeo.computeBoundingSphere();
 }
 
+function sampleH(i, j){
+  i = Math.min(TR, Math.max(0, i)); j = Math.min(TR, Math.max(0, j));
+  return heights[j * (TR + 1) + i];
+}
+
+/* full rebuild: heightfield → lookup texture + mesh positions/normals */
+export function rebuildTerrain(){
+  const terrainH = makeHeightFn();
+  const stepW = TERRAIN_SIZE / TR, half = TERRAIN_SIZE * 0.5;
+  for (let j = 0; j <= TR; j++){
+    const z = -half + j * stepW;
+    for (let i = 0; i <= TR; i++) heights[j * (TR + 1) + i] = terrainH(-half + i * stepW, z);
+  }
+  for (let j = 0; j <= TR; j++) for (let i = 0; i <= TR; i++){
+    const o = (j * (TR + 1) + i) * 4;
+    const v = THREE.DataUtils.toHalfFloat(heights[j * (TR + 1) + i]);
+    terrainTexData[o] = v; terrainTexData[o + 1] = v; terrainTexData[o + 2] = v;
+    terrainTexData[o + 3] = THREE.DataUtils.toHalfFloat(1.0);
+  }
+  terrainTex.needsUpdate = true;
+
+  const pos = terrainGeo.getAttribute('position');
+  const nor = terrainGeo.getAttribute('normal');
+  for (let j = 0; j <= TR; j++){
+    for (let i = 0; i <= TR; i++){
+      const o = (j * (TR + 1) + i) * 3, arrP = pos.array, arrN = nor.array;
+      arrP[o] = -half + i * stepW; arrP[o + 1] = heights[j * (TR + 1) + i]; arrP[o + 2] = -half + j * stepW;
+      const hl = sampleH(i - 1, j), hr = sampleH(i + 1, j), hd = sampleH(i, j - 1), hu = sampleH(i, j + 1);
+      const nx = (hl - hr), ny = 2.0 * stepW, nz = (hd - hu);
+      const inv = 1.0 / Math.hypot(nx, ny, nz);
+      arrN[o] = nx * inv; arrN[o + 1] = ny * inv; arrN[o + 2] = nz * inv;
+    }
+  }
+  pos.needsUpdate = true; nor.needsUpdate = true;
+  terrainGeo.computeBoundingSphere();
+}
+rebuildTerrain();
+
+/* ── material (unchanged shading: sand/rock/grass, caustics, fog) ────── */
 export const terrainMat = new THREE.RawShaderMaterial({
   glslVersion: THREE.GLSL3, side: THREE.FrontSide,
   uniforms: mix2(SKY_U, {

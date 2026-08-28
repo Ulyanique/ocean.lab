@@ -10,7 +10,7 @@ import {
   step, bootDone, colorRT
 } from './gfx.js';
 import { refreshSkyUniforms, skyMat, skyMesh, SUN } from './sky.js';
-import { terrainMat, terrainMesh } from './terrain.js';
+import { terrainMat, terrainMesh, rebuildTerrain } from './terrain.js';
 import { buoyMeshes } from './buoys.js';
 import { simulate, resRT, foamRT, clearFoam, probeHeight } from './ocean/sim.js';
 import * as SIM from './ocean/sim.js';
@@ -147,11 +147,18 @@ hotkeys.KeyP = () => { ctl.paused = !ctl.paused; };
 hotkeys.KeyH = () => { document.body.classList.toggle('ui-hidden'); };
 
 /* ── UI + init ───────────────────────────────────────────────────────── */
+let terrainTimer = 0;
+function scheduleTerrainRebuild(){
+  /* debounce: the 768² heightfield rebuild is ~100 ms, don't run it per slider tick */
+  clearTimeout(terrainTimer);
+  terrainTimer = setTimeout(() => { rebuildTerrain(); }, 180);
+}
 buildUI({
   onScaleChange: allocTargets,
   onMeshChange:  rebuildOceanMesh,
   onIslandChange: syncSceneToggles,
-  onBloomChange: () => {}
+  onBloomChange: () => {},
+  onTerrainRebuild: scheduleTerrainRebuild
 });
 allocTargets();
 addEventListener('resize', allocTargets);

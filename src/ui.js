@@ -2,7 +2,7 @@
    UI — минималистичная панель: всё скрыто за «☰», картинку не закрывает.
    Группы: пресеты, компоненты (вкл/выкл), качество, камера, физика, свет.
    ══════════════════════════════════════════════════════════════════════ */
-import { P, F, Q, C, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
+import { P, F, Q, C, ISL, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
 import { markDirty } from './ocean/sim.js';
 
 const uiRoot = document.getElementById('ui');
@@ -74,7 +74,7 @@ function buttonRow(par, label, fn){
 
 /* hooks — устанавливаются из main */
 export function buildUI(hooks){
-  const { onScaleChange, onMeshChange, onIslandChange, onBloomChange } = hooks;
+  const { onScaleChange, onMeshChange, onIslandChange, onBloomChange, onTerrainRebuild } = hooks;
 
   group('Пресеты сцены', b => {
     Object.keys(PRESETS).forEach(name => buttonRow(b, name, () => {
@@ -146,6 +146,24 @@ export function buildUI(hooks){
     slider(b, P, 'amplitude', 'Амплитуда', 0, 3, 0.01, '', { dirty: true });
     slider(b, P, 'choppiness', 'Острота', 0, 2.5, 0.01, '');
     slider(b, P, 'timeScale', 'Скорость времени', 0, 3, 0.01, '×');
+  }, true);
+
+  group('Остров', b => {
+    selectRow(b, 'Тип', [['island', 'Вулканический'], ['atoll', 'Атолл'], ['archipelago', 'Архипелаг']],
+      () => ISL.type, v => { ISL.type = v; onTerrainRebuild(); });
+    buttonRow(b, 'Случайный остров 🎲', () => {
+      ISL.seed = (Math.random() * 0x7fffffff) | 0;
+      onTerrainRebuild(); refreshUI();
+    });
+    slider(b, ISL, 'seed', 'Сид', 0, 99999, 1, '', { dig: 0, onchange: onTerrainRebuild });
+    slider(b, ISL, 'size', 'Размер', 0.5, 1.6, 0.05, '×', { onchange: onTerrainRebuild });
+    slider(b, ISL, 'height', 'Рельеф', 0.3, 2.0, 0.05, '×', { onchange: onTerrainRebuild });
+    slider(b, ISL, 'rough', 'Изрезанность', 0, 2, 0.05, '', { onchange: onTerrainRebuild });
+    slider(b, ISL, 'lagoon', 'Глубина лагуны', 2, 20, 0.5, ' м', { dig: 1, onchange: onTerrainRebuild });
+    slider(b, ISL, 'reef', 'Риф / моту', 0, 1.5, 0.05, '', { onchange: onTerrainRebuild });
+    const n = document.createElement('div'); n.className = 'note';
+    n.textContent = 'лагуна и моту — для типа «Атолл»';
+    b.appendChild(n);
   }, true);
 
   group('Второй свелл', b => {

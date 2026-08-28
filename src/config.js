@@ -29,8 +29,8 @@ export const F = {
   ripples:   true,          // interactive ripple layer (rain / splashes)
   foam:      true,          // Jacobian foam sim + shading
   swell2:    true,          // secondary swell system in the spectrum
-  island:    false,         // procedural island + seabed (off → infinite open ocean)
-  buoys:     false,         // GPU-buoyancy buoys
+  island:    true,          // procedural island + seabed (off → infinite open ocean)
+  buoys:     true,          // GPU-buoyancy buoys
   ssr:       !IS_PHONE,     // screen-space reflections
   sss:       true,          // subsurface scattering through crests
   refraction:true,          // screen-space refraction + absorption
@@ -41,6 +41,17 @@ export const F = {
   vignette:  true,          // vignette + grain in the composite
   probe:     true,          // GPU water-height probe (underwater detection)
   sky:       true           // analytic sky (off → simple gradient, cheaper)
+};
+
+/* ── ISL : procedural island generator — seeded, rebuildable at runtime */
+export const ISL = {
+  type: 'island',       // 'island' | 'atoll' | 'archipelago'
+  seed: 1337,
+  size: 1.0,            // feature radius scale 0.5..1.6
+  height: 1.0,          // relief scale 0.3..2
+  rough: 1.0,           // coastline irregularity / domain warp 0..2
+  lagoon: 7.0,          // atoll: lagoon depth (m)
+  reef: 1.0             // atoll ring density / island fringing reef 0..1.5
 };
 
 /* ── Q : quality knobs — continuous / stepped controls, hot-swappable. */
