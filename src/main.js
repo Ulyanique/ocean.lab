@@ -64,8 +64,8 @@ vec3 skyRadiance(vec3 direction) {
   color = mix(color, color + vec3(0.09, 0.095, 0.085), cloudBand * 0.28);
 
   float sunDot = max(dot(rd, normalize(uSunDirection)), 0.0);
-  color += vec3(1.0, 0.58, 0.27) * pow(sunDot, 260.0) * 8.0;
-  color += vec3(1.0, 0.3, 0.09) * pow(sunDot, 24.0) * 0.12;
+  color += vec3(1.0, 0.58, 0.27) * pow(sunDot, 520.0) * 8.0;
+  color += vec3(1.0, 0.3, 0.09) * pow(sunDot, 86.0) * 0.075;
   return color;
 }
 
@@ -181,7 +181,7 @@ void oceanSample(vec2 point, out float height, out vec2 gradient, out vec2 later
     float k = 2.0 * PI / wavelength;
     float angle = uWindDirection + (hash11(fi * 7.31 + 19.0) - 0.5) * 2.7;
     vec2 direction = headingDirection(angle);
-    float amplitude = (0.007 + 0.002 * hash11(fi + 3.0)) * (0.45 + uChoppiness);
+    float amplitude = (0.004 + 0.0012 * hash11(fi + 3.0)) * (0.42 + uChoppiness * 0.72);
     float phase = dot(point, direction) * k + sqrt(GRAVITY * k) * uTime * 0.92 + fi * 1.7;
     height += amplitude * cos(phase);
     gradient += -amplitude * k * sin(phase) * direction;
@@ -216,7 +216,7 @@ void main() {
 
   vec2 surfaceXZ = position.xy + lateral * uChoppiness;
   vec3 worldPosition = vec3(surfaceXZ.x, height, surfaceXZ.y);
-  vec3 localNormal = normalize(vec3(-gradient.x, 1.0, -gradient.y));
+  vec3 localNormal = normalize(vec3(-gradient.x * 0.72, 1.0, -gradient.y * 0.72));
 
   float slope = length(gradient);
   float crest = smoothstep(0.34, 1.18, slope);
@@ -271,8 +271,8 @@ vec3 skyRadiance(vec3 direction) {
   float haze = exp(-abs(rd.y + 0.015) * 14.0);
   color += vec3(0.12, 0.105, 0.075) * haze;
   float sunDot = max(dot(rd, normalize(uSunDirection)), 0.0);
-  color += vec3(1.0, 0.58, 0.27) * pow(sunDot, 260.0) * 8.0;
-  color += vec3(1.0, 0.3, 0.09) * pow(sunDot, 24.0) * 0.12;
+  color += vec3(1.0, 0.58, 0.27) * pow(sunDot, 520.0) * 8.0;
+  color += vec3(1.0, 0.3, 0.09) * pow(sunDot, 86.0) * 0.075;
   return color;
 }
 
@@ -293,10 +293,10 @@ void main() {
 
   vec3 color = mix(water, reflectedSky, clamp(fresnel * 0.84 + 0.035, 0.0, 0.94));
 
-  float sunSpecular = pow(max(dot(reflect(-normalize(uSunDirection), normal), viewDirection), 0.0), 310.0);
-  float broadSpecular = pow(max(dot(reflect(-normalize(uSunDirection), normal), viewDirection), 0.0), 34.0);
-  color += vec3(1.0, 0.67, 0.38) * sunSpecular * 5.2;
-  color += vec3(0.46, 0.78, 0.71) * broadSpecular * 0.16;
+  float sunSpecular = pow(max(dot(reflect(-normalize(uSunDirection), normal), viewDirection), 0.0), 230.0);
+  float broadSpecular = pow(max(dot(reflect(-normalize(uSunDirection), normal), viewDirection), 0.0), 54.0);
+  color += vec3(1.0, 0.67, 0.38) * sunSpecular * 2.45;
+  color += vec3(0.46, 0.78, 0.71) * broadSpecular * 0.11;
 
   float foamNoise = smoothstep(0.28, 0.78, noise2(vWorldPosition.xz * 0.16 + vec2(uTime * 0.025, 0.0)));
   float foam = clamp(vFoam * (0.7 + foamNoise * 0.55) * uFoam, 0.0, 1.0);
@@ -360,7 +360,7 @@ const oceanUniforms = {
   uImpulses: { value: impulses },
 };
 
-const segmentCount = window.innerWidth < 700 ? 170 : 250;
+const segmentCount = window.innerWidth < 700 ? 190 : 340;
 const oceanGeometry = new THREE.PlaneGeometry(260, 260, segmentCount, segmentCount);
 const oceanMaterial = new THREE.ShaderMaterial({
   uniforms: oceanUniforms,
