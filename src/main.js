@@ -166,9 +166,26 @@ function loop(now){
   oceanU.uRip.value = rippleTexture();
   oceanU.uRipCenter.value.copy(ripCenter);
 
-  /* ---- spray particles (stateless GPU pool, one draw call) ---- */
-  sprayMesh.visible = F.spray && F.foam && P.windSpeed > 4.0 && !under;
+  /* ---- circling boat + Kelvin wake ---- */
+  if (F.boat){
+    if (running) updateBoat(dt * P.timeScale, P.boatSpeed);
+    boatU.uPos.value.set(boatState.x, boatState.z);
+    boatU.uFwd.value.set(boatState.fx, boatState.fz);
+    boatU.uCamPos.value.copy(camera.position);
+    /* outward heel on the circle: tan φ = a_c/g = U²/(R·g), softened */
+    boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed / (330 * 9.81)) * 2.2;
+    oceanU.uWakeAmp.value = P.wakeAmp;
+    oceanU.uBoatPhase.value = boatState.angle;
+    oceanU.uBoatU.value = Math.max(P.boatSpeed, 2.0);
+  } else oceanU.uWakeAmp.value = 0;
+
+  /* ---- spray particles (stateless GPU pool, one draw call) ----
+     visible for wind-torn crests (wind > 4) OR the boat's bow spray */
+  sprayMesh.visible = F.spray && F.foam && !under &&
+                      (P.windSpeed > 4.0 || (F.boat && P.boatSpeed > 3.0));
   if (sprayMesh.visible){
+    sprayU.uBoat.value.set(boatState.x, boatState.z, boatState.fx, boatState.fz);
+    sprayU.uBoatSpeed.value = F.boat ? P.boatSpeed : 0;
     sprayU.uD0.value = resRT[0].textures[0];
     sprayU.uF0.value = foamRT[0][SIM.foamIdx].texture;
     sprayU.uF1.value = foamRT[1][SIM.foamIdx].texture;
@@ -183,19 +200,6 @@ function loop(now){
     sprayU.uAmbient.value.set(0.30 * na, 0.40 * na, 0.52 * na);
     sprayU.uPixRatio.value = T.RH / 1080;
   }
-
-  /* ---- circling boat + Kelvin wake ---- */
-  if (F.boat){
-    if (running) updateBoat(dt * P.timeScale, P.boatSpeed);
-    boatU.uPos.value.set(boatState.x, boatState.z);
-    boatU.uFwd.value.set(boatState.fx, boatState.fz);
-    boatU.uCamPos.value.copy(camera.position);
-    /* outward heel on the circle: tan φ = a_c/g = U²/(R·g), softened */
-    boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed / (330 * 9.81)) * 2.2;
-    oceanU.uWakeAmp.value = P.wakeAmp;
-    oceanU.uBoatPhase.value = boatState.angle;
-    oceanU.uBoatU.value = Math.max(P.boatSpeed, 2.0);
-  } else oceanU.uWakeAmp.value = 0;
 
   /* ---- falling rain (streak pool; density = the splash-ring knob) ---- */
   rainMesh.visible = F.ripples && P.rain > 0.5 && !under;

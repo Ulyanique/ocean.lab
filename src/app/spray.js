@@ -28,7 +28,10 @@ export const sprayU = {
   uAmount:{ value: 1 },                       // spawn gate scale
   uSunColor:{ value: new THREE.Vector3(1, 1, 1) },
   uAmbient:{ value: new THREE.Vector3(0.3, 0.4, 0.5) },
-  uPixRatio:{ value: 1 }
+  uPixRatio:{ value: 1 },
+  /* bow spray of the circling boat: (x, z, fwdx, fwdz) + speed (0 = off) */
+  uBoat:{ value: new THREE.Vector4(0, 0, 0, 1) },
+  uBoatSpeed:{ value: 0 }
 };
 
 export const sprayMat = new THREE.RawShaderMaterial({
@@ -41,34 +44,54 @@ export const sprayMat = new THREE.RawShaderMaterial({
 in vec3 position;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform sampler2D uD0, uF0, uF1;
-uniform float uL0, uL1, uTime, uAmount, uPixRatio;
+uniform float uL0, uL1, uTime, uAmount, uPixRatio, uBoatSpeed;
 uniform vec3 uCamPos;
 uniform vec2 uWind;
+uniform vec4 uBoat;
 out float vA;
 float h21(vec2 p){ p = fract(p*vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x*p.y); }
 void main(){
   float id = position.x;
+  /* last eighth of the pool is the boat's bow spray */
+  bool bow = id >= float(${SPRAY_N - SPRAY_N / 8});
   /* particle cycle: hashed period & phase → continuous respawn */
-  float T   = 0.9 + 0.7*h21(vec2(id, 1.7));
+  float T   = (bow ? 0.5 : 0.9) + 0.7*h21(vec2(id, 1.7));
   float ph  = fract(uTime/T + h21(vec2(id, 9.1)));
   float age = ph*T;
-  /* spawn ring around the camera, denser nearby */
-  float ang = h21(vec2(id, 3.3))*6.2831853;
-  float rad = 6.0 + pow(h21(vec2(id, 5.9)), 1.6)*110.0;
   float cyc = floor(uTime/T + h21(vec2(id, 9.1)));    // re-roll each cycle
-  ang += h21(vec2(id, cyc))*6.2831853;
-  vec2 sp = uCamPos.xz + vec2(cos(ang), sin(ang))*rad;
-  /* breaking gate: only crests that are actually foaming shed spray */
-  float foam = texture(uF0, sp/uL0).r + texture(uF1, sp/uL1).r;
+  vec2 sp; float gate;
   float wind = length(uWind);
-  float gate = sat((foam*1.4 - 0.35)*uAmount)*smoothstep(4.0, 9.0, wind);
+  vec3 vel;
+  if (bow){
+    /* spawn along the forward half of the hull, both sides of the stem */
+    vec2 fwd = uBoat.zw;
+    vec2 side = vec2(-fwd.y, fwd.x);
+    float sgn = h21(vec2(id, cyc)) < 0.5 ? -1.0 : 1.0;
+    float along = 2.0 + h21(vec2(id, cyc + 0.3))*3.0;   // 2..5 m ahead of centre
+    sp = uBoat.xy + fwd*along + side*sgn*1.9;
+    gate = sat(uAmount)*smoothstep(3.0, 6.0, uBoatSpeed);
+    /* sheet thrown out-and-up, scaling with hull speed */
+    float v0 = 0.20*uBoatSpeed;
+    vel = vec3(side.x*sgn*v0*(0.7 + 0.6*h21(vec2(id, 4.1))) + fwd.x*uBoatSpeed*0.35,
+               1.0 + v0*(0.5 + 0.5*h21(vec2(id, 7.7))),
+               side.y*sgn*v0*(0.7 + 0.6*h21(vec2(id, 4.1))) + fwd.y*uBoatSpeed*0.35);
+  } else {
+    /* spawn ring around the camera, denser nearby */
+    float ang = h21(vec2(id, 3.3))*6.2831853;
+    float rad = 6.0 + pow(h21(vec2(id, 5.9)), 1.6)*110.0;
+    ang += h21(vec2(id, cyc))*6.2831853;
+    sp = uCamPos.xz + vec2(cos(ang), sin(ang))*rad;
+    /* breaking gate: only crests that are actually foaming shed spray */
+    float foam = texture(uF0, sp/uL0).r + texture(uF1, sp/uL1).r;
+    gate = sat((foam*1.4 - 0.35)*uAmount)*smoothstep(4.0, 9.0, wind);
+    /* ballistic flight, blown downwind (spray drifts at ~60% of U10) */
+    vec2 wdir = wind > 1e-3 ? uWind/wind : vec2(1.0, 0.0);
+    float v0 = 1.2 + 2.2*h21(vec2(id, 7.7));
+    vel = vec3(wdir.x*wind*0.6, v0, wdir.y*wind*0.6);
+  }
   /* surface height at spawn */
   vec3 disp = texture(uD0, sp/uL0).xyz;
   vec3 p0 = vec3(sp.x + disp.x, disp.y + 0.15, sp.y + disp.z);
-  /* ballistic flight, blown downwind (spray drifts at ~60% of U10) */
-  vec2 wdir = wind > 1e-3 ? uWind/wind : vec2(1.0, 0.0);
-  float v0 = 1.2 + 2.2*h21(vec2(id, 7.7));
-  vec3 vel = vec3(wdir.x*wind*0.6, v0, wdir.y*wind*0.6);
   vec3 p = p0 + vel*age + vec3(0.0, -4.905, 0.0)*age*age;
   /* fade in fast, out slow; die below the surface */
   vA = gate*smoothstep(0.0, 0.08, ph)*(1.0 - smoothstep(0.55, 1.0, ph));
