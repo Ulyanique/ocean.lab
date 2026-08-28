@@ -114,8 +114,23 @@ vec3 nightSky(vec3 sky, vec3 dir){
                   * mix(sat(lit*1.6), 1.0, uNight*0.85);
       outSky = mix(outSky, mcol, alpha);
     }
-    /* halo — night only (daytime sky swallows it) */
+    /* corona glow — night only (daytime sky swallows it) */
     outSky += vec3(0.5, 0.55, 0.65)*exp(-pow((1.0 - mc)*9000.0, 0.8))*0.55*uNight;
+  }
+  /* ── 22° ice halo: refraction through hexagonal cirrus crystals.
+     Needs thin high cloud (uCloudCover as cirrus proxy) and a bright
+     moon. Sharp inner edge at 22°, soft outer skirt, faint red inner
+     rim (ice is dispersive), sky slightly darkened just inside the
+     ring (no 22°-deflected light lands there). */
+  if (uNight > 0.05 && uMoonDir.y > 0.03 && uCloudCover > 0.04){
+    float ang = degrees(acos(clamp(mc, -1.0, 1.0)));
+    float cirr = smoothstep(0.04, 0.25, uCloudCover)*(1.0 - smoothstep(0.55, 0.85, uCloudCover));
+    float amp = cirr*uNight*uMoonPhase*sat(uMoonDir.y*4.0)*0.030;
+    /* asymmetric ring profile: hard inside, trailing outside */
+    float ring = smoothstep(21.2, 22.1, ang)*exp(-max(ang - 22.1, 0.0)*0.55);
+    outSky += (vec3(0.55, 0.60, 0.70)*ring
+             + vec3(0.30, 0.10, 0.05)*exp(-pow((ang - 21.8)*1.8, 2.0)))*amp;
+    outSky *= 1.0 - smoothstep(21.5, 16.0, ang)*step(10.0, ang)*amp*4.0;
   }
   /* stars/MW carry their own twilight fade (nl); moon composited over */
   return outSky;
