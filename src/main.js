@@ -18,6 +18,7 @@ precision highp float;
 
 uniform vec3 uSunDirection;
 uniform float uTime;
+uniform float uMood;
 varying vec3 vSkyDirection;
 
 float hash21(vec2 p) {
@@ -51,21 +52,28 @@ float fbm(vec2 p) {
 vec3 skyRadiance(vec3 direction) {
   vec3 rd = normalize(direction);
   float horizon = smoothstep(-0.16, 0.62, rd.y);
+  float storm = clamp(uMood, 0.0, 1.0);
+  float blueHour = clamp(-uMood, 0.0, 1.0);
   vec3 horizonColor = vec3(0.34, 0.49, 0.54);
   vec3 zenithColor = vec3(0.014, 0.034, 0.078);
+  horizonColor = mix(horizonColor, vec3(0.23, 0.33, 0.36), storm);
+  horizonColor = mix(horizonColor, vec3(0.27, 0.43, 0.56), blueHour);
+  zenithColor = mix(zenithColor, vec3(0.008, 0.016, 0.032), storm);
+  zenithColor = mix(zenithColor, vec3(0.012, 0.037, 0.095), blueHour);
   vec3 color = mix(horizonColor, zenithColor, horizon);
 
   float warmHaze = exp(-abs(rd.y + 0.015) * 14.0) * (1.0 - smoothstep(0.1, 0.75, abs(rd.x)));
-  color += vec3(0.12, 0.105, 0.075) * warmHaze;
+  color += vec3(0.12, 0.105, 0.075) * warmHaze * (1.0 - blueHour * 0.35);
 
   vec2 cloudUv = rd.xz / max(0.12, rd.y + 0.38);
   float cloud = fbm(cloudUv * 0.42 + vec2(uTime * 0.0015, 0.0));
   float cloudBand = smoothstep(0.57, 0.82, cloud) * smoothstep(0.04, 0.52, rd.y);
-  color = mix(color, color + vec3(0.09, 0.095, 0.085), cloudBand * 0.28);
+  color = mix(color, color + vec3(0.09, 0.095, 0.085), cloudBand * mix(0.18, 0.68, storm));
 
   float sunDot = max(dot(rd, normalize(uSunDirection)), 0.0);
-  color += vec3(1.0, 0.58, 0.27) * pow(sunDot, 520.0) * 8.0;
-  color += vec3(1.0, 0.3, 0.09) * pow(sunDot, 86.0) * 0.075;
+  float sunEnergy = mix(1.0, 0.42, storm) * mix(1.0, 0.72, blueHour);
+  color += vec3(1.0, 0.58, 0.27) * pow(sunDot, 520.0) * 8.0 * sunEnergy;
+  color += vec3(1.0, 0.3, 0.09) * pow(sunDot, 86.0) * 0.075 * sunEnergy;
   return color;
 }
 
@@ -237,6 +245,9 @@ precision highp float;
 
 uniform vec3 uSunDirection;
 uniform float uTime;
+uniform float uMood;
+uniform float uWindSpeed;
+uniform float uWindDirection;
 uniform float uFoam;
 
 varying vec3 vWorldPosition;
@@ -262,22 +273,48 @@ float noise2(vec2 p) {
   );
 }
 
+// Pixel-scale capillary normals are evaluated here instead of on the mesh.
+// This keeps the highlight continuous between vertices and removes the
+// faceted checkerboard look that a high-frequency vertex field can produce.
+vec2 microGradient(vec2 point) {
+  vec2 gradient = vec2(0.0);
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float k = mix(7.2, 15.0, fi / 2.0);
+    float angle = uWindDirection + (fi - 1.0) * 1.17;
+    vec2 direction = normalize(vec2(sin(angle), -cos(angle)));
+    float amplitude = (0.0022 + fi * 0.0008) * (0.7 + uWindSpeed * 0.018);
+    float phase = dot(point, direction) * k + uTime * (1.6 + fi * 0.4) + fi * 2.1;
+    gradient += -amplitude * k * sin(phase) * direction;
+  }
+  return gradient;
+}
+
 vec3 skyRadiance(vec3 direction) {
   vec3 rd = normalize(direction);
   float horizon = smoothstep(-0.16, 0.62, rd.y);
+  float storm = clamp(uMood, 0.0, 1.0);
+  float blueHour = clamp(-uMood, 0.0, 1.0);
   vec3 horizonColor = vec3(0.34, 0.49, 0.54);
   vec3 zenithColor = vec3(0.014, 0.034, 0.078);
+  horizonColor = mix(horizonColor, vec3(0.23, 0.33, 0.36), storm);
+  horizonColor = mix(horizonColor, vec3(0.27, 0.43, 0.56), blueHour);
+  zenithColor = mix(zenithColor, vec3(0.008, 0.016, 0.032), storm);
+  zenithColor = mix(zenithColor, vec3(0.012, 0.037, 0.095), blueHour);
   vec3 color = mix(horizonColor, zenithColor, horizon);
   float haze = exp(-abs(rd.y + 0.015) * 14.0);
-  color += vec3(0.12, 0.105, 0.075) * haze;
+  color += vec3(0.12, 0.105, 0.075) * haze * (1.0 - blueHour * 0.35);
   float sunDot = max(dot(rd, normalize(uSunDirection)), 0.0);
-  color += vec3(1.0, 0.58, 0.27) * pow(sunDot, 520.0) * 8.0;
-  color += vec3(1.0, 0.3, 0.09) * pow(sunDot, 86.0) * 0.075;
+  float sunEnergy = mix(1.0, 0.42, storm) * mix(1.0, 0.72, blueHour);
+  color += vec3(1.0, 0.58, 0.27) * pow(sunDot, 520.0) * 8.0 * sunEnergy;
+  color += vec3(1.0, 0.3, 0.09) * pow(sunDot, 86.0) * 0.075 * sunEnergy;
   return color;
 }
 
 void main() {
   vec3 normal = normalize(vNormal);
+  vec2 micro = microGradient(vWorldPosition.xz);
+  normal = normalize(normal + vec3(-micro.x * 0.72, 0.0, -micro.y * 0.72));
   vec3 viewDirection = normalize(cameraPosition - vWorldPosition);
   vec3 reflectedDirection = reflect(-viewDirection, normal);
   vec3 reflectedSky = skyRadiance(reflectedDirection);
@@ -293,10 +330,12 @@ void main() {
 
   vec3 color = mix(water, reflectedSky, clamp(fresnel * 0.84 + 0.035, 0.0, 0.94));
 
-  float sunSpecular = pow(max(dot(reflect(-normalize(uSunDirection), normal), viewDirection), 0.0), 230.0);
-  float broadSpecular = pow(max(dot(reflect(-normalize(uSunDirection), normal), viewDirection), 0.0), 54.0);
-  color += vec3(1.0, 0.67, 0.38) * sunSpecular * 2.45;
-  color += vec3(0.46, 0.78, 0.71) * broadSpecular * 0.11;
+  float roughness = clamp(0.14 + length(normal.xz) * 0.28, 0.14, 0.46);
+  float sunAlignment = max(dot(reflect(-normalize(uSunDirection), normal), viewDirection), 0.0);
+  float sunSpecular = pow(sunAlignment, mix(330.0, 88.0, roughness));
+  float broadSpecular = pow(sunAlignment, mix(72.0, 32.0, roughness));
+  color += vec3(1.0, 0.67, 0.38) * sunSpecular * (2.0 - roughness * 0.65);
+  color += vec3(0.46, 0.78, 0.71) * broadSpecular * 0.09;
 
   float foamNoise = smoothstep(0.28, 0.78, noise2(vWorldPosition.xz * 0.16 + vec2(uTime * 0.025, 0.0)));
   float foam = clamp(vFoam * (0.7 + foamNoise * 0.55) * uFoam, 0.0, 1.0);
@@ -324,7 +363,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.8));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
+renderer.toneMappingExposure = 0.98;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 600);
@@ -338,6 +377,7 @@ const skyMaterial = new THREE.ShaderMaterial({
   uniforms: {
     uSunDirection: { value: sunDirection },
     uTime: { value: 0 },
+    uMood: { value: 0 },
   },
   vertexShader: skyVertexShader,
   fragmentShader: skyFragmentShader,
@@ -351,6 +391,7 @@ scene.add(sky);
 
 const oceanUniforms = {
   uTime: { value: 0 },
+  uMood: { value: 0 },
   uWindSpeed: { value: 13 },
   uWindDirection: { value: THREE.MathUtils.degToRad(315) },
   uSwell: { value: 1 },
@@ -381,6 +422,7 @@ const state = {
   swell: 1,
   choppiness: 0.72,
   foam: 0.86,
+  mood: 0,
   running: true,
   simulationTime: 0,
   orbitX: 0,
@@ -432,6 +474,8 @@ function syncUI() {
   elements.swellValue.innerHTML = `${state.swell.toFixed(2)} <small>×</small>`;
   elements.choppinessValue.innerHTML = `${state.choppiness.toFixed(2)} <small>κ</small>`;
   updateDirectionUI();
+  skyMaterial.uniforms.uMood.value = state.mood;
+  oceanUniforms.uMood.value = state.mood;
   oceanUniforms.uWindSpeed.value = state.windSpeed;
   oceanUniforms.uWindDirection.value = THREE.MathUtils.degToRad(state.direction);
   oceanUniforms.uSwell.value = state.swell;
@@ -440,9 +484,9 @@ function syncUI() {
 
 function setPreset(name) {
   const presets = {
-    open: { windSpeed: 13, direction: 315, swell: 1, choppiness: 0.72 },
-    storm: { windSpeed: 22.4, direction: 28, swell: 1.5, choppiness: 1.04 },
-    calm: { windSpeed: 5.6, direction: 248, swell: 0.68, choppiness: 0.3 },
+    open: { windSpeed: 13, direction: 315, swell: 1, choppiness: 0.72, mood: 0 },
+    storm: { windSpeed: 22.4, direction: 28, swell: 1.5, choppiness: 1.04, mood: 1 },
+    calm: { windSpeed: 5.6, direction: 248, swell: 0.68, choppiness: 0.3, mood: -1 },
   };
   Object.assign(state, presets[name]);
   document.querySelectorAll('.preset').forEach((button) => button.classList.toggle('active', button.dataset.preset === name));

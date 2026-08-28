@@ -8,7 +8,8 @@ Realtime океан на Three.js + WebGL2 без внешних ассетов.
 - **Gerstner chop** — горизонтальное смещение гребней добавляет нелинейную резкость поверхности.
 - **Analytical normals** — нормаль вычисляется из градиента поля в vertex shader, поэтому specular и Fresnel следуют за каждой волной.
 - **Crest foam** — пена появляется по локальному уклону и разбивается процедурным noise breakup.
-- **Atmospheric sky** — процедурный sky dome, haze, облачный band, солнце и reflection без текстур.
+- **Atmospheric sky** — процедурный sky dome, haze, облачный band, солнце и reflection без текстур; пресеты меняют mood неба (open / storm / blue hour).
+- **Continuous micro-normals** — отдельный fragment-level capillary pass делает солнечные блики непрерывными между вершинами.
 - **Local interaction** — клик по поверхности запускает radial wave; drag меняет точку наблюдения.
 - **GPU-first** — одна батченная сетка и кастомные GLSL passes, никаких CPU heightfield updates на каждом кадре.
 
