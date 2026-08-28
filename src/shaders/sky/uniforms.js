@@ -19,6 +19,7 @@ uniform sampler2D uStarList;   // packed stars: 2 texels each (dir+flux, col+ran
 uniform vec4  uPlanets[4];     // xyz = world dir, w = linear flux (0 = hidden)
 uniform float uStarsCat;       // catalog star brightness (0 = off)
 uniform float uStarsProc;      // procedural star brightness (0 = off)
+uniform float uRainbow;        // rainbow strength (follows the rain knob)
 const float RAY_ZENITH = 8.4e3;
 const float MIE_ZENITH = 1.25e3;
 const float SUN_COS    = 0.9999566769464484;

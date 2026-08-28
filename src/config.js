@@ -111,7 +111,7 @@ export const P = {
   foamDrift: 1.0, shoreWidth: 2.6, surf: 1.0, sprayAmount: 1.0, marineSnow: 0.6,
   boatSpeed: 7.0, wakeAmp: 1.0,
   // interaction (ripple physics)
-  rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0,
+  rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0, rainbowGain: 1.0,
   // sky / sun
   sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
   mie: 0.0075, mieG: 0.80, sunPower: 2.6, skyGain: 1.0, cloudCover: 0.28,

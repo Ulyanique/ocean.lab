@@ -212,6 +212,7 @@ export function buildUI(hooks){
     check(b, F, 'spray', 'Брызги с гребней');
     slider(b, P, 'sprayAmount', 'Брызги (кол-во)', 0, 2, 0.05, '×');
     slider(b, P, 'marineSnow', 'Морской снег', 0, 2, 0.05, '×');
+    slider(b, P, 'rainbowGain', 'Радуга (при дожде)', 0, 2, 0.05, '×');
     slider(b, P, 'boatSpeed', 'Скорость катера', 2, 15, 0.5, ' м/с');
     slider(b, P, 'wakeAmp', 'След Кельвина', 0, 2, 0.05, '×');
   }, true);

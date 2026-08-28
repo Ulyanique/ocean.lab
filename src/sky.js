@@ -101,7 +101,7 @@ export const SKY_U = {
   uStarRot:{ value: new THREE.Matrix3() }, uSunTrue:{ value: SUN.trueDir },
   uStarIdx:{ value: _starLUT.idxTex }, uStarList:{ value: _starLUT.listTex },
   uPlanets:{ value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
-  uStarsCat:{ value: 1 }, uStarsProc:{ value: 0 }
+  uStarsCat:{ value: 1 }, uStarsProc:{ value: 0 }, uRainbow:{ value: 0 }
 };
 const _sm = new Float64Array(9);
 let _planetTimer = 0;
@@ -117,6 +117,8 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
   SKY_U.uMoonPhase.value = P.moonPhase;
   SKY_U.uStarsCat.value = F.starsCat ? P.starsCatGain : 0;
   SKY_U.uStarsProc.value = F.starsProc ? P.starsProcGain : 0;
+  /* rainbow: needs sunlit rain — strength follows the rain knob */
+  SKY_U.uRainbow.value = Math.min(P.rain / 40, 1) * P.rainbowGain;
   /* celestial orientation: stars wheel with sidereal time */
   const m = starMatrix(_sm);
   SKY_U.uStarRot.value.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);

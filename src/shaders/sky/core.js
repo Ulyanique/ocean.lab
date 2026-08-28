@@ -33,6 +33,39 @@ vec3 applyTwilight(vec3 res, vec3 dir){
   res *= mix(vec3(1.0), vec3(0.82, 0.88, 1.12), oz*0.6);
   return res;
 }
+/* ── rainbow: Descartes geometry on the anti-solar point ──────────────
+   Primary bow at 42° from the anti-solar direction (red outside at
+   42.4°, violet inside at 40.5°), fainter secondary at 51° with the
+   colour order REVERSED, and Alexander's dark band between them.
+   Needs sunlit rain: strength = uRainbow × sun elevation gate. */
+vec3 applyRainbow(vec3 res, vec3 dir){
+  if (uRainbow < 0.003) return res;
+  float gate = uRainbow*sat(uSunTrue.y*6.0)*(1.0 - uNight);
+  if (gate < 0.003) return res;
+  vec3 anti = -uSunTrue;
+  float ca = dot(dir, normalize(anti));
+  float ang = degrees(acos(clamp(ca, -1.0, 1.0)));
+  /* luminance of the backdrop drives visibility (bows are additive scatter) */
+  float lum = clamp(dot(res, vec3(0.30, 0.55, 0.15))*2.2, 0.02, 0.8);
+  /* primary: red 42.4° … violet 40.5° */
+  vec3 bow = vec3(0.0);
+  bow.r += exp(-pow((ang - 42.20)/0.45, 2.0));
+  bow.g += exp(-pow((ang - 41.45)/0.45, 2.0));
+  bow.b += exp(-pow((ang - 40.70)/0.45, 2.0));
+  /* supernumerary fringe just inside the violet edge */
+  bow.gb += vec2(0.30, 0.45)*exp(-pow((ang - 39.6)/0.35, 2.0));
+  res += bow*lum*gate*0.36;
+  /* Alexander's dark band 42.4°–50.4°: less light scattered our way */
+  float alex = smoothstep(42.6, 44.0, ang)*smoothstep(50.4, 48.8, ang);
+  res *= 1.0 - alex*gate*0.16;
+  /* secondary: reversed colours, ~43% as bright, wider */
+  vec3 bow2 = vec3(0.0);
+  bow2.b += exp(-pow((ang - 50.60)/0.65, 2.0));
+  bow2.g += exp(-pow((ang - 51.60)/0.65, 2.0));
+  bow2.r += exp(-pow((ang - 52.70)/0.65, 2.0));
+  res += bow2*lum*gate*0.16;
+  return res;
+}
 float rayleighPhase(float c){ return (3.0/(16.0*PI))*(1.0 + c*c); }
 float hgPhase(float c, float g){
   float g2 = g*g;
@@ -85,7 +118,7 @@ vec3 skyAmbient(vec3 dir){
   vec3 res = min(((Lin + L0)*0.04 + vec3(0.0, 0.0003, 0.00075))*uSkyGain, vec3(600.0));
   /* moonlit ambient floor so the night ocean is not pure black */
   res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
-  return applyClouds(applyTwilight(res, dir), dir);
+  return applyRainbow(applyClouds(applyTwilight(res, dir), dir), dir);
 }
 /* full sky = base + stars/planets/Milky Way/moon compositor */
 vec3 skyRadiance(vec3 dir){
