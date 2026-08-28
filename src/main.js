@@ -354,6 +354,7 @@ struct SkyUniforms {
   cameraForward: vec4<f32>,
   sunDir: vec4<f32>,
   timeMood: vec4<f32>, // time, mood, tan half fov, aspect
+  flags: vec4<f32>, // sky enabled + reserved slots
 };
 
 @group(0) @binding(0) var<uniform> u: SkyUniforms;
