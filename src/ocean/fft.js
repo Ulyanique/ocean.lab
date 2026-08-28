@@ -1,0 +1,93 @@
+/* ── GPU IFFT: time evolution → butterfly chain → assemble ───────────── */
+import { N, LOG2N, P } from '../config.js';
+import { makePass, rtRaw } from '../gfx.js';
+import { GL_HEAD, GL_DISPERSION } from '../shaders/chunks.js';
+import { butterflyTex } from './butterfly.js';
+
+/* FFT ping-pong (2 MRT slots carry 4 packed complex fields) */
+const ppA = rtRaw(N, N, 2), ppB = rtRaw(N, N, 2);
+
+/* PASS: time evolution → 4 packed complex spectra */
+const specPass = makePass(`${GL_HEAD}${GL_DISPERSION}
+uniform sampler2D uH0;
+uniform float uN, uL, uTime, uDepth;
+layout(location=0) out vec4 o0;
+layout(location=1) out vec4 o1;
+void main(){
+  ivec2 id = ivec2(gl_FragCoord.xy);
+  vec2  k  = (vec2(id) - uN*0.5)*(2.0*PI/uL);
+  float kl = length(k);
+  if (kl < 1e-6){ o0 = vec4(0.0); o1 = vec4(0.0); return; }
+  vec4  h0 = texelFetch(uH0, id, 0);
+  float w  = dispW(kl, uDepth);
+  float c  = cos(w*uTime), s = sin(w*uTime);
+  vec2  h  = cmul(h0.xy, vec2(c, s)) + cmul(h0.zw, vec2(c, -s));
+  vec2  kn = k/kl;
+  // Pack1 = Dx + i·Dz | Pack2 = Dy + i·dDx/dz | Pack3 = dDy/dx + i·dDy/dz | Pack4 = dDx/dx + i·dDz/dz
+  o0 = vec4( cmul(h, vec2(kn.y, -kn.x)),        cmul(h, vec2(1.0, k.x*k.y/kl)) );
+  o1 = vec4( cmul(h, vec2(-k.y, k.x)),          cmul(h, vec2(k.x*k.x/kl, k.y*k.y/kl)) );
+}`, { uH0:{value:null}, uN:{value:N}, uL:{value:1}, uTime:{value:0}, uDepth:{value:1} });
+
+/* PASS: Cooley-Tukey butterfly (2 MRT slots at once) */
+const bfPass = makePass(`${GL_HEAD}
+uniform sampler2D uSrc0, uSrc1, uBf;
+uniform int uStage, uDir;
+layout(location=0) out vec4 o0;
+layout(location=1) out vec4 o1;
+void main(){
+  ivec2 id = ivec2(gl_FragCoord.xy);
+  int   ix = (uDir == 0) ? id.x : id.y;
+  vec4  bf = texelFetch(uBf, ivec2(uStage, ix), 0);
+  ivec2 pa = (uDir == 0) ? ivec2(int(bf.z), id.y) : ivec2(id.x, int(bf.z));
+  ivec2 pb = (uDir == 0) ? ivec2(int(bf.w), id.y) : ivec2(id.x, int(bf.w));
+  vec2  tw = bf.xy;
+  vec4 a0 = texelFetch(uSrc0, pa, 0), b0 = texelFetch(uSrc0, pb, 0);
+  vec4 a1 = texelFetch(uSrc1, pa, 0), b1 = texelFetch(uSrc1, pb, 0);
+  o0 = vec4(a0.rg + cmul(tw, b0.rg), a0.ba + cmul(tw, b0.ba));
+  o1 = vec4(a1.rg + cmul(tw, b1.rg), a1.ba + cmul(tw, b1.ba));
+}`, { uSrc0:{value:null}, uSrc1:{value:null}, uBf:{value:butterflyTex},
+      uStage:{value:0}, uDir:{value:0} });
+
+/* PASS: unpack, normalise, fft-shift, build Jacobian */
+const asmPass = makePass(`${GL_HEAD}
+uniform sampler2D uSrc0, uSrc1;
+uniform float uN, uChop;
+layout(location=0) out vec4 oDisp;
+layout(location=1) out vec4 oDeriv;
+void main(){
+  ivec2 id = ivec2(gl_FragCoord.xy);
+  float perm = (mod(float(id.x + id.y), 2.0) < 0.5) ? 1.0 : -1.0;
+  float inv  = perm;               // the butterfly IS the unnormalised centred IDFT
+  vec4 A = texelFetch(uSrc0, id, 0)*inv;   // A = (Dx, Dz, Dy, dDx/dz)
+  vec4 B = texelFetch(uSrc1, id, 0)*inv;   // B = (dDy/dx, dDy/dz, dDx/dx, dDz/dz)
+  float lam  = uChop;
+  float dxdx = B.z*lam, dzdz = B.w*lam, dxdz = A.w*lam;
+  float J    = (1.0 + dxdx)*(1.0 + dzdz) - dxdz*dxdz;   // < 0 ⇒ surface folds ⇒ breaking
+  oDisp  = vec4(A.x*lam, A.z, A.y*lam, J);
+  oDeriv = vec4(B.x, B.y, dxdx, dzdz);
+}`, { uSrc0:{value:null}, uSrc1:{value:null}, uN:{value:N}, uChop:{value:1} });
+
+/* evolve one cascade's spectrum and IFFT it into resTarget */
+export function runIFFT(h0Tex, L, t, resTarget){
+  specPass.u.uH0.value = h0Tex;
+  specPass.u.uL.value = L;
+  specPass.u.uTime.value = t;
+  specPass.u.uDepth.value = P.depth;
+  specPass.to(ppA);
+
+  let src = ppA, dst = ppB;
+  for (let d = 0; d < 2; d++){
+    for (let s = 0; s < LOG2N; s++){
+      bfPass.u.uSrc0.value = src.textures[0];
+      bfPass.u.uSrc1.value = src.textures[1];
+      bfPass.u.uStage.value = s;
+      bfPass.u.uDir.value = d;
+      bfPass.to(dst);
+      const tmp = src; src = dst; dst = tmp;
+    }
+  }
+  asmPass.u.uSrc0.value = src.textures[0];
+  asmPass.u.uSrc1.value = src.textures[1];
+  asmPass.u.uChop.value = P.choppiness;
+  asmPass.to(resTarget);
+}

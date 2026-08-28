@@ -103,6 +103,7 @@ export function buildUI(hooks){
     slider(b, Q, 'scale', 'Масштаб рендера', 0.4, 2.0, 0.05, '×', { onchange: onScaleChange });
     slider(b, Q, 'cascades', 'Каскады FFT', 1, 3, 1, '', { dig: 0 });
     slider(b, Q, 'simRate', 'Частота физики', 0, 60, 5, ' Гц', { dig: 0 });
+    check(b, Q, 'fftInterleave', 'Чередовать крупный каскад FFT');
     slider(b, Q, 'ssrSteps', 'Шаги SSR', 8, 64, 4, '', { dig: 0 });
     slider(b, Q, 'bloomLevels', 'Уровни bloom', 1, 5, 1, '', { dig: 0, onchange: onBloomChange });
     slider(b, Q, 'meshRings', 'Кольца сетки', 120, 640, 20, '', { dig: 0, onchange: onMeshChange });

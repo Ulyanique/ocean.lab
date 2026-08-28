@@ -63,6 +63,7 @@ export const Q = {
   auto:       false,                  // auto-quality: adapt scale to hold target fps
   targetFps:  60,                     // auto-quality target
   simRate:    0,                      // FFT sim updates per second (0 = every frame)
+  fftInterleave: true,                // cascade 0 IFFT every other frame (invisible)
   cascades:   3,                      // active cascades 1..3 (3 = full detail)
   ssrSteps:   40,                     // SSR ray-march steps 8..64
   bloomLevels:5,                      // bloom mip chain depth 1..5
