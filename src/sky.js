@@ -34,7 +34,10 @@ export function updateSun(){
   const inv = 1.0 / (Math.cos(zen) + 0.15 * Math.pow(Math.max(93.885 - zen * 180 / Math.PI, 1e-3), -1.253));
   const bR = [SUN.betaR.x, SUN.betaR.y, SUN.betaR.z], bM = [SUN.betaM.x, SUN.betaM.y, SUN.betaM.z];
   const fx = bR.map((b, i) => Math.exp(-(b * 8.4e3 + bM[i] * 1.25e3) * inv));
-  const vis = Math.max(0, Math.min(1, (SUN.dir.y + 0.035) * 14.0));
+  /* direct sun vanishes once the disc is below the horizon: full strength
+     above +2°, smooth fade through refraction band, zero below ~-0.6° */
+  const t = Math.min(1, Math.max(0, (SUN.dir.y + 0.010) / 0.045));
+  const vis = t * t * (3 - 2 * t);
   SUN.color.set(fx[0], fx[1], fx[2]).multiplyScalar(P.sunPower * vis);
 }
 updateSun();

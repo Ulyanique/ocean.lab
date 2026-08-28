@@ -262,9 +262,22 @@ void main(){
     vec3 Nb = -N;
     vec3 rr = refract(-V, Nb, 1.333);
     vec3 uc;
-    if (dot(rr, rr) < 1e-6) uc = inScat*0.85 + behind*0.15;
-    else                    uc = skyRough(normalize(rr), rough*0.5)*0.92 + inScat*0.10;
+    if (dot(rr, rr) < 1e-6){
+      /* total internal reflection: mirror of the dark water body,
+         never the bright sky */
+      uc = inScat*0.55;
+    } else {
+      /* Snell window: transmitted sky, fading toward the critical angle
+         (Fresnel transmittance for water→air collapses near grazing) */
+      float cw   = sat(dot(rr, vec3(0.0, 1.0, 0.0)));
+      float edge = smoothstep(0.0, 0.30, cw);
+      uc = skyRough(normalize(rr), rough*0.5)*edge*0.92 + inScat*(1.0 - edge*0.70);
+    }
     uc = mix(uc, foamLit*0.8, foam*0.6);
+    /* extinction along the underwater path: a distant surface patch is
+       unreachable light — it dissolves into the water body */
+    vec3 Tw = exp(-uAbsorb*min(dist*1.4, 600.0));
+    uc = uc*Tw + inScat*0.85*(vec3(1.0) - Tw);
     col = uc;
   }
 
