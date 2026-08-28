@@ -44,3 +44,13 @@ npm run build
 ## Архитектурное решение
 
 Сейчас simulation field вычисляется отдельным WebGPU compute pass в `rgba16float` texture: на каждом кадре он обновляет height, Gerstner lateral displacement и foam/Jacobian field, после чего ocean vertex pass читает его с linear filtering. Это сохраняет интерактивные локальные импульсы и отделяет физический слой от render shading. Внутри compute используется аналитический spectral field вместо полного 2D IFFT; его можно заменить на ping-pong IFFT backend, не меняя fragment shading, UI и camera layer.
+
+## Что можно взять из референсов
+
+- `abyssal-ocean` — цельный production-подход к освещению воды, Fresnel/reflection balance и ощущению глубины.
+- `fft-ocean` — классический Phillips spectrum + Hermitian/IFFT pipeline для следующего физического backend.
+- `Threejs-WebGPU-IFFT-Ocean` — WebGPU compute orchestration, storage textures и JONSWAP-настройки для масштабируемого спектра.
+- `Poseidon` и `SeedOcean` — удобная декомпозиция на независимые слои и возможность быстро переключать sea states.
+- `WaterThreeJS` — Gerstner waves, underwater scattering и caustics как опциональные render modules.
+
+В текущей версии эти идеи разложены на независимые passes и runtime flags: сначала можно выбрать стабильный analytical field, а затем подключить IFFT/underwater/caustics backend без изменения пользовательского интерфейса.
