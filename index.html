@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#071219" />
+    <meta name="description" content="Ocean Lab — physically-inspired real-time ocean surface research." />
+    <title>Ocean Lab — Spectral water system</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="ocean-canvas" aria-label="Интерактивная визуализация океана"></canvas>
+
+      <div class="vignette"></div>
+      <div class="grain"></div>
+
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Ocean Lab">
+          <span class="brand-mark"><i></i><i></i><i></i></span>
+          <span class="brand-name">OCEAN <em>/</em> LAB</span>
+        </a>
+        <div class="top-meta">
+          <span class="status-dot"></span>
+          <span>REALTIME SURFACE STUDY</span>
+          <span class="top-divider"></span>
+          <span id="clock">00:00:00</span>
+        </div>
+        <div class="top-actions">
+          <button class="text-button" id="reset-view" type="button">RESET VIEW <span>R</span></button>
+          <button class="pause-button" id="pause-button" type="button" aria-label="Пауза симуляции">
+            <span class="pause-icon"><i></i><i></i></span>
+            <span id="pause-label">PAUSE</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="ui-layer">
+        <section class="hero-copy" aria-label="Описание симуляции">
+          <p class="eyebrow"><span>01</span> FIELD OBSERVATION</p>
+          <h1>A living<br /><strong>surface.</strong></h1>
+          <p class="hero-description">A real-time hybrid ocean model<br class="desktop-only" /> built for light, wind and motion.</p>
+        </section>
+
+        <aside class="control-panel" aria-label="Параметры океана">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">SIMULATION CONTROL</p>
+              <h2>Atmosphere</h2>
+            </div>
+            <span class="panel-index">01 / 03</span>
+          </div>
+
+          <div class="control-block wind-block">
+            <div class="control-label-row">
+              <label for="wind-speed">Wind velocity</label>
+              <output id="wind-speed-value" for="wind-speed">13.0 <small>m/s</small></output>
+            </div>
+            <input id="wind-speed" class="range" type="range" min="2" max="26" step="0.1" value="13" />
+            <div class="range-notes"><span>CALM</span><span>GALE</span></div>
+          </div>
+
+          <div class="control-block direction-block">
+            <div class="control-label-row">
+              <label>Wind direction</label>
+              <output id="wind-direction-value">NW <small>315°</small></output>
+            </div>
+            <div class="direction-control">
+              <div class="compass" id="compass" aria-label="Направление ветра">
+                <span class="compass-n">N</span><span class="compass-e">E</span><span class="compass-s">S</span><span class="compass-w">W</span>
+                <div class="compass-ring"></div>
+                <div class="compass-needle"><span></span></div>
+                <div class="compass-center"></div>
+              </div>
+              <p>Drag to rotate<br /><span>VECTOR HEADING</span></p>
+            </div>
+          </div>
+
+          <div class="control-block compact-block">
+            <div class="control-label-row">
+              <label for="swell">Swell length</label>
+              <output id="swell-value" for="swell">1.00 <small>×</small></output>
+            </div>
+            <input id="swell" class="range" type="range" min="0.45" max="1.75" step="0.01" value="1" />
+          </div>
+
+          <div class="control-block compact-block">
+            <div class="control-label-row">
+              <label for="choppiness">Wave sharpness</label>
+              <output id="choppiness-value" for="choppiness">0.72 <small>κ</small></output>
+            </div>
+            <input id="choppiness" class="range" type="range" min="0" max="1.2" step="0.01" value="0.72" />
+          </div>
+
+          <div class="preset-block">
+            <div class="control-label-row"><label>Atmospheric presets</label><span class="preset-count">03</span></div>
+            <div class="preset-list">
+              <button type="button" class="preset active" data-preset="open"><span>01</span><strong>Open ocean</strong><small>balanced swell</small></button>
+              <button type="button" class="preset" data-preset="storm"><span>02</span><strong>Storm front</strong><small>high energy</small></button>
+              <button type="button" class="preset" data-preset="calm"><span>03</span><strong>Blue hour</strong><small>glass surface</small></button>
+            </div>
+          </div>
+
+          <div class="panel-footer">
+            <span class="live-line"><i></i> LIVE PARAMETERS</span>
+            <span>WEBGL2 / GPU</span>
+          </div>
+        </aside>
+
+        <div class="interaction-hint"><span class="mouse-icon"></span><span>DRAG TO EXPLORE<br /><em>CLICK TO DISTURB</em></span></div>
+
+        <section class="telemetry" aria-label="Telemetry">
+          <div class="telemetry-item"><span class="telemetry-key">WAVE FIELD</span><strong id="wave-count">24</strong><small>harmonics</small></div>
+          <div class="telemetry-item"><span class="telemetry-key">SURFACE</span><strong id="surface-state">ACTIVE</strong><small id="surface-substate">analytical normal</small></div>
+          <div class="telemetry-item fps-item"><span class="telemetry-key">FRAME TIME</span><strong id="fps-value">60</strong><small>fps</small></div>
+        </section>
+
+        <footer class="footer-bar">
+          <div class="method-tags"><span>PHILLIPS SPECTRUM</span><i></i><span>GERSTNER CHOP</span><i></i><span>CREST FOAM</span><i></i><span>ANALYTICAL NORMALS</span></div>
+          <div class="footer-note">OCEAN / LAB <span>v0.1</span></div>
+        </footer>
+      </main>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
