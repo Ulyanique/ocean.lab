@@ -10,23 +10,29 @@ import { SKY_U, SUN, mix2 } from './sky.js';
 import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
 
 export const BOAT_R = 330;                 // circle radius, m (clear of the shelf)
+const TWO_PI = Math.PI * 2;
 
-export const boatState = { angle: 0, x: BOAT_R, z: 0, fx: 0, fz: 1 };
+/* start on the camera side of the island so the boat is in view at spawn */
+export const boatState = { angle: 1.75, x: 0, z: 0, fx: 0, fz: 1 };
 
 export function updateBoat(dt, speed){
   boatState.angle += (speed / BOAT_R) * dt;
+  if (boatState.angle > TWO_PI) boatState.angle -= TWO_PI;   // keep shader mod() precise
   const a = boatState.angle;
   boatState.x  =  Math.cos(a) * BOAT_R;
   boatState.z  =  Math.sin(a) * BOAT_R;
   boatState.fx = -Math.sin(a);             // tangent = travel direction
   boatState.fz =  Math.cos(a);
 }
+updateBoat(0, 0);
 
 /* hull + cabin share one material (one uniforms object) */
 const hullGeo = new THREE.SphereGeometry(1, 28, 18);
-hullGeo.scale(1.5, 0.8, 4.2); hullGeo.translate(0, 0.25, 0);
-const cabGeo = new THREE.BoxGeometry(1.7, 1.1, 2.4);
-cabGeo.translate(0, 1.15, -0.6);
+hullGeo.scale(2.0, 1.05, 5.6); hullGeo.translate(0, 0.35, 0);
+const cabGeo = new THREE.BoxGeometry(2.2, 1.5, 3.1);
+cabGeo.translate(0, 1.5, -0.8);
+const mastGeo = new THREE.CylinderGeometry(0.06, 0.09, 3.4, 8);
+mastGeo.translate(0, 3.6, -1.6);
 
 export const boatU = mix2(SKY_U, {
   uCamPos:{ value: new THREE.Vector3() }, uSunColor:{ value: SUN.color },
@@ -79,9 +85,9 @@ void main(){
   vec3 N = normalize(vN);
   vec3 V = normalize(uCamPos - vW);
   vec3 alb = vec3(0.90, 0.91, 0.93);                    // topsides
-  if (vL.y < -0.05) alb = vec3(0.48, 0.10, 0.08);       // antifouling red
-  else if (vL.y < 0.14) alb = vec3(0.08, 0.10, 0.14);   // boot stripe
-  if (vL.y > 0.7) alb = vec3(0.72, 0.74, 0.78);         // cabin
+  if (vL.y < -0.08) alb = vec3(0.48, 0.10, 0.08);       // antifouling red
+  else if (vL.y < 0.18) alb = vec3(0.08, 0.10, 0.14);   // boot stripe
+  if (vL.y > 0.9) alb = vec3(0.72, 0.74, 0.78);         // cabin + mast
   float ndl = sat(dot(N, uSunDir));
   vec3 amb = skyAmbient(normalize(N*0.6 + vec3(0.0,1.0,0.0)))*1.1;
   vec3 col = alb*(uSunColor*ndl*0.9 + amb*0.75);
@@ -91,7 +97,7 @@ void main(){
 }`
 });
 
-export const boatMeshes = [hullGeo, cabGeo].map(g => {
+export const boatMeshes = [hullGeo, cabGeo, mastGeo].map(g => {
   const m = new THREE.Mesh(g, boatMat);
   m.frustumCulled = false;
   return m;
