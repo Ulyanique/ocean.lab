@@ -122,8 +122,33 @@ uniform float uNightVision;    // scotopic factor: Purkinje shift + rod desatura
 uniform float uCamDepth;       // camera depth below the surface, m
 uniform float uUWAbsorb;       // mean water absorption for depth grading
 uniform float uSnow;           // marine-snow particle density
+uniform float uWet;            // wet-lens factor: droplets after surfacing
 uniform vec3 uUWColor;
 layout(location=0) out vec4 oC;
+
+/* ── wet lens: refracting droplets sliding down after surfacing ──────
+   Two hash-cell layers; each cell may hold one droplet that refracts
+   the scene (radial UV push) and slowly runs downward. Purely
+   procedural, active only while uWet > 0 (~3 s after surfacing). */
+vec2 lensDrops(vec2 uv){
+  vec2 off = vec2(0.0);
+  for (int L = 0; L < 2; L++){
+    float sc = (L == 0) ? 7.0 : 13.0;
+    vec2 g = uv*vec2(sc, sc*0.62);
+    g.y += uTime*(0.015 + 0.030*float(L));           // drops run down
+    vec2 id = floor(g), f = fract(g);
+    float rn = fract(sin(dot(id, vec2(127.1, 311.7)))*43758.5453);
+    if (rn < 0.62){
+      vec2 c = vec2(0.25 + 0.5*fract(rn*13.7), 0.25 + 0.5*fract(rn*7.3));
+      vec2 d = f - c;
+      d.x *= 0.72;                                   // slightly elongated
+      float r = 0.10 + 0.12*fract(rn*5.1);
+      float m = smoothstep(r, r*0.35, length(d));
+      off += d*m*2.4;
+    }
+  }
+  return off*uWet*0.055;
+}
 
 vec3 aces(vec3 x){
   const mat3 m1 = mat3(0.59719,0.07600,0.02840, 0.35458,0.90834,0.13383, 0.04823,0.01566,0.83777);
@@ -137,12 +162,15 @@ vec3 toSRGB(vec3 c){
   return mix(c*12.92, 1.055*pow(max(c, vec3(0.0)), vec3(1.0/2.4)) - 0.055, step(vec3(0.0031308), c));
 }
 void main(){
+  /* wet lens: droplet refraction bends the sample coordinate */
+  vec2 uvW = vUv;
+  if (uWet > 0.004) uvW = clamp(vUv + lensDrops(vUv), vec2(0.001), vec2(0.999));
   // tent resolve of the supersampled buffer
-  vec3 col = texture(uScene, vUv).rgb*0.4;
-  col += (texture(uScene, vUv + vec2( uTexel.x,  uTexel.y)*0.75).rgb
-        + texture(uScene, vUv + vec2(-uTexel.x,  uTexel.y)*0.75).rgb
-        + texture(uScene, vUv + vec2( uTexel.x, -uTexel.y)*0.75).rgb
-        + texture(uScene, vUv + vec2(-uTexel.x, -uTexel.y)*0.75).rgb)*0.15;
+  vec3 col = texture(uScene, uvW).rgb*0.4;
+  col += (texture(uScene, uvW + vec2( uTexel.x,  uTexel.y)*0.75).rgb
+        + texture(uScene, uvW + vec2(-uTexel.x,  uTexel.y)*0.75).rgb
+        + texture(uScene, uvW + vec2( uTexel.x, -uTexel.y)*0.75).rgb
+        + texture(uScene, uvW + vec2(-uTexel.x, -uTexel.y)*0.75).rgb)*0.15;
 
   if (uUnder > 0.5){
     float d = linearZ(texture(uDepth, vUv).r);
@@ -191,7 +219,7 @@ void main(){
   uTexel:{ value: new THREE.Vector2() }, uExposure:{ value: 1 }, uBloomStr:{ value: 0.4 },
   uUnder:{ value: 0 }, uUWDensity:{ value: 0.035 }, uTime:{ value: 0 }, uVignette:{ value: 0.34 },
   uGrain:{ value: 1 }, uRaysOn:{ value: 0 }, uNightVision:{ value: 0 },
-  uCamDepth:{ value: 0 }, uUWAbsorb:{ value: 0.15 }, uSnow:{ value: 0.6 },
+  uCamDepth:{ value: 0 }, uUWAbsorb:{ value: 0.15 }, uSnow:{ value: 0.6 }, uWet:{ value: 0 },
   uUWColor:{ value: new THREE.Vector3(0.02, 0.14, 0.18) },
   uNear:{ value: camera.near }, uFar:{ value: camera.far }
 });

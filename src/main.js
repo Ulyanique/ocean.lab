@@ -133,7 +133,7 @@ clearRipples();
 
 /* ── main loop ───────────────────────────────────────────────────────── */
 let simTime = 0, last = performance.now();
-let waterY = 0, under = 0, ready = false, simAccum = 0, probeCounter = 0;
+let waterY = 0, under = 0, ready = false, simAccum = 0, probeCounter = 0, wetLens = 0;
 
 function loop(now){
   requestAnimationFrame(loop);
@@ -218,10 +218,15 @@ function loop(now){
     if ((probeCounter++ % 3) === 0)
       waterY = probeHeight(camera.position.x, camera.position.z);
   } else waterY = 0;
+  const wasUnder = under;
   under = camera.position.y < waterY - 0.06 ? 1 : 0;
   oceanU.uUnderwater.value = under;
   finalPass.u.uUnder.value = under;
   finalPass.u.uCamDepth.value = under ? Math.max(0, waterY - camera.position.y) : 0;
+  /* wet lens: droplets cling to the camera for ~3 s after surfacing */
+  if (wasUnder && !under) wetLens = 1;
+  wetLens = under ? 0 : Math.max(0, wetLens - dt / 3.2);
+  finalPass.u.uWet.value = P.wetLens * wetLens * wetLens; // ease-out fade
 
   /* ---- 1×1 zenith ambient cache (shared by the water shader) ---- */
   renderZenith();
