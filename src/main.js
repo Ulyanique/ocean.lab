@@ -26,6 +26,7 @@ import * as SIM from './ocean/sim.js';
 import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './ocean/ripples.js';
 import { oceanU, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
 import { sprayMesh, sprayU } from './app/spray.js';
+import { rainMesh, rainU } from './app/rain.js';
 import { blitPass, finalPass } from './post.js';
 import { buildUI, refreshUI, refreshAstroUI } from './ui.js';
 import { T, allocTargets as allocTargetsBase } from './app/targets.js';
@@ -62,7 +63,7 @@ const sceneA = new THREE.Scene();          // sky + island + buoys
 sceneA.add(skyMesh, terrainMesh);
 buoyMeshes.forEach(b => sceneA.add(b));
 const sceneO = new THREE.Scene();          // water surface
-sceneO.add(oceanMesh, sprayMesh);
+sceneO.add(oceanMesh, sprayMesh, rainMesh);
 
 function syncSceneToggles(){
   terrainMesh.visible = F.island;
@@ -174,6 +175,18 @@ function loop(now){
     const na = 1 - SUN.night * 0.93;
     sprayU.uAmbient.value.set(0.30 * na, 0.40 * na, 0.52 * na);
     sprayU.uPixRatio.value = T.RH / 1080;
+  }
+
+  /* ---- falling rain (streak pool; density = the splash-ring knob) ---- */
+  rainMesh.visible = F.ripples && P.rain > 0.5 && !under;
+  if (rainMesh.visible){
+    rainU.uCamPos.value.copy(camera.position);
+    rainU.uTime.value = simTime;
+    const ra = P.windDir * Math.PI / 180;
+    rainU.uWind.value.set(Math.cos(ra) * P.windSpeed, Math.sin(ra) * P.windSpeed);
+    rainU.uDensity.value = Math.min(1, P.rain / 80);
+    const rna = 1 - SUN.night * 0.9;
+    rainU.uAmbient.value.set(0.38 * rna, 0.43 * rna, 0.50 * rna);
   }
 
   /* ---- water-height probe: read back every 3rd frame ---- */
