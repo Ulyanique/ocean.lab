@@ -28,9 +28,15 @@ const MAX_DROPS = 16;
 const drops = [];                                  // {x, z, r, a} queued impulses
 const dropData = new Float32Array(MAX_DROPS * 4);
 
+/* two dispersion bands in one texture: rg = (h,v) of the long-wave band,
+   ba = (h,v) of the short-wave band. Real capillary-gravity rings are
+   dispersive — wavelength sets speed — which a single wave equation can't
+   do. Two bands with different c and damping give the visible split: a
+   fast broad ring racing ahead, tight slow ripples trailing behind. */
 const stepPass = makePass(`${GL_HEAD}
 uniform sampler2D uPrev;
-uniform float uN, uDt, uC2, uDamp, uSize;
+uniform float uN, uDt, uSize;
+uniform vec2  uC2, uDamp;          // per-band wave speed² and damping
 uniform vec2  uShift;              // texel shift when the grid recentres
 uniform vec2  uAdvect;             // wind-drift advection, uv per second
 uniform vec4  uDrops[${MAX_DROPS}];  // xy = uv, z = radius(uv), w = amplitude
@@ -41,33 +47,41 @@ void main(){
   /* semi-Lagrangian: sample upstream so rings drift with the wind/current */
   vec2 uv    = uvDst + uShift - uAdvect*uDt;
   float t = 1.0/uN;
-  vec2 hv = vec2(0.0);
-  float lap = 0.0;
+  vec4 hv = vec4(0.0);
+  vec2 lap = vec2(0.0);
   if (uv.x >= t && uv.x <= 1.0-t && uv.y >= t && uv.y <= 1.0-t){
-    hv = texture(uPrev, uv).rg;
-    float l = texture(uPrev, uv - vec2(t,0.0)).r + texture(uPrev, uv + vec2(t,0.0)).r
-            + texture(uPrev, uv - vec2(0.0,t)).r + texture(uPrev, uv + vec2(0.0,t)).r;
-    lap = (l - 4.0*hv.x)*(uN*uN)/(uSize*uSize);
+    hv = texture(uPrev, uv);
+    vec2 l = texture(uPrev, uv - vec2(t,0.0)).rb + texture(uPrev, uv + vec2(t,0.0)).rb
+           + texture(uPrev, uv - vec2(0.0,t)).rb + texture(uPrev, uv + vec2(0.0,t)).rb;
+    lap = (l - 4.0*hv.xz)*(uN*uN)/(uSize*uSize);
   }
   /* sponge layer: absorb energy near the domain edge to kill reflections */
   vec2 m = abs(uvDst - 0.5);
   float sponge = 1.0 - smoothstep(0.40, 0.5, max(m.x, m.y))*0.20;
-  float v = (hv.y + uDt*uC2*lap)*uDamp*sponge;
-  float h = (hv.x + uDt*v)*uDamp*sponge;
+  vec2 v = (hv.yw + uDt*uC2*lap)*uDamp*sponge;
+  vec2 h = (hv.xz + uDt*v)*uDamp*sponge;
   for (int i = 0; i < ${MAX_DROPS}; i++){
     if (i >= uDropCount) break;
     vec4 d = uDrops[i];
+    /* long band: full-radius mexican hat (volume-preserving splash) */
     float q = length(uvDst - d.xy)/max(d.z, 1e-5);
     if (q < 1.0){
       float g = exp(-q*q*4.0);
-      h += d.w*(1.0 - 2.0*q*q)*g;     // mexican-hat: volume-preserving splash
+      h.x += d.w*(1.0 - 2.0*q*q)*g;
+    }
+    /* short band: tighter impulse, slightly weaker */
+    float q2 = length(uvDst - d.xy)/max(d.z*0.5, 1e-5);
+    if (q2 < 1.0){
+      float g2 = exp(-q2*q2*4.0);
+      h.y += d.w*0.7*(1.0 - 2.0*q2*q2)*g2;
     }
   }
-  oC = vec4(h, v, 0.0, 0.0);
+  oC = vec4(h.x, v.x, h.y, v.y);
 }`, {
-  uPrev:{value:null}, uN:{value:RIP_N}, uDt:{value:0.016}, uC2:{value:4.0},
-  uDamp:{value:0.998}, uSize:{value:RIP_SIZE}, uShift:{value:new THREE.Vector2()},
-  uAdvect:{value:new THREE.Vector2()},
+  uPrev:{value:null}, uN:{value:RIP_N}, uDt:{value:0.016},
+  uC2:{value:new THREE.Vector2(16.0, 2.6)},
+  uDamp:{value:new THREE.Vector2(0.998, 0.99)}, uSize:{value:RIP_SIZE},
+  uShift:{value:new THREE.Vector2()}, uAdvect:{value:new THREE.Vector2()},
   uDrops:{value:dropData}, uDropCount:{value:0}
 });
 
@@ -115,8 +129,10 @@ export function stepRipples(dt, camX, camZ){
 
   const u = stepPass.u;
   u.uDt.value = Math.min(dt, 1 / 30);
-  u.uC2.value = 16.0;                       // wave speed² (m²/s²) → c = 4 m/s
-  u.uDamp.value = Math.pow(0.72, u.uDt.value);   // ~exponential energy loss
+  /* dispersion: long band races at c=4 m/s, capillary band trails at
+     c≈1.6 m/s and dies faster (viscous damping grows with k²) */
+  u.uC2.value.set(16.0, 2.6);
+  u.uDamp.value.set(Math.pow(0.72, u.uDt.value), Math.pow(0.40, u.uDt.value));
   u.uShift.value.copy(_tmp);
   /* rings drift with the wind-driven surface current (~1.5% of U10) */
   const ang = P.windDir * Math.PI / 180;
