@@ -183,6 +183,16 @@ function loop(now){
   } else if (SIM.h0Dirty){
     simulate(simTime, dt);      // spectrum changed while frozen → one refresh
   }
+  /* boat feedback into the ripple field: churned water dropped astern
+     whenever the boat crosses the camera-following ripple domain */
+  if (F.ripples && F.boat && !ctl.paused && running){
+    const bdx = boatState.x - camera.position.x, bdz = boatState.z - camera.position.z;
+    if (bdx * bdx + bdz * bdz < 72 * 72 && Math.random() < dt * 14){
+      addDrop(boatState.x - boatState.fx * 5.5 + (Math.random() - 0.5) * 2,
+              boatState.z - boatState.fz * 5.5 + (Math.random() - 0.5) * 2,
+              0.9 + Math.random() * 0.8, 0.016 * Math.min(P.boatSpeed / 7, 2));
+    }
+  }
   if (F.ripples && !ctl.paused) stepRipples(dt * P.timeScale, camera.position.x, camera.position.z);
   for (let c = 0; c < CASC; c++) oceanU['uF' + c].value = foamRT[c][SIM.foamIdx].texture;
   oceanU.uRip.value = rippleTexture();
