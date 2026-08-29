@@ -194,6 +194,8 @@ void main(){
       col += uUWColor*(m1 + m2)*uSnow*2.6;
     }
   }
+  /* crepuscular rays above water (underwater branch adds its own) */
+  if (uUnder < 0.5 && uRaysOn > 0.5) col += texture(uRays, vUv).rgb;
   if (uBloomStr > 0.0001) col += texture(uBloom, vUv).rgb*uBloomStr;
   col *= uExposure;
 
