@@ -46,6 +46,7 @@ import { hudTick } from './app/hud.js';
 import { autoQualityTick } from './app/autoQuality.js';
 import { gpuFrameBegin, gpuFrameEnd } from './app/gpuTimer.js';
 import { loadSettings, scheduleSave, resetSettings } from './app/persist.js';
+import { setOnSwitched } from './app/backends.js';
 import { requestShot, grabIfPending } from './app/screenshot.js';
 
 /* ── static uniform wiring ───────────────────────────────────────────── */
@@ -139,6 +140,8 @@ buildUI({
   onScreenshot: requestShot,
   onDemo: () => { demoActive() ? stopDemo() : startDemo(demoHooks); }
 });
+/* backend registry: any switch (UI or programmatic) persists + refreshes */
+setOnSwitched(() => { scheduleSave(); refreshUI(); });
 if (hadSaved){ SIM.markDirty(); syncSceneToggles(); scheduleTerrainRebuild(); }
 allocTargets();
 addEventListener('resize', allocTargets);

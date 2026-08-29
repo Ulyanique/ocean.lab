@@ -50,6 +50,14 @@ export const F = {
   spray:     true           // wind-torn spray particles off breaking crests
 };
 
+/* ── B : backends — active implementation of each switchable component.
+        Registry: src/app/backends.js; persisted with P/F/Q (persist.js). */
+export const B = {
+  tonemap: 'aces',    // aces | agx | reinhard (post/tonemap)
+  // planned: water: 'fft', sky: 'preetham', clouds: 'fbm2d',
+  //          terrain: 'procedural', foam: 'jacobian'
+};
+
 /* ── ISL : procedural island generator — seeded, rebuildable at runtime */
 export const ISL = {
   type: 'island',       // 'island' | 'atoll' | 'archipelago'

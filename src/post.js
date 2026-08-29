@@ -4,6 +4,9 @@
 import * as THREE from 'three';
 import { makePass, camera } from './gfx.js';
 import { GL_HEAD, GL_DEPTH, GL_NOISE } from './shaders/chunks.js';
+import { TONEMAP_GLSL, TONEMAP_LABELS } from './shaders/tonemap.js';
+import { B } from './config.js';
+import { defineComponent } from './app/backends.js';
 
 export const BLOOM_LEVELS = 5;
 
@@ -112,8 +115,15 @@ void main(){
 }`, { uTex:{ value: null }, uSunUV:{ value: new THREE.Vector2(0.5, 0.8) },
       uRange:{ value: 1.0 } });
 
-/* ── final composite: supersample resolve, underwater fog + rays, ACES ─ */
-export const finalPass = makePass(`${GL_HEAD}${GL_DEPTH}
+/* tonemapping backends: shaders/tonemap.js (registry component "tonemap").
+   Each backend is a GLSL snippet defining `vec3 tonemap(vec3 x)` applied
+   to the linear scene colour AFTER exposure. Switching rebuilds the
+   final-pass shader (one program recompile). */
+function tonemapGLSL(id){ return TONEMAP_GLSL[id] || TONEMAP_GLSL.aces; }
+
+/* ── final composite: supersample resolve, underwater fog + rays, tonemap */
+export function finalPassFS(tonemapId){
+return `${GL_HEAD}${GL_DEPTH}
 in vec2 vUv;
 uniform sampler2D uScene, uBloom, uDepth, uRays;
 uniform vec2 uTexel;
@@ -150,14 +160,7 @@ vec2 lensDrops(vec2 uv){
   return off*uWet*0.055;
 }
 
-vec3 aces(vec3 x){
-  const mat3 m1 = mat3(0.59719,0.07600,0.02840, 0.35458,0.90834,0.13383, 0.04823,0.01566,0.83777);
-  const mat3 m2 = mat3( 1.60475,-0.10208,-0.00327, -0.53108,1.10813,-0.07276, -0.07367,-0.00605,1.07602);
-  vec3 v = m1*x;
-  vec3 a = v*(v + 0.0245786) - 0.000090537;
-  vec3 b = v*(0.983729*v + 0.4329510) + 0.238081;
-  return sat3(m2*(a/b));
-}
+${tonemapGLSL(tonemapId)}
 vec3 toSRGB(vec3 c){
   return mix(c*12.92, 1.055*pow(max(c, vec3(0.0)), vec3(1.0/2.4)) - 0.055, step(vec3(0.0031308), c));
 }
@@ -210,13 +213,16 @@ void main(){
     float cone   = sat(rodLum*9.0);                      // mesopic re-entry
     col = mix(col, mix(rodCol, col, cone*0.55), uNightVision);
   }
-  col = aces(col);
+  col = tonemap(col);
 
   vec2 q = vUv - 0.5;
   col *= 1.0 - uVignette*dot(q, q)*1.35;
   col += (fract(sin(dot(vUv*vec2(1.0 + uTime), vec2(12.9898, 78.233)))*43758.5453) - 0.5)*0.0035*uGrain;
   oC = vec4(toSRGB(max(col, vec3(0.0))), 1.0);
-}`, {
+}`;
+}
+
+export const finalPass = makePass(finalPassFS(), {
   uScene:{ value: null }, uBloom:{ value: null }, uDepth:{ value: null }, uRays:{ value: null },
   uTexel:{ value: new THREE.Vector2() }, uExposure:{ value: 1 }, uBloomStr:{ value: 0.4 },
   uUnder:{ value: 0 }, uUWDensity:{ value: 0.035 }, uTime:{ value: 0 }, uVignette:{ value: 0.34 },
@@ -225,3 +231,12 @@ void main(){
   uUWColor:{ value: new THREE.Vector3(0.02, 0.14, 0.18) },
   uNear:{ value: camera.near }, uFar:{ value: camera.far }
 });
+
+/* tonemap registry entry: switching rebuilds the final-pass shader
+   (one program recompile, visible within a frame) */
+defineComponent('tonemap',
+  Object.fromEntries(Object.keys(TONEMAP_GLSL).map(id => [id, { label: TONEMAP_LABELS[id] }])),
+  id => {
+    finalPass.mat.fragmentShader = finalPassFS(id);
+    finalPass.mat.needsUpdate = true;
+  });

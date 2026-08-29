@@ -36,11 +36,13 @@ export function renderRays(under, sceneTex){
     raysPrePass.u.uTint.value.set(0.25, 0.65, 0.7);
     raysPrePass.u.uStrength.value = 0.8 * P.godRays;
   } else {
-    /* golden crepuscular beams, tinted by the actual sun colour */
+    /* golden crepuscular beams, tinted by the actual sun colour.
+       SUN.color is a Vector3 (.x/.y/.z) — .r/.g/.b are undefined and
+       would poison the tint with NaN, blacking out the whole frame */
     raysPrePass.u.uTint.value.set(
-      0.55 * SUN.color.r * 0.25 + 0.30,
-      0.45 * SUN.color.g * 0.25 + 0.22,
-      0.30 * SUN.color.b * 0.25 + 0.14);
+      0.55 * SUN.color.x * 0.25 + 0.30,
+      0.45 * SUN.color.y * 0.25 + 0.22,
+      0.30 * SUN.color.z * 0.25 + 0.14);
     raysPrePass.u.uStrength.value = 0.34 * P.godRays * crep;
   }
   raysPrePass.u.uScene.value  = sceneTex;

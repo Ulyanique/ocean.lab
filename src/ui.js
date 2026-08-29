@@ -2,9 +2,10 @@
    UI — минималистичная панель: всё скрыто за «☰», картинку не закрывает.
    Группы: пресеты, компоненты (вкл/выкл), качество, камера, физика, свет.
    ══════════════════════════════════════════════════════════════════════ */
-import { P, F, Q, C, ISL, ASTRO, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
+import { P, F, Q, C, ISL, ASTRO, B, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
 import { astroNow } from './astro.js';
 import { markDirty } from './ocean/sim.js';
+import { listBackends, setBackend } from './app/backends.js';
 
 const uiRoot = document.getElementById('ui');
 const REFRESH = [];
@@ -69,6 +70,12 @@ function selectRow(par, label, options, getVal, setVal){
   REFRESH.push(() => { s.value = String(getVal()); });
   r.appendChild(l); r.appendChild(s); par.appendChild(r);
   return s;
+}
+/* switchable-component select (registry: app/backends.js) */
+function backendRow(par, comp, label){
+  const opts = listBackends(comp);
+  if (!opts.length) return null;
+  return selectRow(par, label, opts, () => B[comp], id => setBackend(comp, id));
 }
 function buttonRow(par, label, fn){
   const btn = document.createElement('div');
@@ -272,6 +279,7 @@ export function buildUI(hooks){
   }, true);
 
   group('Рендер', b => {
+    backendRow(b, 'tonemap', 'Тонмаппинг');
     slider(b, P, 'exposure', 'Экспозиция', 0.05, 4, 0.01, '');
     slider(b, P, 'bloom', 'Bloom', 0, 1.5, 0.01, '');
     slider(b, P, 'godRays', 'God rays', 0, 2, 0.01, '');
