@@ -273,7 +273,7 @@ void main(){
   alb = mix(alb, rock,  smoothstep(0.22, 0.52, slope));
   alb = mix(alb, grass, smoothstep(9.0, 17.0, vW.y)*(1.0 - smoothstep(0.30, 0.62, slope)));
 
-  vec3 sunL   = uSunColor;
+  vec3 sunL   = uSunColor*cloudShadow(vW.xz, uCamPos.xz);
   float ndl   = sat(dot(N, uSunDir));
   vec3  amb   = skyAmbient(vec3(0.0,1.0,0.0))*0.9 + skyAmbient(normalize(N + vec3(0.0,0.6,0.0)))*0.4;
   vec3  col   = alb*(sunL*ndl + amb*(0.45 + 0.55*sat(N.y)));

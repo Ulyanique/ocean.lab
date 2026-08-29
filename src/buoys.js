@@ -59,10 +59,11 @@ void main(){
   vec3 alb = mix(vec3(0.88), uTint, band);
   if (vL.y < -0.15) alb *= 0.45;                       // waterline scuff
   float ndl = sat(dot(N, uSunDir));
+  vec3 sunL = uSunColor*cloudShadow(vW.xz, uCamPos.xz);
   vec3 amb = skyAmbient(normalize(N*0.6 + vec3(0.0,1.0,0.0)))*1.1;
-  vec3 col = alb*(uSunColor*ndl*0.9 + amb*0.75);
+  vec3 col = alb*(sunL*ndl*0.9 + amb*0.75);
   vec3 H = normalize(uSunDir + V);
-  col += uSunColor*pow(sat(dot(N,H)), 60.0)*0.55;
+  col += sunL*pow(sat(dot(N,H)), 60.0)*0.55;
   oC = vec4(min(col, vec3(900.0)), 1.0);
 }`
   });

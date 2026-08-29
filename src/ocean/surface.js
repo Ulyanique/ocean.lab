@@ -250,7 +250,10 @@ void main(){
   vec2 suv = gl_FragCoord.xy/uResolution;
   /* zenith ambient: cached 1×1 per-frame texture (identical for all pixels) */
   vec3 zenAmb = texelFetch(uZenith, ivec2(0), 0).rgb;
-  vec3 inScat = uScatter*(uSunColor*0.30 + zenAmb*0.75);
+  /* cloud shadows: drifting dark patches — every direct-sun term dims */
+  float cShad = cloudShadow(vW.xz, uCamPos.xz);
+  vec3 sunC = uSunColor*cShad;
+  vec3 inScat = uScatter*(sunC*0.30 + zenAmb*0.75);
   vec3 behind = vec3(0.0);
   vec3 refracted;
   if (uUseRefract > 0.5){
@@ -278,7 +281,7 @@ void main(){
     float sss = pow(sat(dot(V, -rd)), 4.0);
     sss *= sat(vDisp.y*0.5 + 0.30);
     sss *= sat(1.0 - dot(N, uSunDir))*sat(uSunDir.y*4.0);
-    sssCol = uSSSColor*uSunColor*sss*uSSSStrength;
+    sssCol = uSSSColor*sunC*sss*uSSSStrength;
   }
 
   /* ---- reflection: sky + screen-space ray march ---------------------- */
@@ -342,7 +345,7 @@ void main(){
     float kk = a*0.5;
     float G  = (nv/(nv*(1.0-kk)+kk))*(nl/(nl*(1.0-kk)+kk));
     float Fs = 0.02 + 0.98*pow(1.0 - sat(dot(H, V)), 5.0);
-    spec = min(uSunColor*(D*G*Fs)/(4.0*nv)*uGlitter,
+    spec = min(sunC*(D*G*Fs)/(4.0*nv)*uGlitter,
                vec3(600.0)*mix(1.0, 0.02, uNight));
   }
 
@@ -352,7 +355,7 @@ void main(){
   Fr *= (1.0 - foam*0.85);
   vec3 col = mix(refracted + sssCol, refl, Fr) + spec*(1.0 - foam*0.7);
 
-  vec3 foamLit = uFoamColor*(uSunColor*(0.30 + 0.70*sat(dot(N, uSunDir)))
+  vec3 foamLit = uFoamColor*(sunC*(0.30 + 0.70*sat(dot(N, uSunDir)))
                + zenAmb*1.25);
   col = mix(col, foamLit, foam);
 
