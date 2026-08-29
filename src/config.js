@@ -1,0 +1,172 @@
+/* ══════════════════════════════════════════════════════════════════════
+   CONFIGURATION — resolution, cascades, feature toggles, quality knobs
+   ══════════════════════════════════════════════════════════════════════ */
+export const QS = new URLSearchParams(location.search);
+export const IS_PHONE = matchMedia('(pointer: coarse)').matches || innerWidth <= 820;
+
+export const N     = [128, 256, 512, 1024].includes(+QS.get('n')) ? +QS.get('n') : (IS_PHONE ? 256 : 512);
+export const LOG2N = Math.round(Math.log2(N));
+export const CASC   = 3;                                   // number of spectral cascades
+export const CASC_L = [768.0, 121.0, 19.0];                // tile size (m) per cascade
+// spectral band boundaries so cascades partition k-space without overlap
+const BOUND = [2 * Math.PI * 6.0 / CASC_L[1], 2 * Math.PI * 6.0 / CASC_L[2]];
+export const CUT_LO = [0.0001, BOUND[0], BOUND[1]];
+export const CUT_HI = [BOUND[0], BOUND[1], 9999.0];
+
+export const TERRAIN_SIZE = 2400.0;   // world extent of the island / seabed patch
+export const TERRAIN_RES  = 768;      // heightfield resolution (mesh + lookup texture)
+
+export const OCEAN_RMIN = 1.5, OCEAN_RMAX = 24000;
+
+/* interactive ripple simulation (2-D damped wave equation on the GPU) */
+export const RIP_N    = IS_PHONE ? 256 : 512;   // ripple grid resolution
+export const RIP_SIZE = 170.0;                  // ripple domain extent (m), follows the camera
+
+/* ── F : feature toggles — every component can be switched off at runtime.
+        Disabling a feature skips its GPU passes entirely (not just hides it). */
+export const F = {
+  waves:     true,          // spectral FFT animation (off → frozen surface, sim paused)
+  ripples:   true,          // interactive ripple layer (rain / splashes)
+  foam:      true,          // Jacobian foam sim + shading
+  swell2:    true,          // secondary swell system in the spectrum
+  island:    true,          // procedural island + seabed (off → infinite open ocean)
+  buoys:     true,          // GPU-buoyancy buoys
+  boat:      true,          // circling boat with analytic Kelvin wake
+  birds:     true,          // procedural seabird flock (day only)
+  audio:     true,          // procedural sound: wind / sea / surf / rain
+  ssr:       !IS_PHONE,     // screen-space reflections
+  sss:       true,          // subsurface scattering through crests
+  refraction:true,          // screen-space refraction + absorption
+  glitter:   true,          // GGX sun specular
+  caustics:  true,          // wave-derived caustics on the seabed (needs island)
+  godRays:   true,          // underwater light shafts
+  bloom:     true,          // bloom post-pass
+  vignette:  true,          // vignette + grain in the composite
+  probe:     true,          // GPU water-height probe (underwater detection)
+  sky:       true,          // analytic sky (off → simple gradient, cheaper)
+  starsCat:  true,          // real stars: Yale catalog + analytic bright ones
+  starsProc: false,         // procedural star layer (extra faint fill)
+  taa:       true,          // temporal antialiasing (jitter + history)
+  spray:     true           // wind-torn spray particles off breaking crests
+};
+
+/* ── ISL : procedural island generator — seeded, rebuildable at runtime */
+export const ISL = {
+  type: 'island',       // 'island' | 'atoll' | 'archipelago'
+  seed: 1337,
+  size: 1.0,            // feature radius scale 0.5..1.6
+  height: 1.0,          // relief scale 0.3..2
+  rough: 1.0,           // coastline irregularity / domain warp 0..2
+  lagoon: 7.0,          // atoll: lagoon depth (m)
+  reef: 1.0             // atoll ring density / island fringing reef 0..1.5
+};
+
+/* ── Q : quality knobs — continuous / stepped controls, hot-swappable. */
+export const Q = {
+  scale:      IS_PHONE ? 1.0 : 1.5,   // render scale (supersampling ↔ upscale)
+  auto:       false,                  // auto-quality: adapt scale to hold target fps
+  targetFps:  60,                     // auto-quality target
+  simRate:    0,                      // FFT sim updates per second (0 = every frame)
+  fftInterleave: true,                // cascade 0 IFFT every other frame (invisible)
+  gerstner:   false,                  // analytic Gerstner sum instead of FFT (weak GPUs)
+  cascades:   3,                      // active cascades 1..3 (3 = full detail)
+  ssrSteps:   40,                     // SSR ray-march steps 8..64
+  bloomLevels:5,                      // bloom mip chain depth 1..5
+  meshRings:  IS_PHONE ? 320 : 480,   // ocean grid rings
+  meshSegs:   IS_PHONE ? 480 : 720,   // ocean grid segments
+  anisotropy: 1
+};
+
+/* ── ASTRO : real celestial mechanics (sun + moon from lat/lon/time) ── */
+export const ASTRO = {
+  enabled: false,        // on → sunElev/sunAzim/moonPhase are computed, not sliders
+  lat: 35.23,            // observer latitude, °N
+  lon: -80.84,           // observer longitude, °E (negative = west)
+  dateISO: new Date().toISOString().slice(0, 10),
+  timeH: 12.0,           // local solar time, hours 0..24
+  speed: 0               // time-lapse: simulated seconds per real second
+};
+
+/* ── C : camera behaviour ────────────────────────────────────────────── */
+export const C = {
+  mode: 'fly',            // 'fly' | 'orbit'
+  fov: 50,
+  sensitivity: 1.0,       // look sensitivity multiplier
+  inertia: 0.12,          // smoothing time-constant (s), 0 = instant
+  invertY: false,
+  speed: 26,              // base fly speed m/s
+  boost: 3.2,             // Shift multiplier
+  collide: true,          // keep the camera out of the water unless diving
+  orbitDist: 60, orbitMinD: 4, orbitMaxD: 4000
+};
+
+/* ── P : physical / visual parameters ────────────────────────────────── */
+export const P = {
+  // spectrum (JONSWAP + TMA + Donelan-Banner spreading, gravity-capillary dispersion)
+  windSpeed: 11.0, windDir: 38.0, fetch: 210.0 /*km*/, depth: 420.0,
+  swell: 0.72, spread: 0.62, shortWaves: 0.0075, amplitude: 1.0, choppiness: 1.30,
+  timeScale: 1.0,
+  // independent secondary swell (crossed sea)
+  swellHs: 0.9, swellPeriod: 11.5, swellDir: 305.0, swellSpread: 0.16,
+  // foam
+  foamThreshold: 0.62, foamStrength: 1.05, foamDecay: 0.42, foamAmount: 0.90,
+  foamDrift: 1.0, shoreWidth: 2.6, surf: 1.0, sprayAmount: 1.0, marineSnow: 0.6,
+  boatSpeed: 7.0, wakeAmp: 1.0,
+  // interaction (ripple physics)
+  rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0, rainbowGain: 1.0, wetLens: 1.0,
+  volume: 0.7,
+  // sky / sun
+  sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
+  mie: 0.0075, mieG: 0.80, sunPower: 2.6, skyGain: 1.0, cloudCover: 0.28,
+  nightAmount: 1.0, moonPhase: 1.0, starsCatGain: 1.0, starsProcGain: 1.0,
+  eyeAdapt: true, purkinje: 0.7,
+  // water optics
+  clarity: 1.0, absorbR: 0.34, absorbG: 0.085, absorbB: 0.048,
+  scatter: '#0f5f6b', sss: '#2fbfa2', sssStrength: 1.5, refract: 0.55,
+  // render
+  exposure: 1.05, bloom: 0.42, godRays: 0.85, glitter: 1.0,
+  wire: false
+};
+
+export const PRESETS = {
+  'Tropical calm': { windSpeed: 6.5, fetch: 120, swell: 0.85, choppiness: 1.05, amplitude: 1.0,
+    swellHs: 0.6, swellPeriod: 13, sunElev: 52, sunAzim: 150, turbidity: 2.2, clarity: 1.6,
+    cloudCover: 0.18, foamAmount: 0.55, absorbR: 0.30, absorbG: 0.055, absorbB: 0.030, scatter: '#12707d', exposure: 1.0 },
+  'Golden hour': { windSpeed: 10.5, fetch: 230, swell: 0.7, choppiness: 1.3, amplitude: 1.0,
+    swellHs: 1.1, swellPeriod: 11, sunElev: 5.5, sunAzim: 118, turbidity: 3.4, rayleigh: 2.4,
+    cloudCover: 0.42, clarity: 1.0, foamAmount: 0.85, scatter: '#0d5560', exposure: 1.15, bloom: 0.55 },
+  'Open storm': { windSpeed: 24, fetch: 700, depth: 1500, swell: 0.35, spread: 0.85,
+    swellHs: 2.6, swellPeriod: 14, swellDir: 250, choppiness: 1.75, amplitude: 1.15,
+    sunElev: 26, turbidity: 7.5, rayleigh: 1.1, clarity: 0.55, cloudCover: 0.8, foamAmount: 1.5,
+    foamStrength: 2.0, foamDecay: 0.28, scatter: '#124049', exposure: 0.85, bloom: 0.32 },
+  'Glass morning': { windSpeed: 3.2, fetch: 60, swell: 0.95, choppiness: 0.8, amplitude: 0.9,
+    swellHs: 0.35, swellPeriod: 15, sunElev: 11, sunAzim: 96, turbidity: 2.0, rayleigh: 2.6,
+    cloudCover: 0.08, clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 1.1, bloom: 0.5 },
+  'Monsoon rain': { windSpeed: 15, fetch: 320, swell: 0.5, spread: 0.7, choppiness: 1.5,
+    amplitude: 1.05, swellHs: 1.4, swellPeriod: 10, rain: 60, sunElev: 33, turbidity: 9.5,
+    rayleigh: 0.8, clarity: 0.7, cloudCover: 0.95, foamAmount: 1.1, scatter: '#0e4750', exposure: 0.9, bloom: 0.3 },
+  'Moonlit night': { windSpeed: 7.5, fetch: 180, swell: 0.8, choppiness: 1.1, amplitude: 1.0,
+    swellHs: 0.7, swellPeriod: 12, sunElev: -12, sunAzim: 128, turbidity: 2.0, rayleigh: 2.2,
+    cloudCover: 0.12, moonPhase: 1.0, nightAmount: 1.0, clarity: 1.2, foamAmount: 0.5,
+    scatter: '#0a3540', exposure: 1.35, bloom: 0.5, glitter: 1.4 },
+  'Регата': { windSpeed: 9, fetch: 200, swell: 0.75, choppiness: 1.25, amplitude: 1.0,
+    swellHs: 0.8, swellPeriod: 12, sunElev: 38, sunAzim: 140, turbidity: 2.6, rayleigh: 2.0,
+    cloudCover: 0.30, clarity: 1.4, foamAmount: 0.8, boatSpeed: 13, wakeAmp: 1.4,
+    sprayAmount: 1.3, scatter: '#106a76', exposure: 1.05, bloom: 0.45, rain: 0 }
+};
+
+/* quality presets: one click → coherent set of F/Q switches */
+export const QUALITY_PRESETS = {
+  'Минимум': {
+    Q: { scale: 0.6, simRate: 30, cascades: 2, ssrSteps: 12, bloomLevels: 2, meshRings: 200, meshSegs: 320, gerstner: true },
+    F: { ssr: false, godRays: false, bloom: false, vignette: false, sss: false, caustics: false }
+  },
+  'Баланс': {
+    Q: { scale: 1.0, simRate: 0, cascades: 3, ssrSteps: 24, bloomLevels: 4, meshRings: 360, meshSegs: 540, gerstner: false },
+    F: { ssr: !IS_PHONE, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
+  },
+  'Максимум': {
+    Q: { scale: 1.75, simRate: 0, cascades: 3, ssrSteps: 56, bloomLevels: 5, meshRings: 560, meshSegs: 840, gerstner: false },
+    F: { ssr: true, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
+  }
+};
