@@ -40,13 +40,35 @@ vec3 applyClouds(vec3 res, vec3 dir){
   if (uCloudCover < 0.004 || dir.y < 0.02) return res;
   vec2 cp  = dir.xz/(dir.y + 0.09);                    // project onto cloud plane
   float d  = cloudDens(cp);
-  if (d < 0.004) return res;
+  /* second, higher deck: slower parallax (farther plane), thinner veil —
+     two layers sliding at different rates read as depth immediately */
+  vec2 cp2 = dir.xz/(dir.y + 0.05)*0.62 + vec2(37.0);
+  float d2 = cloudDens(cp2)*0.45;
+  if (d < 0.004 && d2 < 0.004) return res;
   float fade = smoothstep(0.02, 0.14, dir.y);
   /* cloud colour derives from local sky luminance → consistent at sunset */
   float lum = clamp(dot(res, vec3(0.35, 0.50, 0.15)), 0.0, 1.4);
   float ct  = dot(dir, uSunDir)*0.5 + 0.5;
   vec3 cg = vec3(lum)*vec3(1.65, 1.62, 1.58)*(0.72 + 0.55*pow(ct, 3.0));
-  cg *= mix(1.0, 0.52, smoothstep(0.15, 0.95, d));     // darker cores
-  return mix(res, cg, d*fade*0.92);
+
+  /* ── fake volume, three tricks on one density field ──────────────────
+     1. silver lining: sample density a step TOWARD the sun on the plane;
+        where it falls off the sun grazes the edge → bright rim */
+  vec2 sunStep = normalize(uSunDir.xz + vec2(1e-5))*0.22/(dir.y + 0.09);
+  float dSun = cloudDens(cp + sunStep);
+  float rim  = sat((d - dSun)*3.0)*smoothstep(0.05, 0.45, d)*(1.0 - smoothstep(0.7, 1.0, d));
+  cg += vec3(1.9, 1.7, 1.45)*lum*rim*(0.55 + 0.45*pow(ct, 2.0));
+  /* 2. self-shadowed bases: thick cores are lit from above, so their
+        undersides (low view elevation) darken more than their tops */
+  float base = smoothstep(0.15, 0.95, d)*(1.0 - dir.y*0.55);
+  cg *= mix(1.0, 0.44, base);
+  /* 3. sunset underlighting: when the sun is near the horizon it shines
+        UNDER the deck and paints the bases warm — the classic fire sky */
+  float low = smoothstep(0.28, 0.06, abs(uSunTrue.y))*sat(uSunTrue.y*14.0 + 0.6);
+  cg += vec3(1.55, 0.62, 0.28)*lum*low*base*pow(ct, 1.5)*2.1;
+
+  vec3 outc = mix(res, cg, d*fade*0.92);
+  /* thin high veil composited over, no volume tricks needed */
+  return mix(outc, vec3(lum)*vec3(1.5, 1.48, 1.46), d2*fade*0.30);
 }
 `;
