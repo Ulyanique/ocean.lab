@@ -86,7 +86,11 @@ void main(){
   vec3 b = c*smoothstep(0.30, 1.5, lum);
   float dist = length((uSunUV - vUv)*vec2(uAspect, 1.0));
   float fall = exp(-dist*0.8);
-  oC = vec4(b*uTint*(fall*uSunVis*uStrength*2.2), 1.0);
+  /* sanitize: a single NaN texel would poison the radial blur and, once
+     added in the composite, turn the whole frame NaN → black screen */
+  vec3 rp = b*uTint*(fall*uSunVis*uStrength*2.2);
+  if (any(isnan(rp)) || any(isinf(rp))) rp = vec3(0.0);
+  oC = vec4(clamp(rp, 0.0, 64.0), 1.0);
 }`, { uScene:{ value: null }, uSunUV:{ value: new THREE.Vector2(0.5, 0.8) },
       uTexel:{ value: new THREE.Vector2() }, uSunVis:{ value: 0 },
       uStrength:{ value: 0.8 }, uAspect:{ value: 1 },
@@ -105,10 +109,14 @@ void main(){
   float w = 1.0, tot = 0.0;
   for (int j = 0; j < 16; j++){
     float t = (float(j) + ign)*uRange*(1.0/16.0);
-    acc += texture(uTex, mix(vUv, uSunUV, t)).rgb*w;
+    vec3 s = texture(uTex, mix(vUv, uSunUV, t)).rgb;
+    if (any(isnan(s)) || any(isinf(s))) s = vec3(0.0);
+    acc += s*w;
     tot += w; w *= 0.93;
   }
-  oC = vec4(acc/tot, 1.0);
+  vec3 blur = acc/max(tot, 1e-6);
+  if (any(isnan(blur)) || any(isinf(blur))) blur = vec3(0.0);
+  oC = vec4(clamp(blur, 0.0, 64.0), 1.0);
 }`, { uTex:{ value: null }, uSunUV:{ value: new THREE.Vector2(0.5, 0.8) },
       uRange:{ value: 1.0 } });
 
@@ -181,7 +189,9 @@ void main(){
     vec3 fog = uUWColor*(0.45 + 1.05*up);
     fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.55);   // deeper = darker overall
     col = mix(col, fog, sat(f));
-    if (uRaysOn > 0.5) col += texture(uRays, vUv).rgb;
+    if (uRaysOn > 0.5){ vec3 _rv = texture(uRays, vUv).rgb;
+      if (any(isnan(_rv)) || any(isinf(_rv))) _rv = vec3(0.0);
+      col += _rv; }
     /* marine snow: drifting suspended particles, two parallax layers */
     if (uSnow > 0.003){
       vec2 w1 = vUv*vec2(38.0, 22.0) + vec2(uTime*0.010, uTime*0.055);
@@ -195,8 +205,12 @@ void main(){
     }
   }
   /* crepuscular rays above water (underwater branch adds its own) */
-  if (uUnder < 0.5 && uRaysOn > 0.5) col += texture(uRays, vUv).rgb;
-  if (uBloomStr > 0.0001) col += texture(uBloom, vUv).rgb*uBloomStr;
+  if (uUnder < 0.5 && uRaysOn > 0.5){ vec3 _rv2 = texture(uRays, vUv).rgb;
+    if (any(isnan(_rv2)) || any(isinf(_rv2))) _rv2 = vec3(0.0);
+    col += _rv2; }
+  if (uBloomStr > 0.0001){ vec3 _bv = texture(uBloom, vUv).rgb*uBloomStr;
+    if (any(isnan(_bv)) || any(isinf(_bv))) _bv = vec3(0.0);
+    col += _bv; }
   col *= uExposure;
 
   /* ── scotopic vision (Purkinje): at night the rods take over — they

@@ -26,10 +26,102 @@ export const renderer = new THREE.WebGLRenderer({
 });
 if (!renderer.capabilities.isWebGL2) fatal('WebGL2 is required.<br>Please use a recent desktop browser.');
 const gl = renderer.getContext();
-if (!gl.getExtension('EXT_color_buffer_float'))
-  fatal('EXT_color_buffer_float is unavailable.<br>Floating-point render targets are required for the FFT simulation.');
+/* Extensions are *advertised* by nearly every WebGL2 driver, but on a
+   subset of hardware (software renderers, VMs, remote/headless GL, some
+   integrated GPUs and buggy drivers) float color attachments silently
+   fail: the framebuffer reports complete-ish, yet every draw/clear into a
+   RGBA16F/32F texture is discarded and reads back black — the whole HDR
+   pipeline then renders a black screen. The presence of the extension is
+   therefore NOT sufficient; we verify that a float target actually holds
+   a rendered value, and fall back to an LDR (UNSIGNED_BYTE) pipeline if
+   neither half- nor full-float attachments are usable. */
+gl.getExtension('EXT_color_buffer_float');
+gl.getExtension('EXT_color_buffer_half_float');
 gl.getExtension('OES_texture_float_linear');
 gl.getExtension('EXT_float_blend');
+
+/* Capability probe, run on an ISOLATED throwaway WebGL context (its own
+   detached canvas + renderer). Probing on the live renderer desyncs
+   three's internal GL state (program/VAO/FBO caches) and black-screens
+   the first frame; a separate context cannot touch the main renderer, and
+   reports the same answer because the GL backend is identical. We render a
+   bright clear colour into a float target, blit it with a fullscreen quad
+   into an RGBA8 target, then read THAT back as UBYTE (reading UBYTE out of
+   a float attachment is an INVALID format/type combination in WebGL2 and
+   would error even on good GPUs). If the float path silently discards
+   draws, the RGBA8 copy is black and the probe fails. */
+function probeFloatRenderable(rtType){
+  let probe = null;
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 8;
+    probe = new THREE.WebGLRenderer({ canvas: c, antialias: false, alpha: false,
+      powerPreference: 'high-performance', stencil: false });
+    if (!probe.capabilities.isWebGL2) return false;
+    const pgl = probe.getContext();
+    pgl.getExtension('EXT_color_buffer_float');
+    pgl.getExtension('EXT_color_buffer_half_float');
+
+    const fRT = new THREE.WebGLRenderTarget(4, 4, {
+      type: rtType, format: THREE.RGBAFormat,
+      minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+      depthBuffer: false, stencilBuffer: false, generateMipmaps: false
+    });
+    const uRT = new THREE.WebGLRenderTarget(4, 4, {
+      type: THREE.UnsignedByteType, format: THREE.RGBAFormat,
+      minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+      depthBuffer: false, stencilBuffer: false, generateMipmaps: false
+    });
+    probe.setRenderTarget(fRT);
+    probe.setClearColor(new THREE.Color(0.75, 0.25, 0.5), 1);
+    probe.clear(true, false, false);
+
+    const blitMat = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false,
+      vertexShader:
+        'in vec3 position; out vec2 vUv;\n' +
+        'void main(){ vUv = position.xy*0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader:
+        'precision highp float;\n' +
+        'in vec2 vUv; uniform sampler2D s; out vec4 o;\n' +
+        'void main(){ o = texture(s, vUv); }',
+      uniforms: { s: { value: fRT.texture } }
+    });
+    const blitGeo = new THREE.PlaneGeometry(2, 2);
+    const blitScn = new THREE.Scene();
+    blitScn.add(new THREE.Mesh(blitGeo, blitMat));
+    probe.setRenderTarget(uRT);
+    probe.render(blitScn, new THREE.Camera());
+
+    const buf = new Uint8Array(4 * 4 * 4);
+    probe.readRenderTargetPixels(uRT, 0, 0, 4, 4, buf);
+    blitGeo.dispose(); blitMat.dispose(); fRT.dispose(); uRT.dispose();
+    /* expect ~(191, 64, 128); a silently-discarded float path reads black */
+    return buf[0] > 120 && buf[0] < 230 && buf[1] > 20 && buf[1] < 110 &&
+           buf[2] > 80 && buf[2] < 180;
+  } catch (_) {
+    return false;
+  } finally {
+    if (probe) probe.dispose();
+  }
+}
+
+/* CAPS: which renderable texture precision the GL backend truly supports */
+export const CAPS = {
+  f32: probeFloatRenderable(THREE.FloatType),
+  f16: probeFloatRenderable(THREE.HalfFloatType)
+};
+/* HDR pipeline needs at least one working float color attachment */
+export const HDR = CAPS.f16 || CAPS.f32;
+/* texture type chosen per use */
+export const COLOR_RT_TYPE = CAPS.f16 ? THREE.HalfFloatType
+                          : CAPS.f32 ? THREE.FloatType
+                          : THREE.UnsignedByteType;       // LDR fallback
+export const SIM_RT_TYPE  = CAPS.f32 ? THREE.FloatType
+                          : CAPS.f16 ? THREE.HalfFloatType
+                          : THREE.UnsignedByteType;
+if (!HDR) console.warn('[ocean.lab] float render targets are not functional on this ' +
+  'GL backend (' + gl.getParameter(gl.RENDERER) + '); falling back to an LDR pipeline.');
 
 /* WebGL context loss: GPU resets (driver update, OOM, tab backgrounding
    on mobile) silently kill the canvas. Show a banner and auto-reload
@@ -309,7 +401,7 @@ export function makePass(fs, uniforms, opts){
 /* ── render target factories ─────────────────────────────────────────── */
 export function rtRaw(w, h, count){
   const rt = new THREE.WebGLRenderTarget(w, h, {
-    type: THREE.FloatType, format: THREE.RGBAFormat,
+    type: SIM_RT_TYPE, format: THREE.RGBAFormat,
     minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
     depthBuffer: false, stencilBuffer: false, count: count || 1, generateMipmaps: false
   });
@@ -319,7 +411,7 @@ export function rtRaw(w, h, count){
 }
 export function rtSmooth(w, h, count){
   const rt = new THREE.WebGLRenderTarget(w, h, {
-    type: THREE.HalfFloatType, format: THREE.RGBAFormat,
+    type: COLOR_RT_TYPE, format: THREE.RGBAFormat,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
     depthBuffer: false, stencilBuffer: false, count: count || 1, generateMipmaps: false
@@ -331,7 +423,7 @@ export function rtSmooth(w, h, count){
 }
 export function colorRT(w, h, withDepth){
   const o = {
-    type: THREE.HalfFloatType, format: THREE.RGBAFormat,
+    type: COLOR_RT_TYPE, format: THREE.RGBAFormat,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     depthBuffer: !!withDepth, stencilBuffer: false, generateMipmaps: false
   };
