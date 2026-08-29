@@ -31,6 +31,22 @@ if (!gl.getExtension('EXT_color_buffer_float'))
 gl.getExtension('OES_texture_float_linear');
 gl.getExtension('EXT_float_blend');
 
+/* WebGL context loss: GPU resets (driver update, OOM, tab backgrounding
+   on mobile) silently kill the canvas. Show a banner and auto-reload
+   when the context returns — all state lives in localStorage anyway. */
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault();
+  const d = document.createElement('div');
+  d.id = 'ctxlost';
+  d.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;' +
+    'justify-content:center;background:#04070c;color:#9fb6c8;z-index:99;' +
+    'font:15px/1.6 system-ui,sans-serif;text-align:center';
+  d.innerHTML = 'Графический контекст потерян (GPU-сброс).<br>Перезапуск…';
+  document.body.appendChild(d);
+  setTimeout(() => location.reload(), 1200);
+});
+canvas.addEventListener('webglcontextrestored', () => location.reload());
+
 export function viewSize(){
   const vv = window.visualViewport;
   if (vv) return { w: Math.max(2, Math.round(vv.width)), h: Math.max(2, Math.round(vv.height)) };
