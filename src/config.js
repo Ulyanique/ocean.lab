@@ -33,6 +33,7 @@ export const F = {
   buoys:     true,          // GPU-buoyancy buoys
   boat:      true,          // circling boat with analytic Kelvin wake
   birds:     true,          // procedural seabird flock (day only)
+  audio:     true,          // procedural sound: wind / sea / surf / rain
   ssr:       !IS_PHONE,     // screen-space reflections
   sss:       true,          // subsurface scattering through crests
   refraction:true,          // screen-space refraction + absorption
@@ -113,6 +114,7 @@ export const P = {
   boatSpeed: 7.0, wakeAmp: 1.0,
   // interaction (ripple physics)
   rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0, rainbowGain: 1.0, wetLens: 1.0,
+  volume: 0.7,
   // sky / sun
   sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
   mie: 0.0075, mieG: 0.80, sunPower: 2.6, skyGain: 1.0, cloudCover: 0.28,

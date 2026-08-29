@@ -30,6 +30,7 @@ import { sprayMesh, sprayU } from './app/spray.js';
 import { rainMesh, rainU } from './app/rain.js';
 import { birdsMesh, birdsU } from './app/birds.js';
 import { startDemo, stopDemo, updateDemo, demoActive } from './app/demo.js';
+import { initAudio, updateAudio } from './app/audio.js';
 import { blitPass, finalPass } from './post.js';
 import { buildUI, refreshUI, refreshAstroUI } from './ui.js';
 import { T, allocTargets as allocTargetsBase } from './app/targets.js';
@@ -113,6 +114,11 @@ const demoHooks = {
   refreshUI: () => refreshUI()
 };
 hotkeys.KeyG = () => { demoActive() ? stopDemo() : startDemo(demoHooks); };
+
+/* audio needs a user gesture (autoplay policy): arm once, either input */
+const armAudio = () => { initAudio(); removeEventListener('pointerdown', armAudio); removeEventListener('keydown', armAudio); };
+addEventListener('pointerdown', armAudio);
+addEventListener('keydown', armAudio);
 
 /* ── UI + init ───────────────────────────────────────────────────────── */
 let terrainTimer = 0;
@@ -254,6 +260,14 @@ function loop(now){
   if (wasUnder && !under) wetLens = 1;
   wetLens = under ? 0 : Math.max(0, wetLens - dt / 3.2);
   finalPass.u.uWet.value = P.wetLens * wetLens * wetLens; // ease-out fade
+
+  /* ---- procedural audio driven by live sim state ---- */
+  updateAudio(dt, {
+    on: F.audio, volume: P.volume, wind: P.windSpeed, rain: P.rain,
+    island: F.island, under: !!under, night: SUN.night,
+    camH: camera.position.y,
+    shoreDist: F.island ? Math.max(0, Math.hypot(camera.position.x, camera.position.z) - 260) : 1e5
+  });
 
   /* ---- 1×1 zenith ambient cache (shared by the water shader) ---- */
   renderZenith();

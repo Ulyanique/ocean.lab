@@ -126,6 +126,8 @@ export function buildUI(hooks){
     check(b, F, 'buoys',      'Буи', onIslandChange);
     check(b, F, 'boat',       'Катер (след Кельвина)', onIslandChange);
     check(b, F, 'birds',      'Морские птицы');
+    check(b, F, 'audio',      'Звук (ветер / море / прибой)');
+    slider(b, P, 'volume', '— громкость', 0, 1, 0.05, '');
     check(b, F, 'sky',        'Аналитическое небо');
     check(b, F, 'taa',        'TAA (временное сглаживание)');
     check(b, F, 'starsCat',   'Звёзды: каталог (Йель)');
