@@ -29,6 +29,7 @@ import { oceanU, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
 import { sprayMesh, sprayU } from './app/spray.js';
 import { rainMesh, rainU } from './app/rain.js';
 import { birdsMesh, birdsU } from './app/birds.js';
+import { startDemo, stopDemo, updateDemo, demoActive } from './app/demo.js';
 import { blitPass, finalPass } from './post.js';
 import { buildUI, refreshUI, refreshAstroUI } from './ui.js';
 import { T, allocTargets as allocTargetsBase } from './app/targets.js';
@@ -106,6 +107,12 @@ hotkeys.KeyO = () => { C.mode = C.mode === 'fly' ? 'orbit' : 'fly';
 hotkeys.KeyP = () => { ctl.paused = !ctl.paused; };
 hotkeys.KeyH = () => { document.body.classList.toggle('ui-hidden'); };
 hotkeys.F2   = () => { requestShot(); };
+const demoHooks = {
+  markDirty: () => SIM.markDirty(),
+  syncScene: () => syncSceneToggles(),
+  refreshUI: () => refreshUI()
+};
+hotkeys.KeyG = () => { demoActive() ? stopDemo() : startDemo(demoHooks); };
 
 /* ── UI + init ───────────────────────────────────────────────────────── */
 let terrainTimer = 0;
@@ -123,7 +130,8 @@ buildUI({
   onTerrainRebuild: scheduleTerrainRebuild,
   onAnyChange: scheduleSave,
   onReset: resetSettings,
-  onScreenshot: requestShot
+  onScreenshot: requestShot,
+  onDemo: () => { demoActive() ? stopDemo() : startDemo(demoHooks); }
 });
 if (hadSaved){ SIM.markDirty(); syncSceneToggles(); scheduleTerrainRebuild(); }
 allocTargets();
@@ -144,6 +152,13 @@ function loop(now){
   if (running) simTime += dt * P.timeScale;
 
   updateCamera(dt, waterY);
+  /* demo autopilot: any user input exits; otherwise it owns the camera */
+  if (demoActive()){
+    const k = ctl.keys;
+    if (ctl.drag || k.KeyW || k.KeyA || k.KeyS || k.KeyD || k.Space ||
+        k.ControlLeft || k.KeyC || k.ArrowUp || k.ArrowDown) stopDemo();
+    else updateDemo(dt);
+  }
   if (updateAstro(dt)) refreshAstroUI();
   eyeAdaptation(dt);
   syncUniforms(simTime);

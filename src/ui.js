@@ -82,10 +82,11 @@ function buttonRow(par, label, fn){
 let anyChange = null;
 export function buildUI(hooks){
   const { onScaleChange, onMeshChange, onIslandChange, onBloomChange,
-          onTerrainRebuild, onAnyChange, onReset, onScreenshot } = hooks;
+          onTerrainRebuild, onAnyChange, onReset, onScreenshot, onDemo } = hooks;
   anyChange = onAnyChange || null;
 
   group('Пресеты сцены', b => {
+    if (onDemo) buttonRow(b, '▶ Демо-режим (G) — кинооблёт всех фич', onDemo);
     Object.keys(PRESETS).forEach(name => buttonRow(b, name, () => {
       Object.assign(P, PRESETS[name]);
       markDirty(); refreshUI();
