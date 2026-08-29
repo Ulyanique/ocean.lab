@@ -10,6 +10,7 @@ import { camera, step } from '../gfx.js';
 import { SKY_U, SUN, mix2 } from '../sky.js';
 import { terrainTex } from '../terrain.js';
 import { GL_HEAD, GL_SKY, GL_NOISE, GL_DEPTH, GL_RIPPLE, GL_WAKE } from '../shaders/chunks.js';
+import { GL_SURF } from '../shaders/surf.js';
 
 step('building ocean grid…');
 
@@ -94,6 +95,7 @@ float bedAt(vec2 p){
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return -400.0;
   return textureLod(uTerrain, uv, 0.0).r;
 }
+${GL_SURF}
 void main(){
   vec3 p = vec3(position.x + uCamPos.x, 0.0, position.z + uCamPos.z);
   float d = length(position.xz);
@@ -110,36 +112,7 @@ void main(){
     shoal = smoothstep(0.0, 9.0, -bed);
     disp.xz *= mix(0.12, 1.0, shoal);
     disp.y  *= mix(0.20, 1.0, shoal);
-    /* ── parametric surf: shoaling breaker on the shallow shelf ──────
-       Phase rides on √depth: in shallow water c = √(g·d), so for a
-       constant-period wave the accumulated phase ∫k·ds ∝ √d — fronts
-       follow depth contours (refraction toward the shore for free) and
-       the wavelength shortens as depth drops. Amplitude grows by
-       Green's law d^(-1/4); breaking caps it at the McCowan criterion
-       H ≈ 0.78·d, and the clipped excess becomes the foam signal. */
-    if (uSurf > 0.001 && bed > -14.0 && bed < 0.5){
-      const float GS = 9.81;
-      float dw  = max(-bed, 0.25);                    // local water depth
-      float om  = 0.90;                               // ~7 s breaker period
-      /* alongshore variation so the breaker line is not a ruler */
-      float mod1 = 0.80 + 0.22*sin(p.x*0.043 + p.z*0.031 + uTime*0.13)
-                        + 0.14*sin(p.x*0.011 - p.z*0.017);
-      float ph  = 2.0*om*sqrt(dw/GS)*10.0 - uTime*om;
-      float A   = 0.42*pow(3.5/dw, 0.25)*uSurf*mod1;  // Green's-law shoaling
-      float Ab  = min(A, 0.39*dw);                    // McCowan cap (H=2A)
-      float brk = sat((A - Ab)/max(A, 1e-4)*2.2);     // clipped excess → breaking
-      /* asymmetric profile: sharp forward-leaning crest, flat trough */
-      float cph  = cos(ph);
-      float prof = pow(0.5 + 0.5*cph, 3.0)*1.7 - 0.35;
-      float fade = smoothstep(0.5, -3.0, bed);        // engage over the shelf
-      disp.y += Ab*prof*fade;
-      /* onshore orbital surge (toward shallower water = -grad depth) */
-      vec2 g2 = vec2(bedAt(p.xz + vec2(6.0, 0.0)) - bedAt(p.xz - vec2(6.0, 0.0)),
-                     bedAt(p.xz + vec2(0.0, 6.0)) - bedAt(p.xz - vec2(0.0, 6.0)));
-      vec2 shoreDir = normalize(g2 + vec2(1e-5));
-      disp.xz += shoreDir*Ab*sin(ph)*0.9*fade;
-      vSurf = vec3(ph, Ab*fade, brk*fade);
-    }
+    vSurf = surfDisplace(p.xz, bed, disp);       // shoaling breaker (GL_SURF)
   }
   /* interactive ripples ride on top of the spectral field */
   if (uUseRip > 0.5) disp.y += rippleAt(p.xz).x;
