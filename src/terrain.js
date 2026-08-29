@@ -278,6 +278,28 @@ void main(){
   vec3  amb   = skyAmbient(vec3(0.0,1.0,0.0))*0.9 + skyAmbient(normalize(N + vec3(0.0,0.6,0.0)))*0.4;
   vec3  col   = alb*(sunL*ndl + amb*(0.45 + 0.55*sat(N.y)));
 
+  /* ── swash mirror: the receding wave leaves a millimetre film of water
+     on the flat sand just above the waterline that reflects the sky like
+     glass — the thing that makes beach shots photographic. The film
+     breathes with a slow surf-timed cycle and only lives on gentle
+     slopes in the 0..0.9 m band. */
+  if (vW.y > -0.15 && vW.y < 0.95 && N.y > 0.93){
+    float band = smoothstep(0.95, 0.45, vW.y)*smoothstep(-0.15, 0.05, vW.y);
+    float cycle = 0.5 + 0.5*sin(uTime*0.62 + fbm(vW.xz*0.05, 2)*4.0);
+    float film = band*smoothstep(0.93, 0.985, N.y)*cycle;
+    if (film > 0.01){
+      vec3 V2 = normalize(uCamPos - vW);
+      vec3 R2 = reflect(-V2, N);
+      R2.y = abs(R2.y);
+      float fr = 0.02 + 0.98*pow(1.0 - sat(dot(N, V2)), 5.0);
+      vec3 skyRef = skyAmbient(normalize(R2));
+      col = mix(col, skyRef, film*sat(fr*3.5)*0.85);
+      /* sharp sun glint on the film */
+      vec3 H2 = normalize(uSunDir + V2);
+      col += sunL*pow(sat(dot(N, H2)), 220.0)*film*1.6;
+    }
+  }
+
   if (vW.y < 0.0){
     float depth = -vW.y;
     vec3 shape = causticRGB(vW)*(uCaustics > 0.5 ? 1.0 : 0.0);
