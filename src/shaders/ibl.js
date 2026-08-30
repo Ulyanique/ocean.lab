@@ -62,10 +62,14 @@ void main(){
        fall back to the analytic sky — for a boat near screen centre
        that is a tiny fraction of the hemisphere. */
     c = skyAmbientC(dir, 0.0);
+    /* Directions outside the camera frustum cannot sample the screen-space
+       volume, but overcast still has to dim the full lighting hemisphere. */
+    c *= mix(1.0, 0.22, smoothstep(0.72, 0.99, uCloudCover));
     vec4 sp = uIblProj * uIblView * vec4(uCamPos + dir, 1.0);
     if (sp.w > 0.0){
-      vec2 suv = sp.xy / sp.w;
-      if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0){
+      vec2 ndc = sp.xy / sp.w;
+      if (abs(ndc.x) <= 1.0 && abs(ndc.y) <= 1.0){
+        vec2 suv = ndc*0.5 + 0.5;
         vec4 cb = texture(uClouds, suv);
         c = cb.rgb + c * cb.a;
       }

@@ -30,7 +30,10 @@ uniform vec4  uPlanets[4];     // xyz = world dir, w = linear flux (0 = hidden)
 uniform float uStarsCat;       // catalog star brightness (0 = off)
 uniform float uStarsProc;      // procedural star brightness (0 = off)
 uniform float uRainbow;        // rainbow strength (follows the rain knob)
+uniform vec2  uViewport;       // main HDR target size, exact screen-space cloud UV
+uniform float uPixelAngle;     // vertical radians per pixel (celestial antialiasing)
 const float RAY_ZENITH = 8.4e3;
 const float MIE_ZENITH = 1.25e3;
-const float SUN_COS    = 0.9999566769464484;
+/* Mean apparent solar radius 0.2666°, matching the lunar disc. */
+const float SUN_COS    = 0.99998918;
 `;

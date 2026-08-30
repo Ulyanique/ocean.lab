@@ -82,8 +82,13 @@ export const specPass  = facePass(`${GL_HEAD}${GL_IBL_SPEC}`, {
 });
 
 const _c = new THREE.Color();
+let iblFrame = 0;
 
-export function renderIBL(){
+export function renderIBL(force = false){
+  /* The probe is only 16², but its 32-tap convolution used 18 draw calls on
+     every frame.  Sky/cloud irradiance evolves slowly; 20 Hz is temporally
+     indistinguishable while removing two thirds of that driver overhead. */
+  if (!force && (iblFrame++ % 3) !== 0) return;
   const cp = camera.position;
   skyPass.u.uCamPos.value.copy(cp);
   skyPass.u.uIblView.value.copy(camera.matrixWorldInverse);

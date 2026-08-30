@@ -21,7 +21,7 @@ import { skyMesh, SUN } from './sky.js';
 import { updateAstro } from './astro.js';
 import { terrainMat, terrainMesh, rebuildTerrain } from './terrain.js';
 import { buoyMeshes } from './buoys.js';
-import { boatMeshes, boatU, boatState, updateBoat } from './boat.js';
+import { boatMeshes, boatU, boatState, BOAT_DIMENSIONS, updateBoat } from './boat.js';
 import { simulate, resRT, foamRT, clearFoam, probeHeight, waterDispTex, waterDerivTex } from './ocean/sim.js';
 import * as SIM from './ocean/sim.js';
 import { probePass } from './ocean/probe.js';
@@ -254,8 +254,9 @@ function loop(now){
   if (F.ripples && F.boat && !ctl.paused && running){
     const bdx = boatState.x - camera.position.x, bdz = boatState.z - camera.position.z;
     if (bdx * bdx + bdz * bdz < 72 * 72 && Math.random() < dt * 14){
-      addDrop(boatState.x - boatState.fx * 5.5 + (Math.random() - 0.5) * 2,
-              boatState.z - boatState.fz * 5.5 + (Math.random() - 0.5) * 2,
+      const stern = BOAT_DIMENSIONS.length*0.5 + 0.8;
+      addDrop(boatState.x - boatState.fx * stern + (Math.random() - 0.5) * 2,
+              boatState.z - boatState.fz * stern + (Math.random() - 0.5) * 2,
               0.9 + Math.random() * 0.8, 0.016 * Math.min(P.boatSpeed / 7, 2));
     }
   }
@@ -271,9 +272,11 @@ function loop(now){
     boatU.uFwd.value.set(boatState.fx, boatState.fz);
     boatU.uCamPos.value.copy(camera.position);
     /* outward heel on the circle: tan φ = a_c/g = U²/(R·g), softened */
-    boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed / (330 * 9.81)) * 2.2;
+    boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed /
+                                   (boatState.radius * 9.81)) * 2.2;
     oceanU.uWakeAmp.value = P.wakeAmp;
     oceanU.uBoatPhase.value = boatState.angle;
+    oceanU.uBoatR.value = boatState.radius;
     oceanU.uBoatU.value = Math.max(P.boatSpeed, 2.0);
   } else oceanU.uWakeAmp.value = 0;
 

@@ -40,11 +40,16 @@ vec3 nightSky(vec3 sky, vec3 dir){
       vec4 s1 = texelFetch(uStarList, ivec2((o + 1)%2048, (o + 1)/2048), 0);
       float c = dot(cd, s0.xyz);
       float d2 = max(1.0 - c*c, 0.0);
-      float pt = exp(-d2*4.0e6);                     // ~0.05° round core
+      /* A camera-like PSF with a sub-pixel core.  The previous ×40 HDR
+         impulse fed bloom with hundreds of stops and looked like a fuzzy
+         lamp rather than a point source. */
+      float sigma = max(uPixelAngle*0.42, 0.00010);
+      float pt = exp(-0.5*d2/(sigma*sigma));
       if (pt < 0.001) continue;
       /* dusk gate by rank: brightest appear first */
       float g = smoothstep((1.0 - s1.a)*0.72, (1.0 - s1.a)*0.72 + 0.24, nl);
-      res += s1.rgb*pt*s0.w*40.0*g*uStarsCat;
+      float amp = min(2.2, s0.w*0.18);
+      res += s1.rgb*pt*amp*g*uStarsCat;
     }
   }
   if (uStarsProc > 0.001){
@@ -67,8 +72,9 @@ vec3 nightSky(vec3 sky, vec3 dir){
     if (fl <= 0.0) continue;
     float c = dot(dir, uPlanets[i].xyz);
     float d2 = max(1.0 - c*c, 0.0);
-    float pt = exp(-d2*5.0e6);                         // ~0.05° core
-    res += vec3(1.0, 0.97, 0.90)*pt*fl*40.0*smoothstep(0.05, 0.35, nl);
+    float sigma = max(uPixelAngle*0.38, 0.00009);
+    float pt = exp(-0.5*d2/(sigma*sigma));
+    res += vec3(1.0, 0.97, 0.90)*pt*fl*smoothstep(0.05, 0.35, nl);
   }
   /* Milky Way along the REAL galactic plane: normal = north galactic
      pole (ra 192.86°, dec 27.13°) in equatorial coords; brightens
@@ -86,15 +92,19 @@ vec3 nightSky(vec3 sky, vec3 dir){
   vec3 outSky = sky + res;
   /* moon: proper disc coordinates + Lambert-shaded sphere for the phase */
   float mc = dot(dir, uMoonDir);
-  const float MOON_COS = 0.99988;                      // ~0.9° apparent radius
-  if (mc > MOON_COS - 0.0007 && uMoonDir.y > -0.015){
+  /* Mean apparent lunar radius 0.2666° (the old value was 0.89° radius,
+     making the moon 3.3× oversized and visibly soft). */
+  const float MOON_COS = 0.99998918;
+  if (mc > MOON_COS - 0.00008 && uMoonDir.y > -0.015){
     /* tangent frame on the moon disc */
     vec3 T = normalize(cross(uMoonDir, vec3(0.0, 1.0, 0.0)) + vec3(1e-5, 0.0, 0.0));
     vec3 B = cross(T, uMoonDir);
     float sinR = sqrt(1.0 - MOON_COS*MOON_COS);
     vec2 q = vec2(dot(dir, T), dot(dir, B))/sinR;      // |q| < 1 inside the disc
     float r2 = dot(q, q);
-    float disc = smoothstep(1.0, 0.90, sqrt(r2));
+    float qr = sqrt(r2);
+    float aa = max(fwidth(qr), uPixelAngle/max(sinR, 1e-5)*0.45);
+    float disc = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, qr);
     if (disc > 0.001){
       /* local sphere normal → real terminator curve */
       float nz = sqrt(max(1.0 - r2, 0.0));
@@ -102,20 +112,25 @@ vec3 nightSky(vec3 sky, vec3 dir){
       float a = (1.0 - uMoonPhase)*PI;                 // 0 = full … π = new
       vec3 Lm = vec3(sin(a), 0.0, cos(a));             // phase light direction
       float lit = sat(dot(n, Lm))*0.92 + 0.06*uNight;  // earthshine only at night
-      /* maria: fbm over disc coordinates */
-      float maria = 0.72 + 0.28*cfbm(q*3.6 + vec2(7.3, 2.1));
-      vec3 M = vec3(0.95, 0.93, 0.88)*maria*lit;
+      /* Low-frequency maria plus fine crater albedo.  The detail is clipped
+         by the true disc, so it remains sharp under TAA instead of becoming
+         a uniformly glowing spot. */
+      float maria = 0.60 + 0.40*cfbm(q*3.1 + vec2(7.3, 2.1));
+      float crater = cnoise(q*18.0 + vec2(31.0, -17.0));
+      maria *= 0.90 + 0.16*crater;
+      vec3 M = vec3(0.90, 0.88, 0.82)*maria*lit;
       /* DAYTIME: the disc is a pale wash — its radiance is comparable
          to the blue sky, and airlight in front dilutes it; at night it
          dominates the dark sky. Unlit part is transparent by day. */
-      float k = mix(0.85, 4.0, uNight);
+      float k = mix(0.72, 1.65, uNight);
       vec3 mcol = M*k + outSky*mix(0.72, 0.0, uNight);
       float alpha = disc*smoothstep(-0.015, 0.03, uMoonDir.y)
                   * mix(sat(lit*1.6), 1.0, uNight*0.85);
       outSky = mix(outSky, mcol, alpha);
     }
-    /* corona glow — night only (daytime sky swallows it) */
-    outSky += vec3(0.5, 0.55, 0.65)*exp(-pow((1.0 - mc)*9000.0, 0.8))*0.55*uNight;
+    /* A restrained camera/air halo, not a second oversized lunar disc. */
+    outSky += vec3(0.46, 0.52, 0.62)
+            *exp(-pow((1.0 - mc)*50000.0, 0.82))*0.060*uNight;
   }
   /* ── 22° ice halo: refraction through hexagonal cirrus crystals.
      Needs thin high cloud (uCloudCover as cirrus proxy) and a bright
@@ -131,6 +146,17 @@ vec3 nightSky(vec3 sky, vec3 dir){
     outSky += (vec3(0.55, 0.60, 0.70)*ring
              + vec3(0.30, 0.10, 0.05)*exp(-pow((ang - 21.8)*1.8, 2.0)))*amp;
     outSky *= 1.0 - smoothstep(21.5, 16.0, ang)*step(10.0, ang)*amp*4.0;
+  }
+  /* In the analytic fallback, celestial sources must sit behind the cloud
+     layer just as they do behind volume transmittance in raymarch mode. */
+  if (uCloudMode < 0.5 && uCloudCover > 0.003 && dir.y > -0.002){
+    vec2 cp = dir.xz/(dir.y + 0.09);
+    vec2 cp2 = dir.xz/(dir.y + 0.05)*0.62 + vec2(37.0);
+    float deck = max(cloudDens(cp), cloudDens(cp2)*0.45);
+    float celestialT = 1.0 - deck*0.985;
+    celestialT = min(celestialT,
+                     mix(1.0, 0.012, smoothstep(0.76, 0.99, uCloudCover)));
+    outSky = sky + (outSky - sky)*celestialT;
   }
   /* stars/MW carry their own twilight fade (nl); moon composited over */
   return outSky;

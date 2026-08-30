@@ -19,7 +19,13 @@ void main(){
   vec3 a = skyAmbient(vec3(0.0, 1.0, 0.0));
   /* volumetric clouds: the diffuse ambience drops with the real
      transmittance straight overhead (centre of the shadow map) */
-  if (uCloudMode > 0.5) a *= texture(uClShadow, vec2(0.5, 0.5)).r;
+  if (uCloudMode > 0.5){
+    float directT = texture(uClShadow, vec2(0.5, 0.5)).r;
+    /* Cloud scatter preserves diffuse skylight even when direct solar
+       transmission is virtually zero under overcast. */
+    float diffuseFloor = mix(0.42, 0.18, smoothstep(0.55, 1.0, uCloudCover));
+    a *= max(directT, diffuseFloor);
+  }
   oC = vec4(a, 1.0);
 }`, mix2(SKY_U, {}));
 

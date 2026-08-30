@@ -3,12 +3,11 @@
    ─────────────────────────────────────────────────────────────────────
    fbm2d    — the original procedural 2-D fbm deck (shaders/sky/clouds.js),
               zero cost, always available as a fallback.
-   raymarch — REAL volumetric clouds: a camera-following horizontal slab
-              (CLOUD_SLAB: base 380 m, 150 m thick, ±6 km) raymarched at
-              HALF resolution into an HDR buffer (scatter.rgb + view
-              transmittance.a) and temporally resolved with mid-plane
-              reprojection — jittered 44-step marches converge to a clean
-              film image in ~16 frames.
+   raymarch — volumetric clouds in a horizontally infinite atmospheric
+              layer.  The old camera-following ±6 km box exposed its four
+              side walls as a square in the sky; only the physical base/top
+              planes remain now.  The volume is rendered at half resolution
+              into HDR scatter + transmittance and temporally resolved.
 
    Lighting (all in-shader):
      • 5-tap exponential light march toward the sun — self-shadowing,
@@ -47,7 +46,9 @@ import { T } from './app/targets.js';
 import { defineComponent } from './app/backends.js';
 
 const S = CLOUD_SLAB;
-const SHADOW_STEPS = 12;
+/* A square, view-independent XZ shadow map.  512² is already ~23 m/texel
+   over the 12 km footprint; higher screen resolutions add no shadow detail. */
+const SHADOW_SIZE = 512;
 
 /* ── pass 1: the volume march (half-res HDR, scatter.rgb + transmittance.a) ─ */
 const VOL_FS = `${GL_HEAD}${GL_CLOUD_UNIFORMS}${GL_CLOUD_NOISE}${GL_CLOUD_VOL}`;
@@ -66,7 +67,7 @@ const RESOLVE_FS = `${GL_HEAD}${GL_CLOUD_RESOLVE}`;
 
 /* ── render targets + passes (allocated lazily on first activation) ──── */
 let rtCur = null, rtA = null, rtB = null, rtShadow = null;   // A = output/history
-let frame = 0, histValid = false;
+let frame = 0, histValid = false, shadowValid = false;
 const _prevVP = new THREE.Matrix4().identity();
 
 const volPass = makePass(VOL_FS, {
@@ -75,19 +76,19 @@ const volPass = makePass(VOL_FS, {
   uSunColor:{ value: new THREE.Vector3(1, 1, 1) }, uFogColor:{ value: new THREE.Vector3(0.4, 0.5, 0.6) },
   uHazeColor:{ value: new THREE.Vector3(0.6, 0.74, 0.9) }, uDrift:{ value: new THREE.Vector3() },
   uFrame:{ value: 0 }, uBase:{ value: S.base }, uHeight:{ value: S.height },
-  uHalfXZ:{ value: S.halfXZ }, uHeightFalloff:{ value: 0.38 }, uDensity:{ value: 0.8 },
-  uCoverage:{ value: 0.42 }, uCoverageEdge:{ value: 0.16 }, uNoiseScale:{ value: 0.002 },
-  uDetail:{ value: 0.3 }, uDetailScale:{ value: 4.0 }, uEdgeFade:{ value: 1600 },
-  uSteps:{ value: Q.cloudSteps }, uMaxSpan:{ value: 4200 }, uLightStepSize:{ value: 30 },
-  uAniso:{ value: 0.55 }, uAmbient:{ value: 0.85 }, uSunStrength:{ value: 3.0 }
+  uHalfXZ:{ value: S.halfXZ }, uHeightFalloff:{ value: 0.30 }, uDensity:{ value: 0.009 },
+  uCoverage:{ value: 0.42 }, uCoverageEdge:{ value: 0.13 }, uOvercast:{ value: 0 },
+  uNoiseScale:{ value: 0.00135 }, uDetail:{ value: 0.34 }, uDetailScale:{ value: 5.2 },
+  uSteps:{ value: Q.cloudSteps }, uMaxSpan:{ value: S.maxDistance }, uLightStepSize:{ value: 80 },
+  uAniso:{ value: 0.58 }, uAmbient:{ value: 0.72 }, uSunStrength:{ value: 3.0 }
 });
 const shadowPass = makePass(SHADOW_FS, {
   uInvProj:{ value: new THREE.Matrix4() }, uInvView:{ value: new THREE.Matrix4() },
   uCamPos:{ value: new THREE.Vector3() }, uSunDir:{ value: new THREE.Vector3(0, 1, 0) },
   uDrift:{ value: new THREE.Vector3() }, uBase:{ value: S.base }, uHeight:{ value: S.height },
-  uHalfXZ:{ value: S.halfXZ }, uDensity:{ value: 0.8 }, uCoverage:{ value: 0.42 },
-  uCoverageEdge:{ value: 0.16 }, uNoiseScale:{ value: 0.002 }, uHeightFalloff:{ value: 0.38 },
-  uEdgeFade:{ value: 1600 }
+  uHalfXZ:{ value: S.halfXZ }, uDensity:{ value: 0.009 }, uCoverage:{ value: 0.42 },
+  uCoverageEdge:{ value: 0.13 }, uOvercast:{ value: 0 },
+  uNoiseScale:{ value: 0.00135 }, uHeightFalloff:{ value: 0.30 }
 });
 const resolvePass = makePass(RESOLVE_FS, {
   tCurrent:{ value: null }, tHistory:{ value: null },
@@ -101,13 +102,25 @@ export function cloudTexture(){ return rtA ? rtA.texture : null; }
 export { volPass, shadowPass, resolvePass };   // exposed for tests / GLSL lint
 
 function cloudSize(){
-  return [Math.max(80, (T.RW*0.5)|0), Math.max(45, (T.RH*0.5)|0)];
+  /* Temporal reprojection reconstructs half-res cleanly.  Cap only extreme
+     supersample modes; otherwise a 2× scene scale would also quadruple this
+     already temporally supersampled pass for no visible gain. */
+  const sc = Math.min(0.5, 960/Math.max(T.RW, 1));
+  return [Math.max(80, Math.round(T.RW*sc)), Math.max(45, Math.round(T.RH*sc))];
+}
+function clampTargets(...targets){
+  targets.forEach(rt => {
+    rt.texture.wrapS = THREE.ClampToEdgeWrapping;
+    rt.texture.wrapT = THREE.ClampToEdgeWrapping;
+    rt.texture.generateMipmaps = false;
+  });
 }
 function ensure(){
   if (rtA) return;
   const [rw, rh] = cloudSize();
   rtCur = rtSmooth(rw, rh); rtA = rtSmooth(rw, rh); rtB = rtSmooth(rw, rh);
-  rtShadow = rtSmooth(rw, rh);
+  rtShadow = rtSmooth(SHADOW_SIZE, SHADOW_SIZE);
+  clampTargets(rtCur, rtA, rtB, rtShadow);
   SKY_U.uClouds.value = rtA.texture;
   SKY_U.uClShadow.value = rtShadow.texture;
   SKY_U.uClHalfXZ.value = S.halfXZ;
@@ -115,8 +128,11 @@ function ensure(){
 export function cloudsResize(){
   if (!rtA) return;
   const [rw, rh] = cloudSize();
-  rtCur.setSize(rw, rh); rtA.setSize(rw, rh); rtB.setSize(rw, rh); rtShadow.setSize(rw, rh);
+  rtCur.setSize(rw, rh); rtA.setSize(rw, rh); rtB.setSize(rw, rh);
   histValid = false;
+  /* The footprint did not resize, but forcing one fresh shadow frame makes
+     resize/backend transitions deterministic. */
+  shadowValid = false;
 }
 
 /* per-frame driver — call after taaJitter, before the scene pass.
@@ -160,11 +176,15 @@ export function renderClouds(t){
   u.uHazeColor.value.set((1.0 + (0.60 - 1.0)*k)*(1 - 0.75*SUN.night),
                          (0.62 + (0.74 - 0.62)*k)*(1 - 0.75*SUN.night),
                          (0.42 + (0.90 - 0.42)*k)*(1 - 0.75*SUN.night));
-  /* mapped so that slider 0 ≈ a few fair-weather cumulus (like the
-     analytic deck) and 1 → a full overcast film */
-  u.uCoverage.value = 0.10 + 0.85*P.cloudCover;
+  /* Meteorological cover: zero is genuinely clear; the last quarter of
+     the control closes into stratus so 100% never leaks sun pinholes. */
+  u.uCoverage.value = Math.min(0.98, Math.max(0, P.cloudCover)*0.98);
   su.uCoverage.value = u.uCoverage.value;
-  u.uSteps.value = Q.cloudSteps;
+  const overcast = Math.max(0, Math.min(1, (P.cloudCover - 0.72)/0.26));
+  const overcastSmooth = overcast*overcast*(3 - 2*overcast);
+  u.uOvercast.value = overcastSmooth;
+  su.uOvercast.value = overcastSmooth;
+  u.uSteps.value = Math.max(16, Math.min(96, Q.cloudSteps | 0));
   /* wind drift in noise space — tied to the same wind that drives the waves */
   const wa = P.windDir*Math.PI/180;
   const ws = 0.022*(0.35 + 0.65*Math.min(1, P.windSpeed/15));
@@ -173,7 +193,12 @@ export function renderClouds(t){
   u.uFrame.value = frame;
 
   const prev = renderer.getRenderTarget();
-  shadowPass.to(rtShadow);
+  /* Cloud motion is far below one shadow texel per two frames.  Reusing one
+     frame removes a 512²×12 density march with no image-quality loss. */
+  if (!shadowValid || (frame & 1) === 0){
+    shadowPass.to(rtShadow);
+    shadowValid = true;
+  }
   volPass.to(rtCur);
   ru.tCurrent.value = rtCur.texture;
   ru.tHistory.value = rtA.texture;
@@ -191,5 +216,9 @@ defineComponent('clouds', {
   fbm2d:    { label: 'Процедурные (2D fbm)' },
   raymarch: { label: 'Объёмные (raymarch)' }
 }, id => {
-  if (id === 'raymarch') ensure();      // allocate the buffers on first use
+  if (id === 'raymarch'){
+    ensure();                            // allocate the buffers on first use
+    histValid = false;
+    shadowValid = false;
+  }
 });

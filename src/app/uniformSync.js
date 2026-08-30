@@ -8,21 +8,49 @@ import { buoyMeshes } from '../buoys.js';
 import { rippleTexture, ripCenter, ripplesActive } from '../ocean/ripples.js';
 import { oceanU, oceanMat } from '../ocean/surface.js';
 import { raysPrePass, finalPass } from '../post.js';
+import { T } from './targets.js';
 
 const _c = new THREE.Color();
+const _viewDir = new THREE.Vector3();
 
 /* ── eye adaptation ─────────────────────────────────────────────────────
-   The retina re-gains sensitivity slowly in the dark (minutes) and
-   loses it fast in light (seconds). We model a bounded exposure boost
-   toward night with asymmetric rates — scaled down so the night stays
-   NIGHT, just with readable detail, like real dark-adapted vision. */
-let adaptGain = 1.0;
+   This is a gaze-aware photopic/mesopic exposure model rather than the old
+   `night ? 3.4 : 1` switch.  It estimates scene illuminance from solar
+   elevation, overcast and moonlight, then adds fast pupillary constriction
+   when the solar disc is near the optical axis.  Dark recovery is
+   intentionally slower, matching the asymmetry of real vision. */
+let adaptGain = 1.0, adaptTarget = 1.0, glare = 0.0;
+const smoothstep = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a)/(b - a)));
+  return t*t*(3 - 2*t);
+};
 export function eyeAdaptation(dt){
-  if (!P.eyeAdapt){ adaptGain = 1.0; return; }
-  const target = 1.0 + SUN.night * 2.4;              // up to ~3.4× in deep night
-  const rate = target > adaptGain ? 0.12 : 1.6;      // slow dark / fast light
-  adaptGain += (target - adaptGain) * Math.min(1, dt * rate);
+  if (!P.eyeAdapt){ adaptGain = adaptTarget = 1.0; glare = 0.0; return; }
+
+  const day = smoothstep(-5, 12, P.sunElev);
+  const overcast = smoothstep(0.58, 0.98, P.cloudCover);
+  const daylightTransmission = 1.0 - 0.72*overcast;
+  const moonUp = Math.max(0, Math.min(1, SUN.moonDir.y*4.0));
+  const moon = SUN.night*P.moonPhase*moonUp;
+
+  /* Clear daylight contracts below the manual exposure; darkness and a
+     dense cloud layer recover sensitivity without making night look daylit. */
+  const lightTarget = 0.72/Math.sqrt(Math.max(daylightTransmission, 0.20));
+  const darkTarget = 2.35 - 0.48*moon;
+  adaptTarget = lightTarget*day + darkTarget*(1 - day);
+
+  camera.getWorldDirection(_viewDir);
+  const alignment = _viewDir.dot(SUN.trueDir);
+  glare = smoothstep(Math.cos(14*Math.PI/180), Math.cos(0.65*Math.PI/180), alignment)
+        * smoothstep(-0.6, 2.0, P.sunElev)
+        * (1.0 - 0.97*overcast);
+  adaptTarget *= 1.0 - 0.78*glare;       // look at sun → ≈4.5× less exposure
+  adaptTarget = Math.min(2.6, Math.max(0.16, adaptTarget));
+
+  const rate = adaptTarget < adaptGain ? 3.4 + 9.0*glare : 0.18;
+  adaptGain += (adaptTarget - adaptGain)*(1 - Math.exp(-dt*rate));
 }
+export function eyeAdaptationState(){ return { gain: adaptGain, target: adaptTarget, glare }; }
 
 export function syncUniforms(t){
   refreshSkyUniforms(!F.sky, P.cloudCover, t);
@@ -33,6 +61,8 @@ export function syncUniforms(t){
   const cm = B.clouds === 'raymarch' ? 1.0 : 0.0;
   SKY_U.uCloudMode.value = cm;
   SKY_U.uCloudRef.value = cm ? 0.45 : 1.0;
+  SKY_U.uViewport.value.set(T.RW, T.RH);
+  SKY_U.uPixelAngle.value = (camera.fov*Math.PI/180)/Math.max(T.RH, 1);
   const cp = camera.position;
   skyMat.uniforms.uCamPos.value.copy(cp);
   if (F.island){

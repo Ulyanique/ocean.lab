@@ -80,7 +80,7 @@ export const oceanU = mix2(SKY_U, {
   uSurf:{ value: 1.0 },
   /* Kelvin wake of the circling boat (see shaders/wake.js, boat.js) */
   uWakeAmp:{ value: 0.0 }, uBoatPhase:{ value: 0.0 },
-  uBoatR:{ value: 330.0 }, uBoatU:{ value: 7.0 }
+  uBoatR:{ value: 650.0 }, uBoatU:{ value: 7.0 }
 });
 
 export const oceanMat = new THREE.RawShaderMaterial({
@@ -383,7 +383,9 @@ void main(){
   /* ---- horizon fog blends water into the sky ------------------------- */
   if (uUnderwater < 0.5){
     float f = 1.0 - exp(-dist*dist*uFogDensity*uFogDensity);
-    col = mix(col, skyRadiance(-V), sat(f));
+    /* Horizon extinction has already removed point sources here; avoid a
+       catalog lookup in every distant water fragment. */
+    col = mix(col, skyAmbient(-V), sat(f));
   }
   oC = vec4(min(col, vec3(900.0)), 1.0);
 }`

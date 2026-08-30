@@ -5,6 +5,25 @@
    Registry entry: post.js (component "tonemap", active id in B).        */
 
 export const TONEMAP_GLSL = {
+  neutral: `
+/* Khronos/three.js Neutral tone mapping.  The toe removes the tiny sensor
+   black offset, then only the highlights are compressed; unlike an ACES
+   display fit this preserves sky/water hue when the sun enters the frame. */
+vec3 tonemap(vec3 x){
+  vec3 color = max(x, vec3(0.0));
+  const float startCompression = 0.76;
+  const float desaturation = 0.15;
+  float lo = min(color.r, min(color.g, color.b));
+  float offset = lo < 0.08 ? lo - 6.25*lo*lo : 0.04;
+  color -= offset;
+  float peak = max(color.r, max(color.g, color.b));
+  if (peak < startCompression) return max(color, vec3(0.0));
+  float d = 1.0 - startCompression;
+  float newPeak = 1.0 - d*d/(peak + d - startCompression);
+  color *= newPeak/max(peak, 1e-6);
+  float g = 1.0 - 1.0/(desaturation*(peak - newPeak) + 1.0);
+  return sat3(mix(color, vec3(newPeak), g));
+}`,
   aces: `
 /* ACES fit (Krueger 2012) — the original default */
 vec3 tonemap(vec3 x){
@@ -52,4 +71,9 @@ vec3 tonemap(vec3 x){
 vec3 tonemap(vec3 x){ vec3 xc = max(x, vec3(0.0)); return xc/(1.0 + xc); }`
 };
 
-export const TONEMAP_LABELS = { aces: 'ACES', agx: 'AgX (NVIDIA)', reinhard: 'Reinhard' };
+export const TONEMAP_LABELS = {
+  neutral: 'Neutral (фотореалистичный)',
+  aces: 'ACES',
+  agx: 'AgX (NVIDIA)',
+  reinhard: 'Reinhard'
+};

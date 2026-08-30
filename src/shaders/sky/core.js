@@ -84,6 +84,11 @@ float sunDiscVis(vec3 dir){
      the moon is drawn by nightSky() with maria and phase instead */
   return up*horizon*(1.0 - uNight);
 }
+float sunDiscMask(float ct){
+  float sinR = sqrt(max(1.0 - SUN_COS*SUN_COS, 1e-8));
+  float aa = max(fwidth(ct)*0.7, uPixelAngle*sinR*0.45);
+  return smoothstep(SUN_COS - aa, SUN_COS + aa, ct);
+}
 /* cheap analytic gradient tuned to roughly match Preetham at mid elevations */
 vec3 skySimpleBaseC(vec3 dir, float cloudOn){
   float h = sat(dir.y*0.5 + 0.5);
@@ -91,7 +96,7 @@ vec3 skySimpleBaseC(vec3 dir, float cloudOn){
   vec3 c = mix(horizon, zenith, pow(h, 0.55));
   float sunAmt = pow(sat(dot(dir, uSunDir)), 8.0);
   c += vec3(1.0, 0.75, 0.45)*sunAmt*0.55*uE0;   // follows the unified E0
-  c += vec3(40.0)*smoothstep(SUN_COS, SUN_COS + 0.00006, dot(dir, uSunDir))*sunDiscVis(dir);
+  c += vec3(32.0)*sunDiscMask(dot(dir, uSunDir))*sunDiscVis(dir);
   c *= (1.0 - uNight*0.96);      // gradient sky dims to near-black at night
   c = c*uSkyGain*sat(uSunDir.y*3.0 + 0.25);
   return cloudOn < 0.5 ? c : applyClouds(c, dir);
@@ -121,8 +126,13 @@ vec3 skyAmbientC(vec3 dir, float cloudOn){
              pow(E*((bR+bM)/tot)*Fex, vec3(0.5)),
              sat(pow(1.0 - dot(up, uSunDir), 5.0)));
   vec3 L0 = 0.1*Fex;
-  L0 += (uSunE*19000.0*Fex) * smoothstep(SUN_COS, SUN_COS + 0.000018, ct)*sunDiscVis(dir);
-  vec3 res = min(((Lin + L0)*0.04 + vec3(0.0, 0.0003, 0.00075))*uSkyGain, vec3(600.0));
+  /* Keep atmospheric glare and the geometric solar disc on separate HDR
+     budgets.  Previously the disc injected ~760,000 before a 600 clamp,
+     and bloom spread that white plateau over most of the frame. */
+  vec3 res = min(((Lin + L0)*0.04 + vec3(0.0, 0.0003, 0.00075))*uSkyGain,
+                 vec3(12.0));
+  float sunMask = sunDiscMask(ct)*sunDiscVis(dir);
+  res += Fex*(32.0*(uSunE/1000.0))*sunMask*uSkyGain;
   /* moonlit ambient floor so the night ocean is not pure black */
   res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
   res = applyRainbow(applyTwilight(res, dir), dir);
@@ -138,7 +148,11 @@ vec3 skyRadiance(vec3 dir){
    stars to invisibility anyway, so the star loop is skipped there — the
    sharp primary term still reflects stars and the moon. */
 vec3 skyRough(vec3 dir, float r){
+  float k = sat(r*3.0);
   vec3 a = skyAmbient(normalize(mix(dir, vec3(dir.x, abs(dir.y)+0.55, dir.z), sat(r*2.2))));
-  return mix(skyRadiance(dir), a, sat(r*3.0));
+  /* At this roughness point sources are below one pixel after convolution;
+     skipping the 32-entry star-cell loop is mathematically equivalent. */
+  if (k > 0.985) return a;
+  return mix(skyRadiance(dir), a, k);
 }
 `;

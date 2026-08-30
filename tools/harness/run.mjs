@@ -205,12 +205,12 @@ check('key uniforms finite', nanOk);
 console.log('── I: unified solar E0 (sky, water, clouds in lockstep)');
 const { SUN, refreshSkyUniforms } = await import('../../src/sky.js');   // SKY_U already imported above
 const { P, SUN_POWER_REF } = await import('../../src/config.js');
-check('E0 = 1.0 at shipped defaults (sunPower 2.6, el 17°)',
+check(`E0 = 1.0 at shipped defaults (sunPower ${SUN_POWER_REF}, el 17°)`,
       Math.abs(SUN.E0 - 1.0) < 1e-6, 'E0=' + SUN.E0);
-P.sunPower = 5.2; refreshSkyUniforms(false, P.cloudCover, 0);
+P.sunPower = SUN_POWER_REF*2; refreshSkyUniforms(false, P.cloudCover, 0);
 check('E0 = 2.0 at sunPower ×2', Math.abs(SUN.E0 - 2.0) < 1e-6, 'E0=' + SUN.E0);
 check('uE0 uniform follows', Math.abs(SKY_U.uE0.value - 2.0) < 1e-6, '' + SKY_U.uE0.value);
-P.sunPower = 1.3; refreshSkyUniforms(false, P.cloudCover, 0);
+P.sunPower = SUN_POWER_REF*0.5; refreshSkyUniforms(false, P.cloudCover, 0);
 check('E0 = 0.5 at sunPower ÷2', Math.abs(SUN.E0 - 0.5) < 1e-6, 'E0=' + SUN.E0);
 P.sunPower = SUN_POWER_REF;
 refreshSkyUniforms(false, P.cloudCover, 0);
@@ -348,6 +348,79 @@ console.log('── M: WebGPU water backend (lazy init + compute + handoff)');
   clearFrameErrors();
   frames(10);
   check('fft frames clean after switch-back', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
+}
+
+console.log('── N: sky/cloud continuity + physical overcast');
+{
+  const { volPass, shadowPass } = await import('../../src/clouds.js');
+  const { skyMat } = await import('../../src/sky.js');
+  const vf = volPass.mat.fragmentShader, sf = shadowPass.mat.fragmentShader;
+  check('volume has no finite XZ hit box', !vf.includes('hitBox') && vf.includes('hitLayer'));
+  check('a ray missing the layer preserves clear sky and closes overcast seam',
+        vf.includes('horizonOc') && vf.includes('mix(1.0, 0.14, horizonOc)'));
+  check('shadow pass is a true top-down XZ map',
+        sf.includes('(vUv.x*2.0 - 1.0)*uHalfXZ') && !sf.includes('tP = -ro.y/rd.y'));
+  check('dome samples clouds with exact fragment coordinates',
+        skyMat.fragmentShader.includes('gl_FragCoord.xy/max(uViewport'));
+  P.cloudCover = 1.0;
+  clearFrameErrors(); frames(3);
+  check('100% cover closes the volumetric stratus layer',
+        volPass.u.uOvercast.value > 0.999 && shadowPass.u.uOvercast.value > 0.999);
+  check('overcast frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  P.cloudCover = 0.28;
+}
+
+console.log('── O: calibrated celestial sources + gaze adaptation');
+{
+  const { skyMat, SUN, refreshSkyUniforms } = await import('../../src/sky.js');
+  const { camera } = await import('../../src/gfx.js');
+  const { eyeAdaptation, eyeAdaptationState } = await import('../../src/app/uniformSync.js');
+  const fs = skyMat.fragmentShader;
+  check('moon has real 0.2666° angular radius', fs.includes('MOON_COS = 0.99998918'));
+  check('catalog stars no longer use the ×40 HDR impulse',
+        fs.includes('s0.w*0.18') && !fs.includes('s0.w*40.0'));
+  P.sunElev = 17; P.cloudCover = 0; P.eyeAdapt = true;
+  refreshSkyUniforms(false, P.cloudCover, 0);
+  camera.lookAt(camera.position.clone().add(SUN.trueDir));
+  camera.updateMatrixWorld(true);
+  eyeAdaptation(1/60);
+  const toward = eyeAdaptationState();
+  check('looking at the sun triggers fast protective exposure target',
+        toward.glare > 0.95 && toward.target <= 0.18,
+        `glare=${toward.glare.toFixed(3)} target=${toward.target.toFixed(3)}`);
+  camera.lookAt(camera.position.clone().sub(SUN.trueDir));
+  camera.updateMatrixWorld(true);
+  eyeAdaptation(1/60);
+  const away = eyeAdaptationState();
+  check('looking away restores daylight target', away.glare < 0.01 && away.target > 0.65,
+        `glare=${away.glare.toFixed(3)} target=${away.target.toFixed(3)}`);
+}
+
+console.log('── P: yacht scale, offshore route and preview terrain clearance');
+{
+  const { BOAT_DIMENSIONS, boatMeshes, boatState, updateBoat } = await import('../../src/boat.js');
+  const { terrainHeightAt, terrainSafeBoatRadius } = await import('../../src/terrain.js');
+  const { camera } = await import('../../src/gfx.js');
+  const { enforceDemoTerrainClearance } = await import('../../src/app/demo.js');
+  check('yacht is a real 50-foot size and one merged draw',
+        BOAT_DIMENSIONS.length === 15.5 && BOAT_DIMENSIONS.beam === 4.6 && boatMeshes.length === 1);
+  updateBoat(0, 0);
+  const routeR = terrainSafeBoatRadius();
+  let routeFloor = -1e9;
+  for (let i = 0; i < 72; i++){
+    const a = i/72*Math.PI*2;
+    routeFloor = Math.max(routeFloor, terrainHeightAt(Math.cos(a)*routeR, Math.sin(a)*routeR));
+  }
+  check('route follows computed outer reef with open-water clearance',
+        boatState.radius === routeR && routeFloor < -2.5,
+        `r=${routeR.toFixed(1)}m shallowest=${routeFloor.toFixed(2)}m`);
+  const pos = camera.position.clone().set(0, -100, 0);
+  const look = camera.position.clone().set(4, -100, 3);
+  enforceDemoTerrainClearance(pos, look, false);
+  check('preview camera is clamped above generated terrain',
+        pos.y >= terrainHeightAt(pos.x, pos.z) + 3.99 &&
+        look.y >= terrainHeightAt(look.x, look.z) + 1.79);
 }
 
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));

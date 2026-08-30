@@ -53,14 +53,23 @@ export const F = {
 /* ── B : backends — active implementation of each switchable component.
         Registry: src/app/backends.js; persisted with P/F/Q (persist.js). */
 export const B = {
-  tonemap: 'aces',    // aces | agx | reinhard (post/tonemap)
+  /* Neutral keeps the hue and texture of very bright sunlit water instead
+     of driving most of the frame to ACES white. */
+  tonemap: 'neutral', // neutral | aces | agx | reinhard (post/tonemap)
   clouds:  'raymarch',// fbm2d | raymarch (clouds.js — volumetric slab)
   // planned: water: 'fft', sky: 'preetham', terrain: 'procedural', foam: 'jacobian'
 };
 
-/* geometry of the volumetric cloud slab (clouds.js), metres.
-   Camera-following horizontal box: centre xz = camera xz, y ∈ [base, base+height]. */
-export const CLOUD_SLAB = { halfXZ: 6000, base: 380, height: 150 };
+/* Geometry of the volumetric atmosphere, metres.  Only the vertical
+   interval is finite: the density field is infinite in XZ, so there are no
+   box side-walls to become visible as a square in the sky. `halfXZ` is only
+   the radius covered by the camera-following ground shadow map. */
+export const CLOUD_SLAB = {
+  halfXZ: 6000,
+  base: 620,
+  height: 1080,
+  maxDistance: 16000
+};
 
 /* ── ISL : procedural island generator — seeded, rebuildable at runtime */
 export const ISL = {
@@ -75,7 +84,9 @@ export const ISL = {
 
 /* ── Q : quality knobs — continuous / stepped controls, hot-swappable. */
 export const Q = {
-  scale:      IS_PHONE ? 1.0 : 1.5,   // render scale (supersampling ↔ upscale)
+  /* Native resolution + TAA is visibly cleaner per millisecond than the old
+     1.5× supersample default (2.25× as many shaded pixels). */
+  scale:      1.0,                    // render scale (supersampling ↔ upscale)
   auto:       false,                  // auto-quality: adapt scale to hold target fps
   targetFps:  60,                     // auto-quality target
   simRate:    0,                      // FFT sim updates per second (0 = every frame)
@@ -83,7 +94,7 @@ export const Q = {
   gerstner:   false,                  // analytic Gerstner sum instead of FFT (weak GPUs)
   cascades:   3,                      // active cascades 1..3 (3 = full detail)
   ssrSteps:   40,                     // SSR ray-march steps 8..64
-  cloudSteps: 44,                     // volumetric cloud ray-march steps (raymarch backend)
+  cloudSteps: IS_PHONE ? 32 : 48,     // temporal volumetric ray-march steps
   bloomLevels:5,                      // bloom mip chain depth 1..5
   meshRings:  IS_PHONE ? 320 : 480,   // ocean grid rings
   meshSegs:   IS_PHONE ? 480 : 720,   // ocean grid segments
@@ -130,63 +141,62 @@ export const P = {
   volume: 0.7,
   // sky / sun
   sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
-  mie: 0.0075, mieG: 0.80, sunPower: 2.6, skyGain: 1.0, cloudCover: 0.28,
+  mie: 0.0075, mieG: 0.80, sunPower: 2.2, skyGain: 1.0, cloudCover: 0.28,
   nightAmount: 1.0, moonPhase: 1.0, starsCatGain: 1.0, starsProcGain: 1.0,
   eyeAdapt: true, purkinje: 0.7,
   // water optics
   clarity: 1.0, absorbR: 0.34, absorbG: 0.085, absorbB: 0.048,
   scatter: '#0f5f6b', sss: '#2fbfa2', sssStrength: 1.5, refract: 0.55,
-  // render
-  exposure: 1.05, bloom: 0.42, godRays: 0.85, glitter: 1.0,
+  // render — calibrated for Neutral tonemapping; adaptation is applied on top
+  exposure: 0.82, bloom: 0.18, godRays: 0.85, glitter: 1.0,
   wire: false
 };
 
 /* Calibration point of the unified solar factor E0 (= P.sunPower × twilight
-   visibility, see sky.js): the sky in-scatter model was tuned for
-   sunPower = 2.6, so E0 is divided by this — at the shipped default the
-   scene is bit-identical to before, and the «Сила солнца» slider now
-   moves sky, water, clouds and shadows together. */
-export const SUN_POWER_REF = 2.6;
+   visibility, see sky.js).  Keeping the ratio at one for the shipped value
+   lets the absolute direct light be reduced without changing atmospheric
+   colour ratios. */
+export const SUN_POWER_REF = 2.2;
 
 export const PRESETS = {
   'Tropical calm': { windSpeed: 6.5, fetch: 120, swell: 0.85, choppiness: 1.05, amplitude: 1.0,
     swellHs: 0.6, swellPeriod: 13, sunElev: 52, sunAzim: 150, turbidity: 2.2, clarity: 1.6,
-    cloudCover: 0.18, foamAmount: 0.55, absorbR: 0.30, absorbG: 0.055, absorbB: 0.030, scatter: '#12707d', exposure: 1.0 },
+    cloudCover: 0.18, foamAmount: 0.55, absorbR: 0.30, absorbG: 0.055, absorbB: 0.030, scatter: '#12707d', exposure: 0.82 },
   'Golden hour': { windSpeed: 10.5, fetch: 230, swell: 0.7, choppiness: 1.3, amplitude: 1.0,
     swellHs: 1.1, swellPeriod: 11, sunElev: 5.5, sunAzim: 118, turbidity: 3.4, rayleigh: 2.4,
-    cloudCover: 0.42, clarity: 1.0, foamAmount: 0.85, scatter: '#0d5560', exposure: 1.15, bloom: 0.55 },
+    cloudCover: 0.42, clarity: 1.0, foamAmount: 0.85, scatter: '#0d5560', exposure: 0.90, bloom: 0.24 },
   'Open storm': { windSpeed: 24, fetch: 700, depth: 1500, swell: 0.35, spread: 0.85,
     swellHs: 2.6, swellPeriod: 14, swellDir: 250, choppiness: 1.75, amplitude: 1.15,
     sunElev: 26, turbidity: 7.5, rayleigh: 1.1, clarity: 0.55, cloudCover: 0.8, foamAmount: 1.5,
-    foamStrength: 2.0, foamDecay: 0.28, scatter: '#124049', exposure: 0.85, bloom: 0.32 },
+    foamStrength: 2.0, foamDecay: 0.28, scatter: '#124049', exposure: 0.74, bloom: 0.16 },
   'Glass morning': { windSpeed: 3.2, fetch: 60, swell: 0.95, choppiness: 0.8, amplitude: 0.9,
     swellHs: 0.35, swellPeriod: 15, sunElev: 11, sunAzim: 96, turbidity: 2.0, rayleigh: 2.6,
-    cloudCover: 0.08, clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 1.1, bloom: 0.5 },
+    cloudCover: 0.08, clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 0.86, bloom: 0.20 },
   'Monsoon rain': { windSpeed: 15, fetch: 320, swell: 0.5, spread: 0.7, choppiness: 1.5,
     amplitude: 1.05, swellHs: 1.4, swellPeriod: 10, rain: 60, sunElev: 33, turbidity: 9.5,
-    rayleigh: 0.8, clarity: 0.7, cloudCover: 0.95, foamAmount: 1.1, scatter: '#0e4750', exposure: 0.9, bloom: 0.3 },
+    rayleigh: 0.8, clarity: 0.7, cloudCover: 0.95, foamAmount: 1.1, scatter: '#0e4750', exposure: 0.76, bloom: 0.14 },
   'Moonlit night': { windSpeed: 7.5, fetch: 180, swell: 0.8, choppiness: 1.1, amplitude: 1.0,
     swellHs: 0.7, swellPeriod: 12, sunElev: -12, sunAzim: 128, turbidity: 2.0, rayleigh: 2.2,
     cloudCover: 0.12, moonPhase: 1.0, nightAmount: 1.0, clarity: 1.2, foamAmount: 0.5,
-    scatter: '#0a3540', exposure: 1.35, bloom: 0.5, glitter: 1.4 },
+    scatter: '#0a3540', exposure: 0.95, bloom: 0.16, glitter: 1.4 },
   'Регата': { windSpeed: 9, fetch: 200, swell: 0.75, choppiness: 1.25, amplitude: 1.0,
     swellHs: 0.8, swellPeriod: 12, sunElev: 38, sunAzim: 140, turbidity: 2.6, rayleigh: 2.0,
     cloudCover: 0.30, clarity: 1.4, foamAmount: 0.8, boatSpeed: 13, wakeAmp: 1.4,
-    sprayAmount: 1.3, scatter: '#106a76', exposure: 1.05, bloom: 0.45, rain: 0 }
+    sprayAmount: 1.3, scatter: '#106a76', exposure: 0.84, bloom: 0.18, rain: 0 }
 };
 
 /* quality presets: one click → coherent set of F/Q switches */
 export const QUALITY_PRESETS = {
   'Минимум': {
-    Q: { scale: 0.6, simRate: 30, cascades: 2, ssrSteps: 12, bloomLevels: 2, meshRings: 200, meshSegs: 320, gerstner: true },
+    Q: { scale: 0.6, simRate: 30, cascades: 2, ssrSteps: 12, cloudSteps: 24, bloomLevels: 2, meshRings: 200, meshSegs: 320, gerstner: true },
     F: { ssr: false, godRays: false, bloom: false, vignette: false, sss: false, caustics: false }
   },
   'Баланс': {
-    Q: { scale: 1.0, simRate: 0, cascades: 3, ssrSteps: 24, bloomLevels: 4, meshRings: 360, meshSegs: 540, gerstner: false },
+    Q: { scale: 1.0, simRate: 0, cascades: 3, ssrSteps: 24, cloudSteps: 36, bloomLevels: 4, meshRings: 360, meshSegs: 540, gerstner: false },
     F: { ssr: !IS_PHONE, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
   },
   'Максимум': {
-    Q: { scale: 1.75, simRate: 0, cascades: 3, ssrSteps: 56, bloomLevels: 5, meshRings: 560, meshSegs: 840, gerstner: false },
+    Q: { scale: 1.5, simRate: 0, cascades: 3, ssrSteps: 56, cloudSteps: 56, bloomLevels: 5, meshRings: 560, meshSegs: 840, gerstner: false },
     F: { ssr: true, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
   }
 };

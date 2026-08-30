@@ -111,7 +111,8 @@ export const SKY_U = {
   uStarRot:{ value: new THREE.Matrix3() }, uSunTrue:{ value: SUN.trueDir },
   uStarIdx:{ value: _starLUT.idxTex }, uStarList:{ value: _starLUT.listTex },
   uPlanets:{ value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
-  uStarsCat:{ value: 1 }, uStarsProc:{ value: 0 }, uRainbow:{ value: 0 }
+  uStarsCat:{ value: 1 }, uStarsProc:{ value: 0 }, uRainbow:{ value: 0 },
+  uViewport:{ value: new THREE.Vector2(1, 1) }, uPixelAngle:{ value: 0.001 }
 };
 const _sm = new Float64Array(9);
 let _planetTimer = 0;
@@ -144,8 +145,13 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
       if (p.el < -1){ v.w = 0; continue; }
       const elR = p.el * Math.PI / 180, azR = p.az * Math.PI / 180;
       /* az 0=N(+X), 90=E(+Z) → world */
+      /* Perceptual point-source radiance.  Astronomical flux spans many
+         orders of magnitude; a display cannot, so preserve rank while
+         keeping Venus/Jupiter below the bloom-explosion range. */
+      const pointRadiance = Math.min(2.8, Math.max(0.025,
+        0.11*Math.pow(10, -0.4*p.V)));
       v.set(Math.cos(elR) * Math.cos(azR), Math.sin(elR), Math.cos(elR) * Math.sin(azR),
-            Math.pow(10, -0.4 * p.V) * 3.0);
+            pointRadiance);
     }
   }
 }
@@ -159,14 +165,10 @@ export const skyMat = new THREE.RawShaderMaterial({
 in vec3 position;
 uniform mat4 modelViewMatrix, projectionMatrix, modelMatrix;
 out vec3 vW;
-out vec2 vSkyUv;
 void main(){ vW = (modelMatrix*vec4(position,1.0)).xyz;
-             vec4 cp = projectionMatrix*modelViewMatrix*vec4(position,1.0);
-             vSkyUv = cp.w > 0.0 ? cp.xy/cp.w*0.5 + 0.5 : vec2(0.0);
-             gl_Position = cp; }`,
+             gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
   fragmentShader: `${GL_HEAD}${GL_SKY}
 in vec3 vW;
-in vec2 vSkyUv;
 uniform vec3 uCamPos;
 layout(location=0) out vec4 oC;
 void main(){
@@ -176,13 +178,19 @@ void main(){
     /* volumetric backend: cloudless base sky + raymarched buffer.
        T·sky keeps stars/moon in the gaps; scatter adds on top. */
     c = nightSky(skyAmbientC(dir, 0.0), dir);
-    vec4 cb = texture(uClouds, vSkyUv);
+    /* gl_FragCoord is exact for this render target.  Interpolating projected
+       UVs across a low-poly sphere caused the volume texture to fold into a
+       visible quadrilateral near the horizon. */
+    vec2 skyUv = gl_FragCoord.xy/max(uViewport, vec2(1.0));
+    vec4 cb = texture(uClouds, clamp(skyUv, vec2(0.0), vec2(1.0)));
     c = cb.rgb + c*cb.a;
   } else {
     c = skyRadiance(dir);
   }
   oC = vec4(c, 1.0); }`
 });
-export const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(20000, 48, 32), skyMat);
+/* Enough tessellation for direction interpolation to stay sub-pixel even at
+   a narrow FOV; it is one static background draw and costs little. */
+export const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(20000, 96, 64), skyMat);
 skyMesh.frustumCulled = false;
 skyMesh.renderOrder = -1000;

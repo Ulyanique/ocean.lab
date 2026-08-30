@@ -136,7 +136,7 @@ export function buildUI(hooks){
     check(b, F, 'swell2',     'Второй свелл', () => markDirty());
     check(b, F, 'island',     'Остров (выкл = открытый океан)', onIslandChange);
     check(b, F, 'buoys',      'Буи', onIslandChange);
-    check(b, F, 'boat',       'Катер (след Кельвина)', onIslandChange);
+    check(b, F, 'boat',       'Яхта 15,5 м (след Кельвина)', onIslandChange);
     check(b, F, 'birds',      'Морские птицы');
     check(b, F, 'audio',      'Звук (ветер / море / прибой)');
     slider(b, P, 'volume', '— громкость', 0, 1, 0.05, '');
