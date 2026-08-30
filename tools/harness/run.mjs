@@ -159,5 +159,35 @@ clearFrameErrors();
 frames(5);
 check('post-E0 frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
 
+console.log('── J: micro-ripple normals (sub-grid capillary tail)');
+const { oceanU, oceanMat } = await import('../../src/ocean/surface.js');
+const { syncUniforms } = await import('../../src/app/uniformSync.js');
+const oceanMat_fragmentHasMicro = () => oceanMat.fragmentShader.includes('uMicro[i]');
+const M = oceanU.uMicro.value;
+check('4 micro ripples defined', Array.isArray(M) && M.length === 4);
+let ssum = 0, cross = false;
+let jOk = true;
+for (const v of M){
+  if (!finite(v.x) || !finite(v.y) || !finite(v.z) || !finite(v.w)) jOk = false;
+  if (v.z < 5 || v.z > 120 || v.w <= 0) jOk = false;   // k in 5–120 1/m, slope > 0
+  ssum += v.w;
+}
+check('ripple k & slope in range, finite', jOk,
+  M.map(v => `k=${v.z.toFixed(0)},s=${v.w.toFixed(3)}`).join(' '));
+check('combined micro slope ~0.1', ssum > 0.08 && ssum < 0.2, 'Σ=' + ssum.toFixed(3));
+const d0 = [M[0].x, M[0].y], d3 = [M[3].x, M[3].y];
+cross = Math.abs(d0[0]*d3[0] + d0[1]*d3[1]) < 0.05;   // ripple 3 ⊥ wind
+check('ripple 3 is cross-wind (⊥ wind)', cross,
+  `dot=${(d0[0]*d3[0] + d0[1]*d3[1]).toFixed(3)}`);
+check('FS has the micro loop', oceanMat_fragmentHasMicro());
+P.windSpeed = 18.0;
+syncUniforms(1234.0);
+check('uWindSpeed follows P (18)', oceanU.uWindSpeed.value === 18, '' + oceanU.uWindSpeed.value);
+P.windSpeed = 11.0;
+syncUniforms(1234.0);
+clearFrameErrors();
+frames(5);
+check('post-micro frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);

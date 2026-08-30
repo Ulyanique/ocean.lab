@@ -5,7 +5,7 @@
    via uniforms (no shader recompilation, no quality loss when off).
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { OCEAN_RMIN, OCEAN_RMAX, CASC_L, TERRAIN_SIZE, RIP_SIZE, Q } from '../config.js';
+import { OCEAN_RMIN, OCEAN_RMAX, CASC_L, TERRAIN_SIZE, RIP_SIZE, Q, P } from '../config.js';
 import { camera, step } from '../gfx.js';
 import { SKY_U, SUN, mix2 } from '../sky.js';
 import { terrainTex } from '../terrain.js';
@@ -67,6 +67,10 @@ export const oceanU = mix2(SKY_U, {
   uSSR:{ value: 1.0 }, uSSRSteps:{ value: 40 },
   uUnderwater:{ value: 0.0 },
   uFogDensity:{ value: 0.000085 }, uGlitter:{ value: 1.0 },
+  /* sub-grid capillary ripples (see FS micro-ripple block) */
+  uWindSpeed:{ value: P.windSpeed },
+  uMicro:{ value: [ new THREE.Vector4(), new THREE.Vector4(),
+                    new THREE.Vector4(), new THREE.Vector4() ] },
   /* interactive ripple field */
   uRip:{ value: null }, uRipCenter:{ value: new THREE.Vector2() },
   uRipSize:{ value: RIP_SIZE }, uRippleAmp:{ value: 1.0 }, uUseRip:{ value: 1.0 },
@@ -131,7 +135,9 @@ uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uSSSColor, uFoamColor;
 uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uTerrain,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
-              uSSSStrength,uRefract,uUseRefract,uSSR,uUnderwater,uFogDensity,uGlitter,uUseRip,uSurf;
+              uSSSStrength,uRefract,uUseRefract,uSSR,uUnderwater,uFogDensity,uGlitter,uUseRip,uSurf,
+              uWindSpeed;
+uniform vec4 uMicro[4];    /* (dirx, dirz, k 1/m, slope) — sub-grid capillary ripples */
 uniform int uCasc, uSSRSteps;
 uniform vec2 uResolution;
 layout(location=0) out vec4 oC;
@@ -177,8 +183,26 @@ void main(){
     if (sq.x > 1.0 && sq.x < 420.0)
       wakeF = sat(uWakeAmp*(arm*0.5*exp(-sq.x*0.007) + stern*1.4));
   }
-  vec3 N = normalize(vec3(-(dv.x*sn + rip.y*rw*1.6 + wakeG.x)/(1.0 + dv.z), 1.0,
-                          -(dv.y*sn + rip.z*rw*1.6 + wakeG.y)/(1.0 + dv.w)));
+  /* ---- micro-ripples: capillary tail below the grid's resolution -----
+     The coarsest cascade (cell ~1.5 m) resolves nothing shorter than
+     ~3 m. The spectrum's high-k Phillips band (5–50 cm capillary streaks)
+     is added here as four analytic ripples — three wind-aligned at
+     different scales plus one cross-wind decimeter wave — with the
+     capillary-gravity dispersion ω=sqrt(g·k + (σ/ρ)·k³). They enter as
+     extra slope, so the Jacobian denominator keeps applying. Slopes
+     scale with wind speed (more capillaries at higher wind) and fade
+     out beyond ~280 m where a 0.3 m ripple is sub-pixel. */
+  vec2 ms = vec2(0.0);
+  float mu = (0.35 + 0.085*max(0.0, uWindSpeed - 3.0))
+             *(1.0 - smoothstep(40.0, 280.0, dist))
+             *(0.3 + 0.7*vShoal);
+  for (int i = 0; i < 4; i++){
+    vec4 m4 = uMicro[i];
+    float om = sqrt(9.81*m4.z + 7.3e-5*m4.z*m4.z*m4.z);
+    ms += m4.xy*m4.w*cos(dot(m4.xy, vW.xz)*m4.z - om*uTime);
+  }
+  vec3 N = normalize(vec3(-(dv.x*sn + rip.y*rw*1.6 + wakeG.x + ms.x*mu)/(1.0 + dv.z), 1.0,
+                          -(dv.y*sn + rip.z*rw*1.6 + wakeG.y + ms.y*mu)/(1.0 + dv.w)));
   float facing = dot(V, N);
 
   /* microfacet roughness rises as we lose cascades to distance --------- */
