@@ -11,11 +11,16 @@ import { GL_HEAD } from '../shaders/head.js';
 import { GL_SKY } from '../shaders/chunks.js';
 
 export const zenithRT = rtSmooth(1, 1, 1);
+export { pass as zenithPass };                  // exposed for tests / GLSL lint
 
 const pass = makePass(`${GL_HEAD}${GL_SKY}
 layout(location=0) out vec4 oC;
 void main(){
-  oC = vec4(skyAmbient(vec3(0.0, 1.0, 0.0)), 1.0);
+  vec3 a = skyAmbient(vec3(0.0, 1.0, 0.0));
+  /* volumetric clouds: the diffuse ambience drops with the real
+     transmittance straight overhead (centre of the shadow map) */
+  if (uCloudMode > 0.5) a *= texture(uClShadow, vec2(0.5, 0.5)).r;
+  oC = vec4(a, 1.0);
 }`, mix2(SKY_U, {}));
 
 export function renderZenith(){

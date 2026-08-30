@@ -1,8 +1,8 @@
 /* ── per-frame parameter → uniform sync ──────────────────────────────── */
 import * as THREE from 'three';
-import { P, F, Q, CASC } from '../config.js';
+import { P, F, Q, B, CASC } from '../config.js';
 import { camera } from '../gfx.js';
-import { refreshSkyUniforms, skyMat, SUN } from '../sky.js';
+import { refreshSkyUniforms, skyMat, SKY_U, SUN } from '../sky.js';
 import { terrainMat } from '../terrain.js';
 import { buoyMeshes } from '../buoys.js';
 import { rippleTexture, ripCenter, ripplesActive } from '../ocean/ripples.js';
@@ -26,6 +26,13 @@ export function eyeAdaptation(dt){
 
 export function syncUniforms(t){
   refreshSkyUniforms(!F.sky, P.cloudCover, t);
+  /* cloud backend gate: in volumetric mode the DOME composites the
+     volume buffer (analytic deck off there) while water/terrain
+     reflections keep a soft analytic ghost (uCloudRef < 1) and all
+     direct-sun terms sample the real shadow map via cloudShadow() */
+  const cm = B.clouds === 'raymarch' ? 1.0 : 0.0;
+  SKY_U.uCloudMode.value = cm;
+  SKY_U.uCloudRef.value = cm ? 0.45 : 1.0;
   const cp = camera.position;
   skyMat.uniforms.uCamPos.value.copy(cp);
   if (F.island){

@@ -97,6 +97,9 @@ export const SKY_U = {
   uSunDir:{ value: SUN.dir }, uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
   uSunE:{ value: SUN.E }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
   uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
+  /* volumetric cloud backend (clouds.js) — values driven per frame there */
+  uCloudMode:{ value: 0 }, uCloudRef:{ value: 1.0 }, uClHalfXZ:{ value: 6000 },
+  uClouds:{ value: null }, uClShadow:{ value: null },
   uMoonDir:{ value: SUN.moonDir }, uNight:{ value: 0 }, uMoonPhase:{ value: 1 },
   uStarRot:{ value: new THREE.Matrix3() }, uSunTrue:{ value: SUN.trueDir },
   uStarIdx:{ value: _starLUT.idxTex }, uStarList:{ value: _starLUT.listTex },
@@ -148,13 +151,29 @@ export const skyMat = new THREE.RawShaderMaterial({
 in vec3 position;
 uniform mat4 modelViewMatrix, projectionMatrix, modelMatrix;
 out vec3 vW;
+out vec2 vSkyUv;
 void main(){ vW = (modelMatrix*vec4(position,1.0)).xyz;
-             gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+             vec4 cp = projectionMatrix*modelViewMatrix*vec4(position,1.0);
+             vSkyUv = cp.w > 0.0 ? cp.xy/cp.w*0.5 + 0.5 : vec2(0.0);
+             gl_Position = cp; }`,
   fragmentShader: `${GL_HEAD}${GL_SKY}
 in vec3 vW;
+in vec2 vSkyUv;
 uniform vec3 uCamPos;
 layout(location=0) out vec4 oC;
-void main(){ oC = vec4(skyRadiance(normalize(vW - uCamPos)), 1.0); }`
+void main(){
+  vec3 dir = normalize(vW - uCamPos);
+  vec3 c;
+  if (uCloudMode > 0.5){
+    /* volumetric backend: cloudless base sky + raymarched buffer.
+       T·sky keeps stars/moon in the gaps; scatter adds on top. */
+    c = nightSky(skyAmbientC(dir, 0.0), dir);
+    vec4 cb = texture(uClouds, vSkyUv);
+    c = cb.rgb + c*cb.a;
+  } else {
+    c = skyRadiance(dir);
+  }
+  oC = vec4(c, 1.0); }`
 });
 export const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(20000, 48, 32), skyMat);
 skyMesh.frustumCulled = false;

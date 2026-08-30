@@ -85,7 +85,7 @@ float sunDiscVis(vec3 dir){
   return up*horizon*(1.0 - uNight);
 }
 /* cheap analytic gradient tuned to roughly match Preetham at mid elevations */
-vec3 skySimpleBase(vec3 dir){
+vec3 skySimpleBaseC(vec3 dir, float cloudOn){
   float h = sat(dir.y*0.5 + 0.5);
   vec3 horizon = vec3(0.62, 0.71, 0.78), zenith = vec3(0.11, 0.26, 0.48);
   vec3 c = mix(horizon, zenith, pow(h, 0.55));
@@ -93,14 +93,18 @@ vec3 skySimpleBase(vec3 dir){
   c += vec3(1.0, 0.75, 0.45)*sunAmt*0.55;
   c += vec3(40.0)*smoothstep(SUN_COS, SUN_COS + 0.00006, dot(dir, uSunDir))*sunDiscVis(dir);
   c *= (1.0 - uNight*0.96);      // gradient sky dims to near-black at night
-  return applyClouds(c*uSkyGain*sat(uSunDir.y*3.0 + 0.25), dir);
+  c = c*uSkyGain*sat(uSunDir.y*3.0 + 0.25);
+  return cloudOn < 0.5 ? c : applyClouds(c, dir);
 }
+vec3 skySimpleBase(vec3 dir){ return skySimpleBaseC(dir, 1.0); }
 /* sky WITHOUT the celestial compositor (stars/planets/moon).
    Use for ambient/diffuse terms — irradiance from point stars is
    physically negligible, and skipping the star loop there makes the
-   water shader several sky evaluations cheaper per pixel. */
-vec3 skyAmbient(vec3 dir){
-  if (uSkySimple > 0.5) return skySimpleBase(dir);
+   water shader several sky evaluations cheaper per pixel.
+   skyAmbientC(dir, 0) = the same sky with the analytic cloud deck
+   disabled — the volumetric backend composites its buffer instead. */
+vec3 skyAmbientC(vec3 dir, float cloudOn){
+  if (uSkySimple > 0.5) return skySimpleBaseC(dir, cloudOn);
   vec3 up = vec3(0.0,1.0,0.0);
   float zen = acos(max(0.0, dot(up, dir)));
   float inv = 1.0/(cos(zen) + 0.15*pow(max(93.885 - degrees(zen), 1e-3), -1.253));
@@ -118,8 +122,10 @@ vec3 skyAmbient(vec3 dir){
   vec3 res = min(((Lin + L0)*0.04 + vec3(0.0, 0.0003, 0.00075))*uSkyGain, vec3(600.0));
   /* moonlit ambient floor so the night ocean is not pure black */
   res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
-  return applyRainbow(applyClouds(applyTwilight(res, dir), dir), dir);
+  res = applyRainbow(applyTwilight(res, dir), dir);
+  return cloudOn < 0.5 ? res : applyClouds(res, dir);
 }
+vec3 skyAmbient(vec3 dir){ return skyAmbientC(dir, 1.0); }
 /* full sky = base + stars/planets/Milky Way/moon compositor */
 vec3 skyRadiance(vec3 dir){
   return nightSky(skyAmbient(dir), dir);

@@ -36,8 +36,8 @@ import { buildUI, refreshUI, refreshAstroUI } from './ui.js';
 import { T, allocTargets as allocTargetsBase } from './app/targets.js';
 import { taaJitter, taaResolve, taaResize } from './app/taa.js';
 
-/* target realloc + TAA history realloc always go together */
-function allocTargets(){ allocTargetsBase(); taaResize(); }
+/* target realloc + TAA history + cloud buffers always go together */
+function allocTargets(){ allocTargetsBase(); taaResize(); cloudsResize(); }
 import { syncUniforms, eyeAdaptation } from './app/uniformSync.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
 import { renderRays } from './app/rays.js';
@@ -47,6 +47,7 @@ import { autoQualityTick } from './app/autoQuality.js';
 import { gpuFrameBegin, gpuFrameEnd } from './app/gpuTimer.js';
 import { loadSettings, scheduleSave, resetSettings } from './app/persist.js';
 import { setOnSwitched } from './app/backends.js';
+import { renderClouds, cloudsResize } from './clouds.js';
 import { requestShot, grabIfPending } from './app/screenshot.js';
 
 /* ── static uniform wiring ───────────────────────────────────────────── */
@@ -281,6 +282,12 @@ function loop(now){
     camH: camera.position.y,
     shoreDist: F.island ? Math.max(0, Math.hypot(camera.position.x, camera.position.z) - 260) : 1e5
   });
+
+  /* ---- volumetric cloud buffers (before zenith + scene: both read them) ----
+     Runs every frame so the camera can orbit through the deck; uses the
+     TAA-jittered camera for reprojection consistency. No-op unless the
+     'raymarch' backend is active. */
+  renderClouds(simTime);
 
   /* ---- 1×1 zenith ambient cache (shared by the water shader) ---- */
   renderZenith();

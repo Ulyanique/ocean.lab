@@ -17,18 +17,30 @@ float cfbm(vec2 p){
   return s;
 }
 /* cloud density at a point of the (dimensionless) cloud plane — shared
-   by the sky dome and by cloudShadow() on the water/terrain below */
+   by the sky dome and by cloudShadow() on the water/terrain below.
+   uCloudRef scales the deck: in volumetric mode the DOME uses the
+   volume buffer (analytic deck off) while water reflections keep a
+   soft ghost of this field (uCloudRef ≈ 0.45) at the far horizon. */
 float cloudDens(vec2 cp){
   vec2 cuv = cp*1.15 + vec2(uCloudTime*0.020, uCloudTime*0.012);
   float f  = cfbm(cuv) + 0.30*cnoise(cp*4.1 - vec2(uCloudTime*0.05));
-  float th = 1.02 - uCloudCover*0.92;
+  float th = 1.02 - uCloudCover*uCloudRef*0.92;
   return smoothstep(th, th + 0.34, f);
 }
-/* sun attenuation under the cloud deck: project the surface point up
-   the TRUE sun ray onto the same virtual plane (height ~1200 m) the sky
-   uses, sample the same density field. Multiplies every direct-sun term
-   → drifting dark patches on the sea, THE telltale of a live ocean. */
+/* sun attenuation under the cloud deck.
+   mode 1 (volumetric): sample the real top-down sun-transmittance map
+   rendered by clouds.js — the ray is marched through the actual volume,
+   so shadows drift with the cloud field and match the sky exactly.
+   mode 0: project the surface point up the TRUE sun ray onto the same
+   virtual plane (height ~1200 m) the sky uses, sample the analytic
+   density field. Multiplies every direct-sun term → drifting dark
+   patches on the sea, THE telltale of a live ocean. */
 float cloudShadow(vec2 wpxz, vec2 camxz){
+  if (uCloudMode > 0.5){
+    vec2 uv = (wpxz - camxz)/uClHalfXZ*0.5 + 0.5;
+    if (uv.x < 0.002 || uv.x > 0.998 || uv.y < 0.002 || uv.y > 0.998) return 1.0;
+    return texture(uClShadow, uv).r;
+  }
   if (uCloudCover < 0.004) return 1.0;
   float sy = max(uSunTrue.y, 0.10);
   vec2 cp = (wpxz - camxz + uSunTrue.xz/sy*1200.0)/1200.0;

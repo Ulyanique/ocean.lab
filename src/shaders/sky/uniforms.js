@@ -9,6 +9,12 @@ uniform float uSkyGain;
 uniform float uSkySimple;      // 1 → cheap gradient sky (F.sky off)
 uniform float uCloudCover;     // 0 → clouds skipped entirely
 uniform float uCloudTime;
+/* volumetric cloud backend (clouds.js, registry component "clouds") */
+uniform float uCloudMode;      // 1 → raymarch backend active
+uniform float uCloudRef;       // analytic-cloud scale for reflections (ghost in mode 1)
+uniform float uClHalfXZ;       // cloud slab half-extent, m (shadow-map projection)
+uniform sampler2D uClouds;     // volume buffer: scatter.rgb + view transmittance.a
+uniform sampler2D uClShadow;   // top-down XZ sun-transmittance map (0..1)
 uniform vec3  uMoonDir;
 uniform float uNight;          // 0 day … 1 deep night (crossfade factor)
 uniform float uMoonPhase;      // 0 new … 1 full

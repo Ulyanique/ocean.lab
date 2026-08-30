@@ -54,9 +54,13 @@ export const F = {
         Registry: src/app/backends.js; persisted with P/F/Q (persist.js). */
 export const B = {
   tonemap: 'aces',    // aces | agx | reinhard (post/tonemap)
-  // planned: water: 'fft', sky: 'preetham', clouds: 'fbm2d',
-  //          terrain: 'procedural', foam: 'jacobian'
+  clouds:  'raymarch',// fbm2d | raymarch (clouds.js — volumetric slab)
+  // planned: water: 'fft', sky: 'preetham', terrain: 'procedural', foam: 'jacobian'
 };
+
+/* geometry of the volumetric cloud slab (clouds.js), metres.
+   Camera-following horizontal box: centre xz = camera xz, y ∈ [base, base+height]. */
+export const CLOUD_SLAB = { halfXZ: 6000, base: 380, height: 150 };
 
 /* ── ISL : procedural island generator — seeded, rebuildable at runtime */
 export const ISL = {
@@ -79,6 +83,7 @@ export const Q = {
   gerstner:   false,                  // analytic Gerstner sum instead of FFT (weak GPUs)
   cascades:   3,                      // active cascades 1..3 (3 = full detail)
   ssrSteps:   40,                     // SSR ray-march steps 8..64
+  cloudSteps: 44,                     // volumetric cloud ray-march steps (raymarch backend)
   bloomLevels:5,                      // bloom mip chain depth 1..5
   meshRings:  IS_PHONE ? 320 : 480,   // ocean grid rings
   meshSegs:   IS_PHONE ? 480 : 720,   // ocean grid segments
