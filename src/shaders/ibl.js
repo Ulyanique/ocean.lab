@@ -75,7 +75,7 @@ void main(){
       }
     }
   } else {
-    c = skyAmbient(dir);    /* fbm2d: includes the analytic cloud deck */
+    c = skyAmbient(dir);    /* off-frustum analytic cloud approximation */
   }
   /* below the horizon it is the sea, not the sky: the JS side passes a
      scatter-tinted water bounce scaled by sun visibility */

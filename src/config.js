@@ -56,7 +56,7 @@ export const B = {
   /* Neutral keeps the hue and texture of very bright sunlit water instead
      of driving most of the frame to ACES white. */
   tonemap: 'neutral', // neutral | aces | agx | reinhard (post/tonemap)
-  clouds:  'raymarch',// fbm2d | raymarch (clouds.js — volumetric slab)
+  clouds:  'raymarch',// physical volumetric layer in every quality mode
   // planned: water: 'fft', sky: 'preetham', terrain: 'procedural', foam: 'jacobian'
 };
 

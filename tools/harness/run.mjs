@@ -7,8 +7,8 @@
      A  boot: default config (clouds=raymarch), 60 frames, no errors,
         HUD alive, enough draw calls for the full pass chain
      B  cloud passes active: vol/shadow/resolve programs actually drew
-     C  switch clouds→fbm2d: cloud passes stop, uCloudMode=0
-     D  switch clouds→raymarch: passes resume, uCloudMode=1
+     C  reject the retired 2-D cloud backend; volume stays active
+     D  verify raymarch remains the only photorealistic cloud backend
      E  switch tonemap→agx: composite shader changes, no errors
      F  shader-error watchdog: onShaderError → event + HUD text
      G  resize: window resize event → target realloc, no errors
@@ -127,27 +127,30 @@ check('volume pass drew', gl.drawsOf('uMaxSpan').length > 0);
 check('shadow pass drew', gl.drawsOf('uSunDir.y < 0.015').length > 0);
 check('resolve pass drew', gl.drawsOf('tCurrent').length > 0);
 
-console.log('── C: clouds → fbm2d');
-const { setBackend } = await import('../../src/app/backends.js');
+console.log('── C: non-volumetric cloud backend is retired');
+const { setBackend, listBackends } = await import('../../src/app/backends.js');
 const { SKY_U } = await import('../../src/sky.js');
 const { cloudsActive } = await import('../../src/clouds.js');
-setBackend('clouds', 'fbm2d');
-check('cloudsActive()=false', cloudsActive() === false);
-clearFrameErrors();
-const cldBefore = gl.drawsOf('uMaxSpan').length + gl.drawsOf('tCurrent').length;
-frames(20);
-const cldAfter = gl.drawsOf('uMaxSpan').length + gl.drawsOf('tCurrent').length;
-check('no cloud passes while fbm2d', cldAfter === cldBefore, `before=${cldBefore} after=${cldAfter}`);
-check('uCloudMode=0 in sky uniforms', SKY_U.uCloudMode.value === 0, 'got ' + SKY_U.uCloudMode.value);
-check('fbm2d frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
+const { B: BACKENDS, Q, QUALITY_PRESETS } = await import('../../src/config.js');
+check('raymarch is the only exposed cloud implementation',
+      JSON.stringify(listBackends('clouds').map(x => x[0])) === JSON.stringify(['raymarch']));
+check('switch to legacy fbm2d is rejected', setBackend('clouds', 'fbm2d') === false);
+check('volume remains active after rejected downgrade',
+      cloudsActive() === true && BACKENDS.clouds === 'raymarch');
+check('all quality presets retain a positive volumetric sample budget',
+      Object.values(QUALITY_PRESETS).every(p => p.Q.cloudSteps >= 24));
+const { autoQualityTick } = await import('../../src/app/autoQuality.js');
+const savedAuto = Q.auto, savedScale = Q.scale;
+Q.auto = true; Q.scale = 0.4; autoQualityTick(1);
+check('auto quality cannot replace volumetric clouds at its scale floor',
+      BACKENDS.clouds === 'raymarch' && cloudsActive());
+Q.auto = savedAuto; Q.scale = savedScale;
 
-console.log('── D: clouds → raymarch');
-const resBefore = gl.drawsOf('tCurrent').length;
-setBackend('clouds', 'raymarch');
-check('cloudsActive()=true', cloudsActive() === true);
+console.log('── D: every quality mode keeps volumetric clouds');
 clearFrameErrors();
+const resBefore = gl.drawsOf('tCurrent').length;
 frames(30);
-check('cloud passes resumed', gl.drawsOf('tCurrent').length > resBefore,
+check('cloud passes remain live', gl.drawsOf('tCurrent').length > resBefore,
   `res ${resBefore} → ${gl.drawsOf('tCurrent').length}`);
 check('uCloudMode=1 in sky uniforms', SKY_U.uCloudMode.value === 1, 'got ' + SKY_U.uCloudMode.value);
 check('raymarch frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));

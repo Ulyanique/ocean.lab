@@ -1,13 +1,14 @@
 /* ══════════════════════════════════════════════════════════════════════
    CLOUDS — switchable component "clouds" (registry: app/backends.js)
    ─────────────────────────────────────────────────────────────────────
-   fbm2d    — the original procedural 2-D fbm deck (shaders/sky/clouds.js),
-              zero cost, always available as a fallback.
    raymarch — volumetric clouds in a horizontally infinite atmospheric
-              layer.  The old camera-following ±6 km box exposed its four
-              side walls as a square in the sky; only the physical base/top
-              planes remain now.  The volume is rendered at half resolution
-              into HDR scatter + transmittance and temporally resolved.
+              layer in every quality preset.  The old procedural 2-D fallback
+              is deliberately no longer selectable: it broke lighting and
+              made low-quality mode visibly non-photorealistic.  The former
+              camera-following ±6 km box exposed its four side walls as a
+              square in the sky; only the physical base/top planes remain.
+              The volume is rendered at half resolution into HDR scatter +
+              transmittance and temporally resolved.
 
    Lighting (all in-shader):
      • 5-tap exponential light march toward the sun — self-shadowing,
@@ -213,12 +214,9 @@ export function renderClouds(t){
 
 /* ── registry entry ─────────────────────────────────────────────────── */
 defineComponent('clouds', {
-  fbm2d:    { label: 'Процедурные (2D fbm)' },
   raymarch: { label: 'Объёмные (raymarch)' }
-}, id => {
-  if (id === 'raymarch'){
-    ensure();                            // allocate the buffers on first use
-    histValid = false;
-    shadowValid = false;
-  }
+}, () => {
+  ensure();                              // allocate the buffers on first use
+  histValid = false;
+  shadowValid = false;
 });

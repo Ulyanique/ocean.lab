@@ -29,6 +29,7 @@ export function loadSettings(){
        and 1.5× pixel cost that this revision replaces. */
     if ((s.rev || 0) < SETTINGS_REV){
       if (!s.B || s.B.tonemap === 'aces') B.tonemap = 'neutral';
+      B.clouds = 'raymarch';              // retire the non-volumetric fallback
       P.exposure = Math.min(P.exposure, 0.95);
       P.bloom = Math.min(P.bloom, 0.24);
       Q.scale = Math.min(Q.scale, 1.0);
