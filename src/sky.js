@@ -2,7 +2,7 @@
    SUN / SKY — Preetham analytic model, CPU-side derived uniforms + dome
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { P, F, ASTRO, SUN_POWER_REF, REPRO_MODE } from './config.js';
+import { P, F, ASTRO, SUN_POWER_REF, CLOUD_SLAB, REPRO_MODE } from './config.js';
 import { astroNow, starMatrix, planetPositions, astroDate } from './astro.js';
 import { buildStarLUT } from './stars.js';
 import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
@@ -18,6 +18,11 @@ export const SUN = {
      in-scatter, so sun position and the «Сила солнца» slider move all
      components in lockstep. */
   E0: 1,
+  /* Spectral source terms retained separately from the active directional
+     light. `solarColor` drives the photosphere; `cloudColor` is direct
+     sunlight after the slightly shorter path to the cloud layer. */
+  solarColor: new THREE.Vector3(1, 1, 1),
+  cloudColor: new THREE.Vector3(1, 1, 1),
   /* night state */
   night: 0,                                  // 0 day … 1 deep night
   moonDir: new THREE.Vector3(0, 1, 0),
@@ -27,6 +32,10 @@ export const SUN = {
 const MIE_K = [0.686, 0.678, 0.666];
 const MIE_CONST = 1.8399918514433978e14;
 const SIMPLE_RAYLEIGH = [0.0005 / 94, 0.0005 / 40, 0.0005 / 18];
+/* Remaining exponential atmospheric columns above the cloud density centre. */
+const CLOUD_MEAN_Y = CLOUD_SLAB.base + CLOUD_SLAB.height*0.5;
+const CLOUD_RAYLEIGH_COLUMN = 8.4e3 * Math.exp(-CLOUD_MEAN_Y/8.4e3);
+const CLOUD_MIE_COLUMN = 1.25e3 * Math.exp(-CLOUD_MEAN_Y/1.25e3);
 
 export function updateSun(){
   /* real ephemeris drives the sliders when ASTRO is on */
@@ -59,6 +68,16 @@ export function updateSun(){
   const t = Math.min(1, Math.max(0, (SUN.dir.y + 0.010) / 0.045));
   const vis = t * t * (3 - 2 * t);
   SUN.color.set(fx[0], fx[1], fx[2]).multiplyScalar(P.sunPower * vis);
+  /* Relative source radiance for the geometric disc. Horizon clipping is
+     applied per fragment, so visibility is deliberately not baked in here. */
+  SUN.solarColor.set(fx[0], fx[1], fx[2]).multiplyScalar(P.sunPower / SUN_POWER_REF);
+  /* Evaluate the remaining Rayleigh (8.4 km scale height) and aerosol
+     (1.25 km) columns above the cloud centre separately. This preserves
+     wavelength-aware sunset reddening without extinction work in the march. */
+  const cfx = bR.map((b, i) => Math.exp(-(b*CLOUD_RAYLEIGH_COLUMN
+                                        + bM[i]*CLOUD_MIE_COLUMN)*inv));
+  SUN.cloudColor.set(cfx[0], cfx[1], cfx[2])
+                .multiplyScalar(P.sunPower * vis / SUN_POWER_REF);
   SUN.E0 = (P.sunPower * vis) / SUN_POWER_REF;   // unified E0 (1.0 at default)
 
   /* ── night factor: fades in as the sun sinks through twilight ─────── */
@@ -100,14 +119,48 @@ export function updateSun(){
 updateSun();
 
 const _starLUT = buildStarLUT();
+
+/* Compact measured lunar surface maps.  At the physical 0.533° apparent
+   diameter, 1024×512 is comfortably beyond screen resolution even at 8K.
+   Mipmaps suppress shimmer; the elevation map remains linear data. */
+const _moonTexel = new THREE.Vector2(1/1024, 1/512);
+const _moonColorUrl = new URL('./assets/moon/lroc_color_1k.jpg', import.meta.url).href;
+const _moonHeightUrl = new URL('./assets/moon/lola_elevation_1k.jpg', import.meta.url).href;
+function moonTexture(url, color, onLoad){
+  /* The Node render harness has no image element; a neutral texel keeps its
+     module graph headless while real browsers load the measured maps. */
+  const canLoadImage = typeof globalThis.document?.createElementNS === 'function';
+  const tex = canLoadImage
+    ? new THREE.TextureLoader().load(url, loaded => {
+        const image = loaded.image;
+        if (onLoad && image?.width && image?.height) onLoad(image.width, image.height);
+      })
+    : new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1,
+                            THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = canLoadImage ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = canLoadImage;
+  if (!canLoadImage) tex.needsUpdate = true;
+  if (color) tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const _moonColorMap = moonTexture(_moonColorUrl, true);
+const _moonHeightMap = moonTexture(_moonHeightUrl, false,
+  (w, h) => _moonTexel.set(1/w, 1/h));
+
 export const SKY_U = {
-  uSunDir:{ value: SUN.dir }, uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
+  uSunDir:{ value: SUN.dir }, uSolarColor:{ value: SUN.solarColor },
+  uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
   uSunE:{ value: SUN.E }, uE0:{ value: SUN.E0 }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
   uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
   /* volumetric cloud backend (clouds.js) — values driven per frame there */
   uCloudMode:{ value: 0 }, uCloudRef:{ value: 1.0 }, uClHalfXZ:{ value: 6000 },
   uClouds:{ value: null }, uClShadow:{ value: null },
   uMoonDir:{ value: SUN.moonDir }, uNight:{ value: 0 }, uMoonPhase:{ value: 1 },
+  uMoonColorMap:{ value: _moonColorMap }, uMoonHeightMap:{ value: _moonHeightMap },
+  uMoonTexel:{ value: _moonTexel },
   uStarRot:{ value: new THREE.Matrix3() }, uSunTrue:{ value: SUN.trueDir },
   uStarIdx:{ value: _starLUT.idxTex }, uStarList:{ value: _starLUT.listTex },
   uPlanets:{ value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },

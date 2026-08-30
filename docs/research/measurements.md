@@ -57,6 +57,44 @@ The 320×180/frame-12 eight-scene smoke sweep also completed without browser,
 shader or capture errors. Those early-warm-up values are diagnostic only and
 must not be used as golden calibration numbers.
 
+### Celestial and sunset-cloud pass
+
+Canonical `sun-gaze`, `golden-hour` and `night` captures were repeated at
+640×360, frame 48, seed 1337 on portable Chromium/SwiftShader after separating
+the photosphere from atmospheric scatter and adding measured lunar maps:
+
+| Scene | Median LDR Y | Display-ceiling pixels | Max HDR Y |
+|---|---:|---:|---:|
+| sun-gaze | 0.236 | 0% | 34.010 |
+| golden-hour | 0.206 | 0% | 10.399 |
+| night | 0.055 | 0% | 1.212 |
+
+The low daylight medians are expected in these two deliberately source-centred
+views: gaze adaptation protects highlights while leaving the geometric source
+resolved. At physical size, the mean LDR luminance of the central solar core
+is 0.886 in `sun-gaze` versus 0.581 in the surrounding 0.8–2.7° annulus. In
+`golden-hour` through partial cloud it is 0.657 versus 0.468. Thus the disc
+remains separated after TAA, bloom, adaptation and Neutral tone mapping rather
+than becoming the previous many-degree plateau.
+
+For cloudy upper-sky pixels in `golden-hour`, mean pre-composite cloud scatter
+is RGB=(0.466, 0.321, 0.260): R/G=1.45 and R/B=1.79. This checks that the
+long-path solar spectrum survives single and multiple cloud scattering instead
+of returning to neutral white. Cloud coverage remains 39.3%; this is not a
+clear-sky workaround.
+
+The Moon remains physically sized in the canonical view. A validation-only
+5° camera crop (same shader and source size) resolved LROC/LOLA surface
+contrast with disc luminance coefficient of variation 0.16 and range
+0.517–0.984. A half-phase crop produced the spherical terminator and a
+lit/unlit hemisphere ratio of 11.4. Generic low cloud cover no longer creates
+the former synthetic 22° dark circular patch.
+
+The added detail does not add a full-frame texture path: LROC/LOLA accesses are
+inside the lunar-disc branch. The atmospheric hot path also removed two vector
+`pow` operations, and removal of the false 22° halo eliminates a per-pixel
+`acos`, exponentials and ring shaping at night.
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.

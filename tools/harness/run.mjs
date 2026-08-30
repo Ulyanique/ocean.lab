@@ -365,6 +365,10 @@ console.log('── N: sky/cloud continuity + physical overcast');
         sf.includes('(vUv.x*2.0 - 1.0)*uHalfXZ') && !sf.includes('tP = -ro.y/rd.y'));
   check('dome samples clouds with exact fragment coordinates',
         skyMat.fragmentShader.includes('gl_FragCoord.xy/max(uViewport'));
+  check('closed overcast has no direct single-scattered solar event',
+        vf.includes('single*(1.0 - uOvercast)'));
+  check('cloud ambient grades warm horizon light into cool zenith light',
+        vf.includes('ambTint = mix(uHazeColor, uFogColor'));
   P.cloudCover = 1.0;
   clearFrameErrors(); frames(3);
   check('100% cover closes the volumetric stratus layer',
@@ -381,6 +385,17 @@ console.log('── O: calibrated celestial sources + gaze adaptation');
   const { eyeAdaptation, eyeAdaptationState } = await import('../../src/app/uniformSync.js');
   const fs = skyMat.fragmentShader;
   check('moon has real 0.2666° angular radius', fs.includes('MOON_COS = 0.99998918'));
+  check('moon uses measured LROC albedo and LOLA relief',
+        fs.includes('texture(uMoonColorMap, muv)') && fs.includes('texture(uMoonHeightMap'));
+  check('moon phase uses a rough-regolith Lommel-Seeliger response',
+        fs.includes('float lommel =') && fs.includes('phaseCos = clamp(2.0*uMoonPhase'));
+  check('solar photosphere and atmospheric aureole have separate HDR budgets',
+        fs.includes('uSolarColor*(64.0*sunLimb') && fs.includes('res += solarDisc(dir, ct)'));
+  check('sky removed non-linear low-sun energy boosts',
+        !fs.includes('pow(E*((bR+bM)/tot)*(1.0 - Fex), vec3(1.5))')
+        && !fs.includes('pow(E*((bR+bM)/tot)*Fex, vec3(0.5))'));
+  check('generic cloud cover no longer synthesizes a full-frame lunar halo',
+        !fs.includes('float ang = degrees(acos(clamp(mc'));
   check('catalog stars no longer use the ×40 HDR impulse',
         fs.includes('s0.w*0.18') && !fs.includes('s0.w*40.0'));
   P.sunElev = 17; P.cloudCover = 0; P.eyeAdapt = true;

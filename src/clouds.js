@@ -70,6 +70,7 @@ const RESOLVE_FS = `${GL_HEAD}${GL_CLOUD_RESOLVE}`;
 let rtCur = null, rtA = null, rtB = null, rtShadow = null;   // A = output/history
 let frame = 0, histValid = false, shadowValid = false;
 const _prevVP = new THREE.Matrix4().identity();
+const _cloudLightColor = new THREE.Vector3();
 
 const volPass = makePass(VOL_FS, {
   uInvProj:{ value: new THREE.Matrix4() }, uInvView:{ value: new THREE.Matrix4() },
@@ -158,18 +159,20 @@ export function renderClouds(t){
   ru.uMidY.value = S.base + S.height*0.5;
   ru.uBlend.value = histValid ? 0.88 : 0.0;
 
-  /* lighting state: SUN.color/dir are already crossfaded to the moon at
-     night, so the SAME formula gives a faint silver moonlit deck for free */
-  const sunLum = 0.2126*SUN.color.x + 0.7152*SUN.color.y + 0.0722*SUN.color.z;
+  /* Wavelength-aware beam radiance, evaluated once on the CPU.  The old
+     luminance normalisation made a heavily extinguished sunset as energetic
+     as noon, blowing warm spectral ratios back to white.  cloudColor carries
+     Beer-law extinction to the layer; the night endpoint uses the active
+     moonlight colour without touching the volume shader's hot loop. */
   const el = Math.max(0, SUN.dir.y);
   u.uSunDir.value.copy(SUN.dir);
   su.uSunDir.value.copy(SUN.dir);
-  if (sunLum > 1e-6)
-    u.uSunColor.value.copy(SUN.color).divideScalar(sunLum);   // pure tint
-  /* sun strength from the unified E0 (sky.js); the crossfaded sunLum
-     stays as a floor so the moonlit deck keeps its faint silver glow */
-  u.uSunStrength.value = 3.0*Math.min(1, Math.max(SUN.E0*SUN_POWER_REF, sunLum)/0.5)
-                         *Math.min(1, el*1.8 + 0.25);
+  _cloudLightColor.copy(SUN.color).divideScalar(SUN_POWER_REF);
+  u.uSunColor.value.copy(SUN.cloudColor).lerp(_cloudLightColor, SUN.night);
+  /* Volume particles intercept beam radiance rather than horizontal-plane
+     irradiance, so no extra low-elevation cosine belongs here.  A modest
+     night multiplier compensates for display/scotopic compression only. */
+  u.uSunStrength.value = 3.0*(1.0 + 1.2*SUN.night);
   u.uFogColor.value.set((0.30 + 0.18*el)*(1 - 0.80*SUN.night),
                         (0.40 + 0.16*el)*(1 - 0.80*SUN.night),
                         (0.55 + 0.12*el)*(1 - 0.80*SUN.night));

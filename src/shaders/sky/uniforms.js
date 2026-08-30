@@ -1,6 +1,11 @@
 /* ── shared sky uniform declarations (GLSL) ──────────────────────────── */
 export const GL_SKY_UNIFORMS = `
 uniform vec3  uSunDir;
+/* Direct solar transmittance at the observer, including the sun-power
+   control but not per-fragment horizon clipping. Keeping it separate from
+   uSunDir lets the geometric disc retain its spectrum when the scene light
+   crossfades to the Moon at night. */
+uniform vec3  uSolarColor;
 uniform vec3  uBetaR;
 uniform vec3  uBetaM;
 uniform float uSunE;
@@ -22,6 +27,12 @@ uniform sampler2D uClShadow;   // top-down XZ sun-transmittance map (0..1)
 uniform vec3  uMoonDir;
 uniform float uNight;          // 0 day … 1 deep night (crossfade factor)
 uniform float uMoonPhase;      // 0 new … 1 full
+/* NASA LROC albedo + LOLA elevation. They are touched only by the tiny
+   lunar-disc branch, so realistic surface detail has effectively zero
+   full-frame texture cost. */
+uniform sampler2D uMoonColorMap;
+uniform sampler2D uMoonHeightMap;
+uniform vec2  uMoonTexel;
 uniform mat3  uStarRot;        // world (horizon) → celestial (equatorial) frame
 uniform vec3  uSunTrue;        // real sun direction (uSunDir crossfades to moon)
 uniform sampler2D uStarIdx;    // 128×64 cell grid: R = start, G = count

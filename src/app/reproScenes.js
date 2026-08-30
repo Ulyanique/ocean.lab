@@ -19,8 +19,11 @@ export const REPRO_SCENES = Object.freeze({
     F: { island: false, boat: false, buoys: false, birds: false }
   },
   'golden-hour': {
-    label: 'Low warm sun and back-lit wave crests',
-    time: 32,
+    label: 'Resolved low Sun, spectrally warm clouds and wave crests',
+    /* This deterministic cloud realization leaves a partially transmitting
+       gap across the photosphere, so one frame exercises disc, aureole,
+       cloud colour and water glitter together. */
+    time: 84,
     camera: { pos: [460, 11, 410], look: 'sun-horizon', fov: 52 },
     P: { windSpeed: 10.5, fetch: 230, swell: 0.7, choppiness: 1.3,
          swellHs: 1.1, swellPeriod: 11, sunElev: 5.5, sunAzim: 118,

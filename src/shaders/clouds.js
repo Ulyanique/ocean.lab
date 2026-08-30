@@ -153,10 +153,22 @@ void main(){
     float d = cdensFull(p, yl);
     if (d > 0.001){
       float tau = ctau(p, uSunDir);
-      float sunE = ph0*exp(-tau) + ph1*0.55*exp(-tau*0.40) + ph2*0.25*exp(-tau*0.15);
+      float single = ph0*exp(-tau);
+      float multiple = ph1*0.55*exp(-tau*0.40)
+                     + ph2*0.25*exp(-tau*0.15);
       float pw = 1.0 - 0.6*exp(-d*10.0);                     // Beer–Powder
-      vec3 amb = uFogColor*uAmbient*(0.35 + 0.65*yl);        // height-graded
-      vec3 lum = uSunColor*(uSunStrength*sunE*pw*(1.0 - 0.72*uOvercast)) + amb;
+      /* Low cloud bases see warm horizon radiance at sunset; tops see more
+         blue zenith skylight. This is ambient fill, not leaked direct sun. */
+      vec3 ambTint = mix(uHazeColor, uFogColor, smoothstep(0.12, 0.88, yl));
+      vec3 amb = ambTint*uAmbient*(0.35 + 0.65*yl);
+      /* The first event retains atmospheric spectral reddening. Successive
+         scattering mixes in diffuse horizon light but remains chromatic.
+         Closed overcast removes the direct event completely; only physically
+         diffuse/multiply-scattered skylight can illuminate its interior. */
+      vec3 multiTint = mix(uSunColor, uHazeColor, 0.28 + 0.24*sat(tau*0.08));
+      vec3 beam = uSunColor*(single*(1.0 - uOvercast))
+                + multiTint*(multiple*(1.0 - 0.55*uOvercast));
+      vec3 lum = beam*(uSunStrength*pw) + amb;
       float ai = 1.0 - exp(-d*stepLen);
       scat += trans*ai*lum;
       trans *= 1.0 - ai;
