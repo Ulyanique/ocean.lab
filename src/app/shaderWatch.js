@@ -30,6 +30,18 @@ export const shaderWatch = {
   /** called from the main loop, once per frame */
   tick(){ this.frame++; },
 
+  /** uncaught JS error / loop error → same red HUD strip (stage 'js').
+     A black canvas with a live UI is usually a per-frame exception that the
+     console-only default would hide; surfacing it on-screen makes it obvious. */
+  reportJS(msg){
+    this.count++;
+    const head = String(msg || 'unknown error').replace(/\s+/g, ' ').trim().slice(0, 160);
+    this.events.push({ n: this.count, frame: this.frame, stage: 'js', line: null, head, detail: String(msg || '') });
+    if (this.events.length > MAX_EVENTS) this.events.shift();
+    this.dismissed = false;
+    console.error('[js-error #' + this.count + ' @frame ' + this.frame + ']', msg);
+  },
+
   /** renderer.debug.onShaderError handler (three r180 signature) */
   onShaderError(gl, program, vs, fs){
     this.count++;
@@ -58,7 +70,8 @@ export const shaderWatch = {
   hudText(){
     if (this.dismissed || this.events.length === 0) return '';
     const e = this.events[this.events.length - 1];
-    let s = '⚠ шейдер #' + e.n + ' (' + e.stage +
+    const kind = e.stage === 'js' ? 'JS' : 'шейдер';
+    let s = '⚠ ' + kind + ' #' + e.n + ' (' + e.stage +
       (e.line ? ':' + e.line : '') + '): ' + e.head;
     if (this.events.length > 1) s += ' · всего ' + this.count;
     return s;

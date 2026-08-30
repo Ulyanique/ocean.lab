@@ -171,6 +171,12 @@ check('event collected', shaderWatch.events.length === 1 && shaderWatch.count ==
 check('HUD text shows the error', /ERROR: 0:12/.test(shaderWatch.hudText()), shaderWatch.hudText());
 shaderWatch.dismiss();
 check('dismiss clears HUD text', shaderWatch.hudText() === '');
+/* JS errors (e.g. a per-frame exception) surface in the same strip, labelled JS */
+shaderWatch.reportJS('ReferenceError: foo is not defined');
+check('JS error collected + HUD labelled JS',
+  shaderWatch.events.length === 2 && /JS #2/.test(shaderWatch.hudText()), shaderWatch.hudText());
+shaderWatch.dismiss();
+check('dismiss clears JS error too', shaderWatch.hudText() === '');
 
 console.log('── G: resize');
 const { T } = await import('../../src/app/targets.js');
@@ -298,22 +304,25 @@ frames(5);
 check('restored to 1.0, frames clean', Math.abs(uMon() - 1.0) < 1e-6 && frameErrors.length === 0,
   `uMon=${uMon().toFixed(3)} ${frameErrors[0] && String(frameErrors[0].message)}`);
 
-console.log('── M: WebGPU water backend (compute + CPU handoff)');
+console.log('── M: WebGPU water backend (lazy init + compute + handoff)');
 {
-  const { wgpuActive, webDisp, webDeriv } = await import('../../src/webgpu/fftWater.js');
+  const { wgpuActive, webDisp, webDeriv, initWater } = await import('../../src/webgpu/fftWater.js');
   const { B, LOG2N, CASC } = await import('../../src/config.js');
   const { waterDispTex, resRT } = await import('../../src/ocean/sim.js');
   const { oceanU } = await import('../../src/ocean/surface.js');
   const { sprayU } = await import('../../src/app/spray.js');
   const { setBackend } = await import('../../src/app/backends.js');
 
-  check('boot: WebGPU water backend initialised (mock)', wgpuActive() === true);
+  /* LAZY: the default fft path must NOT have created a WebGPU device */
+  check('no eager WebGPU device on the default fft path', wgpuActive() === false);
   check('default stays fft though WebGPU is present', B.water === 'fft' && waterDispTex(0) === resRT[0].textures[0]);
 
-  const d0 = fakeGPU.dev._dispatches;
   check('setBackend(water, webgpu) accepted', setBackend('water', 'webgpu') === true);
+  await initWater();   // mock device + buffers bootstrap; the hook re-points after
+  check('WebGPU backend active after switch', wgpuActive() === true);
   check('hook re-pointed surface uD0 → webDisp', oceanU.uD0.value === webDisp[0]);
   check('hook re-pointed spray uD0 → webDisp', sprayU.uD0.value === webDisp[0]);
+  const d0 = fakeGPU.dev._dispatches;
   clearFrameErrors();
   frames(6);
   check('webgpu frames clean (no JS errors)', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));

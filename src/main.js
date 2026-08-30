@@ -96,7 +96,15 @@ function wireWater(){
 defineComponent('water',
   { fft:   { label: 'WebGL2 FFT', hint: 'the reference 60-pass fragment pipeline' },
     webgpu:{ label: 'WebGPU compute', hint: 'WGSL compute IFFT + CPU handoff (no WebGPU → auto-fallback)' } },
-  id => { if (id === 'webgpu') initWater(); wireWater(); SIM.markDirty(); });
+  id => {
+    SIM.markDirty();
+    if (id === 'webgpu')
+      /* init is async: re-point the shared textures only once the device +
+         buffers are ready (wireWater with ok=false just keeps the fft RTs) */
+      initWater().then(ok => wireWater());
+    else
+      wireWater();
+  });
 wireWater();
 
 /* ── scenes ──────────────────────────────────────────────────────────── */
@@ -178,10 +186,14 @@ if (hadSaved){ SIM.markDirty(); syncSceneToggles(); scheduleTerrainRebuild(); }
 allocTargets();
 addEventListener('resize', allocTargets);
 if (window.visualViewport) visualViewport.addEventListener('resize', allocTargets);
-/* WebGPU water backend: bootstrap the device + resources in the background
-   so switching is instant. If the user already picked 'webgpu' (persisted)
-   and it wasn't ready at load, re-point the shared textures once it lands. */
-initWater().then(ok => { if (ok && B.water === 'webgpu'){ wireWater(); SIM.markDirty(); } });
+/* WebGPU water backend: bootstrap LAZILY — only if the user actually picked
+   'webgpu' (persisted). On the default 'fft' path we must NOT create a real
+   WebGPU device + compute pipelines at boot: on some GPU drivers a WebGPU
+   device created alongside an active WebGL2 context disturbs the WebGL2
+   context (loss → black canvas while the HTML UI stays alive). Switching to
+   'webgpu' in the UI triggers initWater() via the component hook below. */
+if (B.water === 'webgpu')
+  initWater().then(ok => { if (ok){ wireWater(); SIM.markDirty(); } });
 clearFoam();
 clearRipples();
 
@@ -189,8 +201,22 @@ clearRipples();
 let simTime = 0, last = performance.now();
 let waterY = 0, under = 0, ready = false, simAccum = 0, probeCounter = 0, wetLens = 0;
 
+/* surface a per-frame exception in the HUD (throttled) instead of letting it
+   silently skip the composite → black canvas with a live UI and no clue. */
+let _lastLoopErr = '', _lastLoopErrAt = 0;
+function loopErr(e){
+  const msg = (e && e.message) ? e.message : String(e);
+  const now = performance.now();
+  if (msg !== _lastLoopErr || now - _lastLoopErrAt > 2000){
+    _lastLoopErr = msg; _lastLoopErrAt = now;
+    const at = e && e.stack ? (e.stack.split('\n')[1] || '').trim() : '';
+    shaderWatch.reportJS(msg + (at ? '  @ ' + at : ''));
+  }
+}
+
 function loop(now){
   requestAnimationFrame(loop);
+  try {
   shaderWatch.tick();
   const dt = Math.min(0.05, Math.max(0.0005, (now - last) / 1000));
   last = now;
@@ -377,12 +403,16 @@ function loop(now){
   });
 
   if (!ready){ ready = true; bootDone(); }
+  } catch (e){ loopErr(e); }
 }
 
 step('compiling shaders…');
 requestAnimationFrame(loop);
 
+/* Surface EVERY uncaught error (not just pre-first-frame) in the #sherr HUD
+   strip, so a black canvas with a live UI is never a silent mystery. */
 addEventListener('error', e => {
+  shaderWatch.reportJS(e.message || (e.error && e.error.message) || String(e));
   if (!ready){
     const errBox = document.getElementById('err');
     if (errBox){
@@ -390,4 +420,7 @@ addEventListener('error', e => {
       errBox.innerHTML = 'Startup failed:<br><code style="color:#ffb">' + (e.message || e) + '</code>';
     }
   }
+});
+addEventListener('unhandledrejection', e => {
+  shaderWatch.reportJS('unhandled promise: ' + ((e.reason && e.reason.message) || e.reason));
 });
