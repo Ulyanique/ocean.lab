@@ -11,8 +11,11 @@
 
 /* fibonacci-hemisphere samples around +Y with cosθ weights (Σw = 1),
    generated at import time — enough taps for a smooth sky (the variance
-   comes from the cloud deck, which the prefilter averages anyway) */
-function iblTable(n = 32){
+   comes from the cloud deck, which the prefilter averages anyway).
+   Emitted as UNROLLED tap lines: GLSL ES 3.00 (WebGL2) has no array
+   initializers in any scope, so a const vec4[32] lookup table would not
+   compile — the directions/weights are folded straight into the code. */
+function iblIrradTaps(n = 32){
   const GA = Math.PI * (3 - Math.sqrt(5));
   const rows = [];
   let wsum = 0;
@@ -23,8 +26,9 @@ function iblTable(n = 32){
     rows.push([ r * Math.cos(ph), r * Math.sin(ph), z, z ]);
     wsum += z;
   }
+  const f = (v) => (v < 0 ? `(${v.toFixed(6)})` : v.toFixed(6));
   return rows.map(([x, y, z, w]) =>
-    `vec4(${x.toFixed(6)}, ${y.toFixed(6)}, ${z.toFixed(6)}, ${(w / wsum).toFixed(6)})`).join(',\n       ');
+    `acc += texture(uIblRaw, t*${f(x)} + b*${f(y)} + N*${f(z)}).rgb * ${(w / wsum).toFixed(6)};`).join('\n  ');
 }
 
 export const GL_IBL_FACE_DIRS = `
@@ -79,22 +83,17 @@ export const GL_IBL_IRRAD = `
 in vec2 vUv;
 uniform int   uFace;
 uniform samplerCube uIblRaw;
-const vec4 IBL_H[32] = {
-       ${iblTable(32)}
-};
 ${GL_IBL_FACE_DIRS}
 layout(location=0) out vec4 oC;
 void main(){
   /* diffuse irradiance E(N) = ∫ max(N·L,0) L(L) dω via a cosine-
-     weighted hemisphere around the texel direction N */
+     weighted hemisphere around the texel direction N — 32 fibonacci
+     taps, unrolled (GLSL ES 3.00 has no array initializers) */
   vec3 N = iblFaceDir(uFace, vUv);
   vec3 t = normalize(cross(abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), N));
   vec3 b = cross(N, t);
   vec3 acc = vec3(0.0);
-  for (int i = 0; i < 32; i++){
-    vec4 s = IBL_H[i];
-    acc += texture(uIblRaw, t*s.x + b*s.y + N*s.z).rgb * s.w;
-  }
+  ${iblIrradTaps(32)}
   oC = vec4(acc, 1.0);
 }`;
 

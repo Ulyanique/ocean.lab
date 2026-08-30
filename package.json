@@ -32,6 +32,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",
-    "@shaderfrog/glsl-parser": "^7.0.1"
+    "@shaderfrog/glsl-parser": "^7.0.1",
+    "@sparticuz/chromium": "^149.0.0"
   }
 }

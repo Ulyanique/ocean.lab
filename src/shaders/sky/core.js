@@ -113,8 +113,9 @@ vec3 skyAmbientC(vec3 dir, float cloudOn){
   vec3 bR = uBetaR * rayleighPhase(ct*0.5 + 0.5);
   vec3 bM = uBetaM * hgPhase(ct, uMieG);
   vec3 tot = max(uBetaR + uBetaM, vec3(1e-9));
-  /* in-scatter ∝ direct solar irradiance → scale by the unified E0 */
-  vec3 E = uE0*uSunE;
+  /* in-scatter ∝ direct solar irradiance → scale by the unified E0
+     (uE0, uSunE are scalar factors — the product is a float scale) */
+  float E = uE0*uSunE;
   vec3 Lin = pow(E*((bR+bM)/tot)*(1.0 - Fex), vec3(1.5));
   Lin *= mix(vec3(1.0),
              pow(E*((bR+bM)/tot)*Fex, vec3(0.5)),

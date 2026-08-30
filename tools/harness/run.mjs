@@ -270,7 +270,12 @@ check('terrain wired to irradiance cube', terrainMat.uniforms.uIrrad.value === i
 check('boat FS uses the cube + gain', boatMat.fragmentShader.includes('texture(uIrrad, N)') &&
       boatMat.fragmentShader.includes('uIrradK'));
 const { skyPass, irradPass } = await import('../../src/app/ibl.js');
-check('irradiance pass integrates 32 taps', irradPass.mat.fragmentShader.split('IBL_H[i]').length === 2);
+/* taps are unrolled: GLSL ES 3.00 (WebGL2) has no array initializers in
+   any scope, so the 32-direction lookup table is folded into the code */
+const irradFS = irradPass.mat.fragmentShader;
+const irradTaps = (irradFS.match(/acc \+= texture\(uIblRaw, t\*/g) || []).length;
+check('irradiance pass integrates 32 taps (unrolled, no array init)',
+      irradTaps === 32 && !irradFS.includes('IBL_H'));
 clearFrameErrors();
 frames(5);
 check('IBL frames clean (18 cube draws/frame)', frameErrors.length === 0,
