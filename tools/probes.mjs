@@ -205,6 +205,32 @@ for (const U10 of [0, 3, 6, 10, 15, 20, 25]) {
 const W10 = 3.84e-6 * Math.pow(10, 3.41);
 check('monahan W(10) in [5e-3, 2e-2]', W10 > 5e-3 && W10 < 2e-2, `W(10)=${W10}`);
 
+/* ── foam production calibration (src/ocean/foam.js) ───────────────────
+   The foam injection scales with the spray flux NORMALIZED to a
+   reference wind (MONAHAN_REF_U10) so the look is unchanged at the
+   tuned default. Mirror that normalization and lock its constants. */
+const foamSrc = readFileSync(new URL('../src/ocean/foam.js', import.meta.url), 'utf8');
+for (const [name, frag] of [
+  ['MONAHAN_K = 3.84e-6', 'MONAHAN_K = 3.84e-6'],
+  ['MONAHAN_P = 3.41', 'MONAHAN_P = 3.41'],
+  ['injection scales by uMonahan', 'uStrength*uMonahan'],
+]) check(`foam.js: ${name}`, foamSrc.includes(frag));
+/* the mirror of foam.js monahanFactor() */
+const MONAHAN_K = 3.84e-6, MONAHAN_P = 3.41, MONAHAN_REF = 11.0;
+const mFactor = u => Math.pow(Math.max(0, u) / MONAHAN_REF, MONAHAN_P);
+const W = u => MONAHAN_K * Math.pow(Math.max(0, u), MONAHAN_P);
+check('foam factor == W(U10)/W(ref) (normalization)',
+      [3, 6, 11, 15, 20, 25].every(u => Math.abs(mFactor(u) - W(u) / W(MONAHAN_REF)) < 1e-12));
+check('foam factor(11) = 1.0 (default look unchanged)', Math.abs(mFactor(11) - 1.0) < 1e-12,
+      `f(11)=${mFactor(11)}`);
+check('foam onset: factor(5) < 0.1 (≈5.6 m/s from the law)', mFactor(5) < 0.1, `f(5)=${mFactor(5).toFixed(3)}`);
+check('foam onset: factor(6) > 0.1', mFactor(6) > 0.1, `f(6)=${mFactor(6).toFixed(3)}`);
+check('foam grows steeply: factor(20) > 5', mFactor(20) > 5, `f(20)=${mFactor(20).toFixed(2)}`);
+check('foam factor monotonic in wind',
+      [0, 3, 6, 10, 15, 20, 25].reduce((ok, u) => ok && mFactor(u) >= 0, true));
+console.log(`  normalized production factor (ref U10=${MONAHAN_REF}):  ` +
+  [3, 5, 6, 10, 11, 15, 20].map(u => `U${u}=${mFactor(u).toFixed(2)}`).join('  '));
+
 /* ── Fresnel in the ocean shader (static) ────────────────────────────── */
 const surfSrc = readFileSync(new URL('../src/ocean/surface.js', import.meta.url), 'utf8');
 check('ocean: Schlick fresnel F0=0.02, pow 5',

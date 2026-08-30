@@ -208,5 +208,33 @@ frames(5);
 check('IBL frames clean (18 cube draws/frame)', frameErrors.length === 0,
   frameErrors[0] && String(frameErrors[0].message));
 
+console.log('── L: foam production calibrated to Monahan spray law');
+const {
+  foamPass, monahanFactor, MONAHAN_REF_U10, MONAHAN_P,
+} = await import('../../src/ocean/foam.js');
+const uMon = () => foamPass.u.uMonahan.value;
+/* normalization anchor: the reference wind maps to 1.0 (default look kept) */
+check('monahanFactor(ref U10=11) = 1.0', Math.abs(monahanFactor(MONAHAN_REF_U10) - 1.0) < 1e-12,
+  `f(11)=${monahanFactor(MONAHAN_REF_U10)}`);
+check('exponent matches the law (3.41)', MONAHAN_P === 3.41);
+check('production follows W(U10)/W(ref): f(20)≈7.68',
+  Math.abs(monahanFactor(20) - Math.pow(20 / MONAHAN_REF_U10, 3.41)) < 1e-9 &&
+  Math.abs(monahanFactor(20) - 7.681) < 0.02, `f(20)=${monahanFactor(20).toFixed(3)}`);
+check('onset gate: f(5) < 0.1, f(6) > 0.1',
+  monahanFactor(5) < 0.1 && monahanFactor(6) > 0.1,
+  `f(5)=${monahanFactor(5).toFixed(3)} f(6)=${monahanFactor(6).toFixed(3)}`);
+/* live uniform tracks the wind through the sim (stepFoam) */
+check('live uMonahan ≈ 1.0 at default U10=11', Math.abs(uMon() - 1.0) < 1e-6, 'uMon=' + uMon());
+P.windSpeed = 20.0; frames(12);
+check('uMonahan rises with wind (U10=20 → ≈7.68)',
+  Math.abs(uMon() - monahanFactor(20)) < 1e-6, `uMon=${uMon().toFixed(3)}`);
+P.windSpeed = 5.0; frames(12);
+check('uMonahan near-off in light wind (U10=5 → <0.1)', uMon() < 0.1, `uMon=${uMon().toFixed(3)}`);
+P.windSpeed = 11.0;
+clearFrameErrors();
+frames(5);
+check('restored to 1.0, frames clean', Math.abs(uMon() - 1.0) < 1e-6 && frameErrors.length === 0,
+  `uMon=${uMon().toFixed(3)} ${frameErrors[0] && String(frameErrors[0].message)}`);
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);
