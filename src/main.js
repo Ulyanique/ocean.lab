@@ -43,6 +43,7 @@ import { renderZenith, zenithRT } from './app/zenith.js';
 import { renderRays } from './app/rays.js';
 import { renderBloom } from './app/bloom.js';
 import { hudTick } from './app/hud.js';
+import { shaderWatch } from './app/shaderWatch.js';
 import { autoQualityTick } from './app/autoQuality.js';
 import { gpuFrameBegin, gpuFrameEnd } from './app/gpuTimer.js';
 import { loadSettings, scheduleSave, resetSettings } from './app/persist.js';
@@ -156,6 +157,7 @@ let waterY = 0, under = 0, ready = false, simAccum = 0, probeCounter = 0, wetLen
 
 function loop(now){
   requestAnimationFrame(loop);
+  shaderWatch.tick();
   const dt = Math.min(0.05, Math.max(0.0005, (now - last) / 1000));
   last = now;
   const running = F.waves && !ctl.paused;

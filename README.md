@@ -170,3 +170,26 @@ src/
 
 Пресеты сцены: Tropical calm · Golden hour · Open storm · Glass morning ·
 Monsoon rain (вкл. дождь + радугу при солнце).
+
+## Инструменты разработки (CI)
+
+Четыре слоя проверки, все на чистом Node (кроме smoke) и все в GitHub Actions:
+
+- **`npm run lint:glsl`** — `tools/glsl-check.mjs`. Стилистика + семантика
+  (`@shaderfrog/glsl-parser`): синтаксис каждого GLSL-модуля и проверка
+  *составленных* юнитов (недекларированные uniform/функции, дубли).
+- **`npm run probes`** — `tools/probes.mjs`. Физические зонды: Hs и Tp
+  зеркального спектра (та же формула, что в GLSL) против независимого
+  1-D-ω-интеграла и теории (Pierson–Moskowitz, JONSWAP), таблица
+  Monahan-а для пены, статика Френеля.
+- **`npm run harness`** — `tools/harness/run.mjs`. Запускает **настоящее
+  приложение** headlessly под Node (фейковый DOM + фейковый WebGL2):
+  загрузка, фреймы, переключение бэкендов облаков/тонемэпа, watchdog
+  ошибок шейдеров, ресайз, NaN-контроль.
+- **`npm run smoke`** — `tools/smoke.spec.mjs` (Playwright, CI only).
+  Реальный браузер на SwiftShader: загрузка прод-сборки, кадры, отсутствие
+  ошибок шейдеров в консоли, скриншот.
+
+`npm test` = lint:glsl + probes + harness. Watchdog ошибок компиляции
+шейдеров показывает GLSL-логи в HUD (`#sherr`) вместо молчаливого чёрного
+экрана.

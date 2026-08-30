@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+/* ══════════════════════════════════════════════════════════════════════
+   HARNESS RUN — boots the REAL app headlessly under node (fake DOM +
+   fake WebGL2) and runs behavioural scenarios. No GPU, no browser.
+   ─────────────────────────────────────────────────────────────────────
+   Scenarios:
+     A  boot: default config (clouds=raymarch), 60 frames, no errors,
+        HUD alive, enough draw calls for the full pass chain
+     B  cloud passes active: vol/shadow/resolve programs actually drew
+     C  switch clouds→fbm2d: cloud passes stop, uCloudMode=0
+     D  switch clouds→raymarch: passes resume, uCloudMode=1
+     E  switch tonemap→agx: composite shader changes, no errors
+     F  shader-error watchdog: onShaderError → event + HUD text
+     G  resize: window resize event → target realloc, no errors
+     H  no NaN: key JS-side uniforms still finite after everything
+
+   Usage:  node tools/harness/run.mjs
+   ══════════════════════════════════════════════════════════════════════ */
+import { makeGL } from './gl2.js';
+import { installGlobals, W, H } from './dom.js';
+
+const gl = makeGL({ width: W, height: H });
+const env = installGlobals(gl);
+
+let failures = 0, checks = 0;
+function check(name, ok, detail = ''){
+  checks++;
+  if (ok) console.log(`  ok  ${name}`);
+  else { failures++; console.error(`  ✗ ${name}${detail ? ' — ' + detail : ''}`); }
+}
+
+/* wrap frame pump in an error trap — any JS exception during a frame
+   is a harness failure (the browser would show a broken app) */
+const rawPump = env.win.__pumpFrame;
+let frameErrors = [];
+env.win.__pumpFrame = dtMs => {
+  try { rawPump(dtMs); }
+  catch (e) { frameErrors.push(e); }
+};
+const frames = (n, dtMs = 16.67) => { for (let i = 0; i < n; i++) env.win.__pumpFrame(dtMs); };
+const clearFrameErrors = () => { frameErrors = []; };
+
+console.log('── A: boot (defaults: clouds=raymarch)');
+let importErr = null;
+try { await import('../../src/main.js'); } catch (e) { importErr = e; }
+check('app modules import cleanly', !importErr, importErr && String(importErr.stack).split('\n').slice(0, 3).join(' | '));
+frames(60);
+check('60 frames, no JS errors', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].stack).split('\n').slice(0, 4).join(' | '));
+check('draw calls happen', gl.draws.length > 200, 'draws=' + gl.draws.length);
+const fpsTxt = env.byId['fps'].textContent;
+check('HUD fps populated', /\d/.test(fpsTxt), 'fps="' + fpsTxt + '"');
+check('boot overlay gone', env.byId['boot'].classList.contains('gone'));
+
+console.log('── B: cloud pass programs drew');
+const progs = [...gl.__programs.values()];
+const volP = progs.find(p => (p.fs || '').includes('uMaxSpan'));
+const shdP = progs.find(p => (p.fs || '').includes('uSunDir.y < 0.015'));
+const resP = progs.find(p => (p.fs || '').includes('tCurrent'));
+check('volume pass program compiled', !!volP);
+check('shadow pass program compiled', !!shdP);
+check('resolve pass program compiled', !!resP);
+clearFrameErrors();
+frames(5);
+check('volume pass drew', gl.drawsOf('uMaxSpan').length > 0);
+check('shadow pass drew', gl.drawsOf('uSunDir.y < 0.015').length > 0);
+check('resolve pass drew', gl.drawsOf('tCurrent').length > 0);
+
+console.log('── C: clouds → fbm2d');
+const { setBackend } = await import('../../src/app/backends.js');
+const { SKY_U } = await import('../../src/sky.js');
+const { cloudsActive } = await import('../../src/clouds.js');
+setBackend('clouds', 'fbm2d');
+check('cloudsActive()=false', cloudsActive() === false);
+clearFrameErrors();
+const cldBefore = gl.drawsOf('uMaxSpan').length + gl.drawsOf('tCurrent').length;
+frames(20);
+const cldAfter = gl.drawsOf('uMaxSpan').length + gl.drawsOf('tCurrent').length;
+check('no cloud passes while fbm2d', cldAfter === cldBefore, `before=${cldBefore} after=${cldAfter}`);
+check('uCloudMode=0 in sky uniforms', SKY_U.uCloudMode.value === 0, 'got ' + SKY_U.uCloudMode.value);
+check('fbm2d frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
+
+console.log('── D: clouds → raymarch');
+const resBefore = gl.drawsOf('tCurrent').length;
+setBackend('clouds', 'raymarch');
+check('cloudsActive()=true', cloudsActive() === true);
+clearFrameErrors();
+frames(30);
+check('cloud passes resumed', gl.drawsOf('tCurrent').length > resBefore,
+  `res ${resBefore} → ${gl.drawsOf('tCurrent').length}`);
+check('uCloudMode=1 in sky uniforms', SKY_U.uCloudMode.value === 1, 'got ' + SKY_U.uCloudMode.value);
+check('raymarch frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
+
+console.log('── E: tonemap → agx');
+const { finalPass } = await import('../../src/post.js');
+setBackend('tonemap', 'agx');
+check('composite shader has agx1()', (finalPass.mat.fragmentShader || '').includes('agx1'));
+clearFrameErrors();
+frames(10);
+check('agx frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
+
+console.log('── F: shader-error watchdog');
+const { shaderWatch } = await import('../../src/app/shaderWatch.js');
+const fakeInfo = {
+  getProgramInfoLog: () => '',
+  getShaderInfoLog: () => 'ERROR: 0:12: \'uNope\' : undeclared identifier',
+};
+shaderWatch.onShaderError(fakeInfo, {}, {}, {});
+check('event collected', shaderWatch.events.length === 1 && shaderWatch.count === 1);
+check('HUD text shows the error', /ERROR: 0:12/.test(shaderWatch.hudText()), shaderWatch.hudText());
+shaderWatch.dismiss();
+check('dismiss clears HUD text', shaderWatch.hudText() === '');
+
+console.log('── G: resize');
+const { T } = await import('../../src/app/targets.js');
+const rw0 = T.RW;
+env.win.visualViewport.width = 1280; env.win.visualViewport.height = 720;
+env.win.dispatch('resize');
+check('resize handled without errors', frameErrors.length === 0 && true, frameErrors[0] && String(frameErrors[0].message));
+check('targets realloced', T.RW !== rw0, `RW ${rw0} → ${T.RW}`);
+clearFrameErrors();
+frames(10);
+check('post-resize frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
+
+console.log('── H: no NaN in key uniforms');
+const finite = v => v === null || v === undefined ||
+  (typeof v === 'number' && Number.isFinite(v)) ||
+  (v && typeof v === 'object' && 'x' in v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z));
+const spot = [
+  ['SKY_U.uSunDir', SKY_U.uSunDir && SKY_U.uSunDir.value],
+  ['SKY_U.uCloudCover', SKY_U.uCloudCover && SKY_U.uCloudCover.value],
+  ['volPass uCoverage', (await import('../../src/clouds.js')).volPass.u.uCoverage.value],
+];
+let nanOk = true;
+for (const [n, v] of spot) if (!finite(v)) { nanOk = false; console.error('    NaN?', n, v); }
+check('key uniforms finite', nanOk);
+
+console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
+process.exit(failures ? 1 : 0);

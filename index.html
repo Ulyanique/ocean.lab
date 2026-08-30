@@ -73,6 +73,8 @@
     font-size:10px;line-height:1.5;opacity:.5;pointer-events:none;
     text-shadow:0 1px 3px rgba(0,0,0,.9)}
   #hud kbd{color:var(--txt)}
+  #sherr{color:#ff8f7d;cursor:pointer;pointer-events:auto;word-break:break-word;max-width:72vw}
+  #sherr::after{content:' ×';opacity:.6}
 
   body.ui-hidden #chips, body.ui-hidden #panel, body.ui-hidden #hud, body.ui-hidden #pads{display:none}
 
@@ -127,6 +129,7 @@
 
 <div id="hud">
   <div id="stat"></div>
+  <div id="sherr" hidden></div>
   <div><kbd>drag</kbd> обзор · <kbd>WASD</kbd> полёт · <kbd>Space/Ctrl</kbd> верх/низ · <kbd>Shift</kbd> ускорение · <kbd>колесо</kbd> скорость · <kbd>2×клик</kbd> всплеск · <kbd>O</kbd> орбита · <kbd>P</kbd> пауза · <kbd>H</kbd> скрыть UI</div>
 </div>
 
