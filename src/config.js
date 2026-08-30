@@ -141,6 +141,13 @@ export const P = {
   wire: false
 };
 
+/* Calibration point of the unified solar factor E0 (= P.sunPower × twilight
+   visibility, see sky.js): the sky in-scatter model was tuned for
+   sunPower = 2.6, so E0 is divided by this — at the shipped default the
+   scene is bit-identical to before, and the «Сила солнца» slider now
+   moves sky, water, clouds and shadows together. */
+export const SUN_POWER_REF = 2.6;
+
 export const PRESETS = {
   'Tropical calm': { windSpeed: 6.5, fetch: 120, swell: 0.85, choppiness: 1.05, amplitude: 1.0,
     swellHs: 0.6, swellPeriod: 13, sunElev: 52, sunAzim: 150, turbidity: 2.2, clarity: 1.6,

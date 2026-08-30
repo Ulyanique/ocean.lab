@@ -90,7 +90,7 @@ vec3 skySimpleBaseC(vec3 dir, float cloudOn){
   vec3 horizon = vec3(0.62, 0.71, 0.78), zenith = vec3(0.11, 0.26, 0.48);
   vec3 c = mix(horizon, zenith, pow(h, 0.55));
   float sunAmt = pow(sat(dot(dir, uSunDir)), 8.0);
-  c += vec3(1.0, 0.75, 0.45)*sunAmt*0.55;
+  c += vec3(1.0, 0.75, 0.45)*sunAmt*0.55*uE0;   // follows the unified E0
   c += vec3(40.0)*smoothstep(SUN_COS, SUN_COS + 0.00006, dot(dir, uSunDir))*sunDiscVis(dir);
   c *= (1.0 - uNight*0.96);      // gradient sky dims to near-black at night
   c = c*uSkyGain*sat(uSunDir.y*3.0 + 0.25);
@@ -113,9 +113,11 @@ vec3 skyAmbientC(vec3 dir, float cloudOn){
   vec3 bR = uBetaR * rayleighPhase(ct*0.5 + 0.5);
   vec3 bM = uBetaM * hgPhase(ct, uMieG);
   vec3 tot = max(uBetaR + uBetaM, vec3(1e-9));
-  vec3 Lin = pow(uSunE*((bR+bM)/tot)*(1.0 - Fex), vec3(1.5));
+  /* in-scatter ∝ direct solar irradiance → scale by the unified E0 */
+  vec3 E = uE0*uSunE;
+  vec3 Lin = pow(E*((bR+bM)/tot)*(1.0 - Fex), vec3(1.5));
   Lin *= mix(vec3(1.0),
-             pow(uSunE*((bR+bM)/tot)*Fex, vec3(0.5)),
+             pow(E*((bR+bM)/tot)*Fex, vec3(0.5)),
              sat(pow(1.0 - dot(up, uSunDir), 5.0)));
   vec3 L0 = 0.1*Fex;
   L0 += (uSunE*19000.0*Fex) * smoothstep(SUN_COS, SUN_COS + 0.000018, ct)*sunDiscVis(dir);

@@ -4,6 +4,10 @@ uniform vec3  uSunDir;
 uniform vec3  uBetaR;
 uniform vec3  uBetaM;
 uniform float uSunE;
+/* unified direct-sun factor (sky.js SUN.E0 = P.sunPower × twilight vis,
+   /SUN_POWER_REF): scales the in-scatter so «Сила солнца» and sunset move
+   sky, water tint, clouds and shadows in lockstep. 1.0 at default. */
+uniform float uE0;
 uniform float uMieG;
 uniform float uSkyGain;
 uniform float uSkySimple;      // 1 → cheap gradient sky (F.sky off)

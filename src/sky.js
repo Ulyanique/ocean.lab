@@ -2,7 +2,7 @@
    SUN / SKY — Preetham analytic model, CPU-side derived uniforms + dome
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { P, F, ASTRO } from './config.js';
+import { P, F, ASTRO, SUN_POWER_REF } from './config.js';
 import { astroNow, starMatrix, planetPositions, astroDate } from './astro.js';
 import { buildStarLUT } from './stars.js';
 import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
@@ -12,6 +12,12 @@ export const SUN = {
   betaR: new THREE.Vector3(),
   betaM: new THREE.Vector3(),
   E: 1000, color: new THREE.Vector3(1, 1, 1),
+  /* unified direct-sun factor E0 = P.sunPower × twilight visibility,
+     normalized by SUN_POWER_REF (see config.js). One scalar drives the
+     water tint (SUN.color), cloud sun strength and — via uE0 — the sky
+     in-scatter, so sun position and the «Сила солнца» slider move all
+     components in lockstep. */
+  E0: 1,
   /* night state */
   night: 0,                                  // 0 day … 1 deep night
   moonDir: new THREE.Vector3(0, 1, 0),
@@ -53,6 +59,7 @@ export function updateSun(){
   const t = Math.min(1, Math.max(0, (SUN.dir.y + 0.010) / 0.045));
   const vis = t * t * (3 - 2 * t);
   SUN.color.set(fx[0], fx[1], fx[2]).multiplyScalar(P.sunPower * vis);
+  SUN.E0 = (P.sunPower * vis) / SUN_POWER_REF;   // unified E0 (1.0 at default)
 
   /* ── night factor: fades in as the sun sinks through twilight ─────── */
   const tw = Math.min(1, Math.max(0, (-P.sunElev - 0.5) / 8.0));   // 0 at -0.5°, 1 at -8.5°
@@ -95,7 +102,7 @@ updateSun();
 const _starLUT = buildStarLUT();
 export const SKY_U = {
   uSunDir:{ value: SUN.dir }, uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
-  uSunE:{ value: SUN.E }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
+  uSunE:{ value: SUN.E }, uE0:{ value: SUN.E0 }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
   uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
   /* volumetric cloud backend (clouds.js) — values driven per frame there */
   uCloudMode:{ value: 0 }, uCloudRef:{ value: 1.0 }, uClHalfXZ:{ value: 6000 },
@@ -111,6 +118,7 @@ let _planetTimer = 0;
 export function refreshSkyUniforms(skySimple, cloudCover, t){
   updateSun();
   SKY_U.uSunE.value = SUN.E;
+  SKY_U.uE0.value = SUN.E0;
   SKY_U.uMieG.value = P.mieG;
   SKY_U.uSkyGain.value = P.skyGain;
   SKY_U.uSkySimple.value = skySimple ? 1 : 0;

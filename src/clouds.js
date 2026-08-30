@@ -41,7 +41,7 @@ import { makePass, rtSmooth, renderer, camera } from './gfx.js';
 import { GL_HEAD } from './shaders/head.js';
 import { GL_CLOUD_UNIFORMS, GL_CLOUD_NOISE, GL_CLOUD_VOL,
          GL_CLOUD_SHADOW, GL_CLOUD_RESOLVE } from './shaders/clouds.js';
-import { P, B, Q, CLOUD_SLAB } from './config.js';
+import { P, B, Q, CLOUD_SLAB, SUN_POWER_REF } from './config.js';
 import { SUN, SKY_U } from './sky.js';
 import { T } from './app/targets.js';
 import { defineComponent } from './app/backends.js';
@@ -149,7 +149,10 @@ export function renderClouds(t){
   su.uSunDir.value.copy(SUN.dir);
   if (sunLum > 1e-6)
     u.uSunColor.value.copy(SUN.color).divideScalar(sunLum);   // pure tint
-  u.uSunStrength.value = 3.0*Math.min(1, sunLum/0.5)*Math.min(1, el*1.8 + 0.25);
+  /* sun strength from the unified E0 (sky.js); the crossfaded sunLum
+     stays as a floor so the moonlit deck keeps its faint silver glow */
+  u.uSunStrength.value = 3.0*Math.min(1, Math.max(SUN.E0*SUN_POWER_REF, sunLum)/0.5)
+                         *Math.min(1, el*1.8 + 0.25);
   u.uFogColor.value.set((0.30 + 0.18*el)*(1 - 0.80*SUN.night),
                         (0.40 + 0.16*el)*(1 - 0.80*SUN.night),
                         (0.55 + 0.12*el)*(1 - 0.80*SUN.night));

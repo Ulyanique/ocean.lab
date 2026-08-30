@@ -134,5 +134,30 @@ let nanOk = true;
 for (const [n, v] of spot) if (!finite(v)) { nanOk = false; console.error('    NaN?', n, v); }
 check('key uniforms finite', nanOk);
 
+console.log('── I: unified solar E0 (sky, water, clouds in lockstep)');
+const { SUN, refreshSkyUniforms } = await import('../../src/sky.js');   // SKY_U already imported above
+const { P, SUN_POWER_REF } = await import('../../src/config.js');
+check('E0 = 1.0 at shipped defaults (sunPower 2.6, el 17°)',
+      Math.abs(SUN.E0 - 1.0) < 1e-6, 'E0=' + SUN.E0);
+P.sunPower = 5.2; refreshSkyUniforms(false, P.cloudCover, 0);
+check('E0 = 2.0 at sunPower ×2', Math.abs(SUN.E0 - 2.0) < 1e-6, 'E0=' + SUN.E0);
+check('uE0 uniform follows', Math.abs(SKY_U.uE0.value - 2.0) < 1e-6, '' + SKY_U.uE0.value);
+P.sunPower = 1.3; refreshSkyUniforms(false, P.cloudCover, 0);
+check('E0 = 0.5 at sunPower ÷2', Math.abs(SUN.E0 - 0.5) < 1e-6, 'E0=' + SUN.E0);
+P.sunPower = SUN_POWER_REF;
+refreshSkyUniforms(false, P.cloudCover, 0);
+const noonY = SUN.color.y;
+/* sunset: 1° above the horizon → vis ≈ 0.66; below → 0 */
+P.sunElev = 1.0; refreshSkyUniforms(false, P.cloudCover, 0);
+check('E0 follows twilight fade at el 1° (≈0.66)', Math.abs(SUN.E0 - 0.662) < 0.01, 'E0=' + SUN.E0);
+check('water tint faded in step (≥3× dimmer)', SUN.color.y <= noonY / 3,
+  `noon ${noonY.toFixed(2)} → low ${SUN.color.y.toFixed(2)}`);
+P.sunElev = -2.0; refreshSkyUniforms(false, P.cloudCover, 0);
+check('E0 = 0 below horizon', SUN.E0 === 0, 'E0=' + SUN.E0);
+P.sunElev = 17.0; refreshSkyUniforms(false, P.cloudCover, 0);
+clearFrameErrors();
+frames(5);
+check('post-E0 frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);
