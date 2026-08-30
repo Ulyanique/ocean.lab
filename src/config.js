@@ -2,6 +2,7 @@
    CONFIGURATION — resolution, cascades, feature toggles, quality knobs
    ══════════════════════════════════════════════════════════════════════ */
 export const QS = new URLSearchParams(location.search);
+export const REPRO_MODE = QS.get('repro') === '1';
 export const IS_PHONE = matchMedia('(pointer: coarse)').matches || innerWidth <= 820;
 
 export const N     = [128, 256, 512, 1024].includes(+QS.get('n')) ? +QS.get('n') : (IS_PHONE ? 256 : 512);

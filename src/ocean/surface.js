@@ -5,7 +5,7 @@
    via uniforms (no shader recompilation, no quality loss when off).
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { OCEAN_RMIN, OCEAN_RMAX, CASC_L, TERRAIN_SIZE, RIP_SIZE, Q, P } from '../config.js';
+import { OCEAN_RMIN, OCEAN_RMAX, CASC_L, TERRAIN_SIZE, RIP_SIZE, Q, P, REPRO_MODE } from '../config.js';
 import { camera, step } from '../gfx.js';
 import { SKY_U, SUN, mix2 } from '../sky.js';
 import { terrainTex } from '../terrain.js';
@@ -80,7 +80,9 @@ export const oceanU = mix2(SKY_U, {
   uSurf:{ value: 1.0 },
   /* Kelvin wake of the circling boat (see shaders/wake.js, boat.js) */
   uWakeAmp:{ value: 0.0 }, uBoatPhase:{ value: 0.0 },
-  uBoatR:{ value: 650.0 }, uBoatU:{ value: 7.0 }
+  uBoatR:{ value: 650.0 }, uBoatU:{ value: 7.0 },
+  /* Reference capture reroutes colour to encoded shading-normal + foam. */
+  uReproOutput:{ value: 0.0 }
 });
 
 export const oceanMat = new THREE.RawShaderMaterial({
@@ -136,7 +138,7 @@ uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uSSSColor, uFoamColor;
 uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uTerrain,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
               uSSSStrength,uRefract,uUseRefract,uSSR,uUnderwater,uFogDensity,uGlitter,uUseRip,uSurf,
-              uWindSpeed;
+              uWindSpeed${REPRO_MODE ? ',uReproOutput' : ''};
 uniform vec4 uMicro[4];    /* (dirx, dirz, k 1/m, slope) — sub-grid capillary ripples */
 uniform int uCasc, uSSRSteps;
 uniform vec2 uResolution;
@@ -387,7 +389,9 @@ void main(){
        catalog lookup in every distant water fragment. */
     col = mix(col, skyAmbient(-V), sat(f));
   }
-  oC = vec4(min(col, vec3(900.0)), 1.0);
+  ${REPRO_MODE
+    ? 'vec4 normalFoam = vec4(N*0.5 + 0.5, foam);\n  oC = uReproOutput > 0.5 ? normalFoam : vec4(min(col, vec3(900.0)), 1.0);'
+    : 'oC = vec4(min(col, vec3(900.0)), 1.0);'}
 }`
 });
 

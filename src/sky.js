@@ -2,7 +2,7 @@
    SUN / SKY — Preetham analytic model, CPU-side derived uniforms + dome
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { P, F, ASTRO, SUN_POWER_REF } from './config.js';
+import { P, F, ASTRO, SUN_POWER_REF, REPRO_MODE } from './config.js';
 import { astroNow, starMatrix, planetPositions, astroDate } from './astro.js';
 import { buildStarLUT } from './stars.js';
 import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
@@ -115,7 +115,7 @@ export const SKY_U = {
   uViewport:{ value: new THREE.Vector2(1, 1) }, uPixelAngle:{ value: 0.001 }
 };
 const _sm = new Float64Array(9);
-let _planetTimer = 0;
+let _planetTimer = 0, _reproPlanetsReady = false;
 export function refreshSkyUniforms(skySimple, cloudCover, t){
   updateSun();
   SKY_U.uSunE.value = SUN.E;
@@ -136,8 +136,9 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
   SKY_U.uStarRot.value.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
   /* planets: cheap Kepler solve, refresh twice a second is plenty */
   const now = performance.now();
-  if (now - _planetTimer > 500){
+  if ((REPRO_MODE && !_reproPlanetsReady) || (!REPRO_MODE && now - _planetTimer > 500)){
     _planetTimer = now;
+    _reproPlanetsReady = true;
     const jd = astroDate().getTime() / 86400000 + 2440587.5;
     const pl = planetPositions(jd, ASTRO.lat, ASTRO.lon);
     for (let i = 0; i < 4; i++){

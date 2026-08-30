@@ -32,6 +32,8 @@ npm run build    # production-сборка в dist/
 | **F2** | скриншот PNG |
 
 `?n=1024` в URL — разрешение FFT (по умолчанию 512).
+`?repro=1&scene=golden-hour&frame=48&seed=1337` — детерминированный
+измерительный кадр; список сцен находится в `src/app/reproScenes.js`.
 
 ---
 
@@ -173,15 +175,17 @@ src/
   app/
     taa.js zenith.js spray.js rain.js rays.js bloom.js
     uniformSync.js targets.js autoQuality.js gpuTimer.js
+    repro.js reproScenes.js random.js
     hud.js persist.js screenshot.js
 ```
 
 Пресеты сцены: Tropical calm · Golden hour · Open storm · Glass morning ·
 Monsoon rain (вкл. дождь + радугу при солнце).
 
-## Инструменты разработки (CI)
+## Инструменты разработки и измерений
 
-Четыре слоя проверки, все на чистом Node (кроме smoke) и все в GitHub Actions:
+Обычные проверки работают на чистом Node; smoke и эталонные кадры запускают
+настоящий Chromium/WebGL:
 
 - **`npm run lint:glsl`** — `tools/glsl-check.mjs`. Стилистика + семантика
   (`@shaderfrog/glsl-parser`): синтаксис каждого GLSL-модуля и проверка
@@ -194,10 +198,20 @@ Monsoon rain (вкл. дождь + радугу при солнце).
   приложение** headlessly под Node (фейковый DOM + фейковый WebGL2):
   загрузка, фреймы, переключение бэкендов облаков/тонемэпа, watchdog
   ошибок шейдеров, ресайз, NaN-контроль.
-- **`npm run smoke`** — `tools/smoke.spec.mjs` (Playwright, CI only).
-  Реальный браузер на SwiftShader: загрузка прод-сборки, кадры, отсутствие
-  ошибок шейдеров в консоли, скриншот.
+- **`npm run repro:check`** — восемь канонических сцен, повторяемый CPU RNG,
+  PNG-кодер и CIEDE2000/SSIM/RMSE проверяются без браузера.
+- **`npm run pxprobe -- --scene overcast`** — настоящий Chromium открывает
+  `?repro=1`, исполняет ровно заданное число шагов 1/60 с, затем снимает
+  final LDR, линейный HDR до экспозиции/тонмапа, depth, normal+foam и
+  cloud-scatter/transmittance. JSON содержит regional luminance, clipping,
+  coverage, draw stats и GPU-время групп pass-ов.
+- **`npm run reference`** — кандидаты всех восьми эталонных сцен в
+  `tools/probe-out/reference`; канон и допуски описаны в `tools/golden/`.
+- **`npm run imgdiff -- before.rgba after.rgba --check`** — RMSE, SSIM,
+  p95/p99 ΔE2000 и PNG-карта различий.
+- **`npm run smoke`** — Playwright: реальный браузер, кадры, отсутствие
+  ошибок шейдеров/runtime и обзорный скриншот.
 
-`npm test` = lint:glsl + probes + harness. Watchdog ошибок компиляции
-шейдеров показывает GLSL-логи в HUD (`#sherr`) вместо молчаливого чёрного
-экрана.
+`npm test` = GLSL + физические/WebGPU/repro-зонды + harness. Watchdog ошибок
+компиляции шейдеров показывает GLSL-логи в HUD (`#sherr`) вместо молчаливого
+чёрного экрана.
