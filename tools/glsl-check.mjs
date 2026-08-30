@@ -30,6 +30,7 @@ import { GL_SKY_CORE } from '../src/shaders/sky/core.js';
 import {
   GL_CLOUD_UNIFORMS, GL_CLOUD_NOISE, GL_CLOUD_VOL, GL_CLOUD_SHADOW, GL_CLOUD_RESOLVE,
 } from '../src/shaders/clouds.js';
+import { GL_IBL_SKY, GL_IBL_IRRAD, GL_IBL_SPEC, GL_IBL_FACE_DIRS } from '../src/shaders/ibl.js';
 
 let errors = 0;
 const VER = '#version 300 es\nprecision highp float;\n';
@@ -67,6 +68,7 @@ const chunks = [
   ['shaders/sky/core', GL_SKY_CORE],
   ['shaders/clouds (uniforms)', GL_CLOUD_UNIFORMS],
   ['shaders/clouds (noise)', GL_CLOUD_NOISE],
+  ['shaders/ibl (face dirs)', GL_IBL_FACE_DIRS],
 ];
 for (const [n, s] of chunks){
   const { err } = run(VER + s, { semantic: false });
@@ -85,6 +87,9 @@ const units = [
   ['clouds: shadow pass', GL_HEAD + GL_CLOUD_UNIFORMS + GL_CLOUD_NOISE + GL_CLOUD_SHADOW],
   ['clouds: resolve pass', GL_HEAD + GL_CLOUD_RESOLVE],
   ...Object.entries(TONEMAP_GLSL).map(([id, s]) => [`tonemap:${id}`, GL_HEAD + s]),
+  ['IBL: sky face', GL_HEAD + GL_SKY + GL_IBL_SKY],
+  ['IBL: irradiance', GL_HEAD + GL_IBL_IRRAD],
+  ['IBL: rough spec', GL_HEAD + GL_IBL_SPEC],
 ];
 for (const [n, s] of units){
   const { err, real } = run(s, { semantic: true });

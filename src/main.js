@@ -40,6 +40,7 @@ import { taaJitter, taaResolve, taaResize } from './app/taa.js';
 function allocTargets(){ allocTargetsBase(); taaResize(); cloudsResize(); }
 import { syncUniforms, eyeAdaptation } from './app/uniformSync.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
+import { renderIBL } from './app/ibl.js';
 import { renderRays } from './app/rays.js';
 import { renderBloom } from './app/bloom.js';
 import { hudTick } from './app/hud.js';
@@ -294,6 +295,10 @@ function loop(now){
   /* ---- 1×1 zenith ambient cache (shared by the water shader) ---- */
   renderZenith();
   oceanU.uZenith.value = zenithRT.texture;
+
+  /* ---- IBL probe cubes for the island / boat / buoys (after the cloud
+     buffers, before the scene pass that consumes them) ---- */
+  if (F.island || F.boat || F.buoys) renderIBL();
 
   /* ---- scene pass (sky + optional island / buoys) ---- */
   skyMesh.position.copy(camera.position);

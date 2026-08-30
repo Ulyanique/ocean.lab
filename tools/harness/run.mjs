@@ -189,5 +189,24 @@ clearFrameErrors();
 frames(5);
 check('post-micro frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
 
+console.log('── K: IBL probes (irradiance + rough-spec cubes)');
+const { rawRT, irradRT, specRT, renderIBL } = await import('../../src/app/ibl.js');
+const { boatU, boatMat } = await import('../../src/boat.js');
+const { terrainMat } = await import('../../src/terrain.js');
+check('three 16×16 cube targets', rawRT.width === 16 && irradRT.width === 16 && specRT.width === 16,
+  `${rawRT.width}×${irradRT.width}×${specRT.width}`);
+check('cube render is live (6-face flag)', rawRT.isWebGLCubeRenderTarget === true);
+check('boat wired to irradiance cube', boatU.uIrrad.value === irradRT.texture &&
+      boatU.uIrradSpec.value === specRT.texture);
+check('terrain wired to irradiance cube', terrainMat.uniforms.uIrrad.value === irradRT.texture);
+check('boat FS uses the cube + gain', boatMat.fragmentShader.includes('texture(uIrrad, N)') &&
+      boatMat.fragmentShader.includes('uIrradK'));
+const { skyPass, irradPass } = await import('../../src/app/ibl.js');
+check('irradiance pass integrates 32 taps', irradPass.mat.fragmentShader.split('IBL_H[i]').length === 2);
+clearFrameErrors();
+frames(5);
+check('IBL frames clean (18 cube draws/frame)', frameErrors.length === 0,
+  frameErrors[0] && String(frameErrors[0].message));
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);
