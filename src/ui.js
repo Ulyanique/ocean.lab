@@ -123,6 +123,10 @@ export function buildUI(hooks){
     b.appendChild(n);
     selectRow(b, 'Размер FFT', [[128, '128²'], [256, '256²'], [512, '512²'], [1024, '1024²']],
       () => N, v => { location.search = '?n=' + v; });
+    backendRow(b, 'water', 'Вода (реализация)');
+    const wn = document.createElement('div'); wn.className = 'note';
+    wn.textContent = 'WebGPU compute — IFFT в вычислительном пайплайне; без WebGPU — авто-фолбэк на FFT';
+    b.appendChild(wn);
   }, true);
 
   group('Компоненты', b => {

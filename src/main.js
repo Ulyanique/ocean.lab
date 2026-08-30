@@ -12,7 +12,7 @@
      app/screenshot.js   F2 capture
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { P, F, Q, C, CASC } from './config.js';
+import { P, F, Q, C, CASC, B } from './config.js';
 import {
   renderer, camera, viewSize, updateCamera, setSplashHandler, hotkeys, ctl,
   step, bootDone
@@ -22,8 +22,11 @@ import { updateAstro } from './astro.js';
 import { terrainMat, terrainMesh, rebuildTerrain } from './terrain.js';
 import { buoyMeshes } from './buoys.js';
 import { boatMeshes, boatU, boatState, updateBoat } from './boat.js';
-import { simulate, resRT, foamRT, clearFoam, probeHeight } from './ocean/sim.js';
+import { simulate, resRT, foamRT, clearFoam, probeHeight, waterDispTex, waterDerivTex } from './ocean/sim.js';
 import * as SIM from './ocean/sim.js';
+import { probePass } from './ocean/probe.js';
+import { webDisp, webDeriv, wgpuActive, initWater } from './webgpu/fftWater.js';
+import { initWebGPU, webgpuSupported } from './webgpu/device.js';
 import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './ocean/ripples.js';
 import { oceanU, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
 import { sprayMesh, sprayU } from './app/spray.js';
@@ -48,7 +51,7 @@ import { shaderWatch } from './app/shaderWatch.js';
 import { autoQualityTick } from './app/autoQuality.js';
 import { gpuFrameBegin, gpuFrameEnd } from './app/gpuTimer.js';
 import { loadSettings, scheduleSave, resetSettings } from './app/persist.js';
-import { setOnSwitched } from './app/backends.js';
+import { setOnSwitched, defineComponent } from './app/backends.js';
 import { renderClouds, cloudsResize } from './clouds.js';
 import { requestShot, grabIfPending } from './app/screenshot.js';
 
@@ -69,6 +72,32 @@ for (let c = 0; c < CASC; c++){
   boatU['uD' + c].value = resRT[c].textures[0];
   boatU['uV' + c].value = resRT[c].textures[1];
 }
+
+/* ── water backend wiring: point every disp/deriv consumer at the active
+   implementation (WebGL2 FFT result vs the WebGPU compute handoff) ────── */
+function wireWater(){
+  const use = B.water === 'webgpu' && wgpuActive();
+  for (let c = 0; c < CASC; c++){
+    const d = use ? webDisp[c] : resRT[c].textures[0];
+    const v = use ? webDeriv[c] : resRT[c].textures[1];
+    oceanU['uD' + c].value = d; oceanU['uV' + c].value = v;
+    buoyMeshes.forEach(m => { m.material.uniforms['uD' + c].value = d; m.material.uniforms['uV' + c].value = v; });
+    boatU['uD' + c].value = d; boatU['uV' + c].value = v;
+    probePass.u['uD' + c].value = d;
+  }
+  terrainMat.uniforms.uDeriv1.value = use ? webDeriv[1] : resRT[1].textures[1];
+  terrainMat.uniforms.uDeriv2.value = use ? webDeriv[2] : resRT[2].textures[1];
+  sprayU.uD0.value = use ? webDisp[0] : resRT[0].textures[0];
+}
+
+/* register the water component in the backend registry. 'fft' is the
+   default (unchanged path); 'webgpu' is the compute backend. The hook
+   re-points the shared textures and forces a one-frame spectrum rebuild. */
+defineComponent('water',
+  { fft:   { label: 'WebGL2 FFT', hint: 'the reference 60-pass fragment pipeline' },
+    webgpu:{ label: 'WebGPU compute', hint: 'WGSL compute IFFT + CPU handoff (no WebGPU → auto-fallback)' } },
+  id => { if (id === 'webgpu') initWater(); wireWater(); SIM.markDirty(); });
+wireWater();
 
 /* ── scenes ──────────────────────────────────────────────────────────── */
 const sceneA = new THREE.Scene();          // sky + island + buoys
@@ -149,6 +178,10 @@ if (hadSaved){ SIM.markDirty(); syncSceneToggles(); scheduleTerrainRebuild(); }
 allocTargets();
 addEventListener('resize', allocTargets);
 if (window.visualViewport) visualViewport.addEventListener('resize', allocTargets);
+/* WebGPU water backend: bootstrap the device + resources in the background
+   so switching is instant. If the user already picked 'webgpu' (persisted)
+   and it wasn't ready at load, re-point the shared textures once it lands. */
+initWater().then(ok => { if (ok && B.water === 'webgpu'){ wireWater(); SIM.markDirty(); } });
 clearFoam();
 clearRipples();
 
@@ -225,7 +258,7 @@ function loop(now){
   if (sprayMesh.visible){
     sprayU.uBoat.value.set(boatState.x, boatState.z, boatState.fx, boatState.fz);
     sprayU.uBoatSpeed.value = F.boat ? P.boatSpeed : 0;
-    sprayU.uD0.value = resRT[0].textures[0];
+    sprayU.uD0.value = waterDispTex(0);
     sprayU.uF0.value = foamRT[0][SIM.foamIdx].texture;
     sprayU.uF1.value = foamRT[1][SIM.foamIdx].texture;
     sprayU.uCamPos.value.copy(camera.position);

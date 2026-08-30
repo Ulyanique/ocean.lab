@@ -22,6 +22,68 @@ import { installGlobals, W, H } from './dom.js';
 const gl = makeGL({ width: W, height: H });
 const env = installGlobals(gl);
 
+/* ── mock WebGPU device ─────────────────────────────────────────────────
+   A CPU-side stand-in for GPUDevice that records compute dispatches and
+   lets the app's WebGPU water backend bootstrap + hand off for real. The
+   mock "compute" writes a deterministic non-zero pattern into every buffer
+   bound by a pass, so the CPU handoff (mapAsync → f16 → DataTexture) can be
+   verified without a GPU. installGlobals left navigator.gpu undefined, so
+   we attach it here BEFORE main.js boots — the app then has WebGPU
+   available but still defaults to the FFT backend. */
+function makeFakeGPU(){
+  const dev = {
+    _dispatches: 0,
+    /* a LIVE device: 'lost' must never resolve (real WebGPU resolves it
+       only on actual loss; resolving it here would null the device). */
+    lost: new Promise(() => {}),
+    createBuffer({ size, usage }){
+      const b = {
+        size, usage,
+        _data: new Float32Array(Math.max(1, Math.round(size / 4))),
+        mapAsync: async () => ({ getArrayBuffer: () => b._data.buffer.slice(0) }),
+        unmap: () => {},
+      };
+      return b;
+    },
+    createShaderModule(){ return { fake: true }; },
+    createComputePipeline(o){ return { entry: o.compute.entryPoint, getBindGroupLayout: () => ({}) }; },
+    createBindGroup(o){ return o; },
+    createCommandEncoder(){
+      return {
+        beginComputePass(){
+          const p = { pipe: null, bg: null,
+            setPipeline(x){ p.pipe = x; },
+            setBindGroup(g, x){ p.bg = x; },
+            dispatchWorkgroups(){ dev._dispatches++; dev._runPass(p); },
+            end(){} };
+          return p;
+        },
+        copyBufferToBuffer(src, so, dst, doff, size){
+          const n = size / 4;
+          dst._data.set(src._data.subarray(so / 4, so / 4 + n), doff / 4);
+        },
+        finish(){ return {}; },
+      };
+    },
+    _runPass(p){
+      if (!p || !p.bg || !p.bg.entries) return;
+      for (const e of p.bg.entries){
+        const b = e.resource && e.resource.buffer;
+        if (b && b._data) for (let i = 0; i < b._data.length; i++) b._data[i] = 0.25 + (i % 512) * 0.001;
+      }
+    },
+    queue: {
+      writeBuffer(buf, off, src){ buf._data.set(src, off / 4); },
+      submit(){},
+      onSubmittedWorkDone(){ return Promise.resolve(); },
+    },
+  };
+  const adapter = { requestDevice: async () => dev, features: { has: () => false } };
+  return { gpu: { requestAdapter: async () => adapter }, dev };
+}
+const fakeGPU = makeFakeGPU();
+globalThis.navigator.gpu = fakeGPU.gpu;
+
 let failures = 0, checks = 0;
 function check(name, ok, detail = ''){
   checks++;
@@ -235,6 +297,44 @@ clearFrameErrors();
 frames(5);
 check('restored to 1.0, frames clean', Math.abs(uMon() - 1.0) < 1e-6 && frameErrors.length === 0,
   `uMon=${uMon().toFixed(3)} ${frameErrors[0] && String(frameErrors[0].message)}`);
+
+console.log('── M: WebGPU water backend (compute + CPU handoff)');
+{
+  const { wgpuActive, webDisp, webDeriv } = await import('../../src/webgpu/fftWater.js');
+  const { B, LOG2N, CASC } = await import('../../src/config.js');
+  const { waterDispTex, resRT } = await import('../../src/ocean/sim.js');
+  const { oceanU } = await import('../../src/ocean/surface.js');
+  const { sprayU } = await import('../../src/app/spray.js');
+  const { setBackend } = await import('../../src/app/backends.js');
+
+  check('boot: WebGPU water backend initialised (mock)', wgpuActive() === true);
+  check('default stays fft though WebGPU is present', B.water === 'fft' && waterDispTex(0) === resRT[0].textures[0]);
+
+  const d0 = fakeGPU.dev._dispatches;
+  check('setBackend(water, webgpu) accepted', setBackend('water', 'webgpu') === true);
+  check('hook re-pointed surface uD0 → webDisp', oceanU.uD0.value === webDisp[0]);
+  check('hook re-pointed spray uD0 → webDisp', sprayU.uD0.value === webDisp[0]);
+  clearFrameErrors();
+  frames(6);
+  check('webgpu frames clean (no JS errors)', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
+  const perFrame = CASC * (2 + 2 * LOG2N);   // (1 spec + 2·LOG2N bf + 1 asm) per cascade
+  check('compute chain dispatched per frame', fakeGPU.dev._dispatches - d0 >= 6 * perFrame,
+    `dispatches=${fakeGPU.dev._dispatches - d0} expect≥${6 * perFrame}`);
+
+  await new Promise(r => setTimeout(r, 30));  // let the async handoff (mapAsync→f16) land
+  let nz = 0; const dd = webDisp[0].image.data;
+  for (let i = 0; i < dd.length; i++) if (dd[i] !== 0) nz++;
+  check('CPU handoff populated webDisp (f16 non-zero)', nz > dd.length * 0.5, `nonzero=${nz}/${dd.length}`);
+  let ndz = 0; const dv = webDeriv[0].image.data;
+  for (let i = 0; i < dv.length; i++) if (dv[i] !== 0) ndz++;
+  check('CPU handoff populated webDeriv (f16 non-zero)', ndz > dv.length * 0.5, `nonzero=${ndz}/${dv.length}`);
+
+  check('switch back to fft accepted', setBackend('water', 'fft') === true);
+  check('hook re-pointed uD0 → resRT texture', oceanU.uD0.value === resRT[0].textures[0]);
+  clearFrameErrors();
+  frames(10);
+  check('fft frames clean after switch-back', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
+}
 
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);
