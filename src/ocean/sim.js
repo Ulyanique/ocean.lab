@@ -15,6 +15,7 @@ import { runIFFT } from './fft.js';
 import { rebuildGerstnerWaves, runGerstner } from './gerstner.js';
 import { stepFoam, swapFoam, clearFoam, foamIdx } from './foam.js';
 import { probeHeight } from './probe.js';
+import { setBackend } from '../app/backends.js';
 import { webDisp, webDeriv, wgpuActive, stepWaterWgpu, rebuildSpectrumWgpu } from '../webgpu/fftWater.js';
 
 export { h0RT, resRT, foamRT, clearFoam, foamIdx, probeHeight };
@@ -54,15 +55,25 @@ export function simulate(t, dt){
   }
   /* WebGPU compute IFFT backend (hybrid: WGSL compute → CPU handoff into the
      unchanged WebGL2 render path). Falls back to the FFT path if the device
-     is unavailable / not ready. */
+     is unavailable / not ready. The step is wrapped: a real WebGPU device can
+     throw at dispatch/submit (validation, device loss) — and since simulate()
+     runs BEFORE the final composite in the frame loop, an uncaught throw here
+     would skip the composite every frame → a permanently black screen. On
+     failure we switch back to 'fft' (re-points every consumer texture + UI)
+     and fall through to the WebGL2 path below. */
   if (B.water === 'webgpu' && wgpuActive()){
-    if (h0Dirty){ rebuildSpectrumWgpu(); h0Dirty = false; }
-    stepWaterWgpu(t);
-    for (let c = 0; c < nCasc; c++){
-      if (F.foam) stepFoam(c, webDisp[c], dt);
+    try {
+      if (h0Dirty){ rebuildSpectrumWgpu(); h0Dirty = false; }
+      stepWaterWgpu(t);
+      for (let c = 0; c < nCasc; c++){
+        if (F.foam) stepFoam(c, webDisp[c], dt);
+      }
+      if (F.foam) swapFoam();
+      return;
+    } catch (e){
+      console.warn('[water] WebGPU compute failed, falling back to WebGL2 FFT:', e?.message || e);
+      setBackend('water', 'fft');
     }
-    if (F.foam) swapFoam();
-    return;
   }
   if (h0Dirty){ rebuildSpectrum(); h0Dirty = false; }
   for (let c = 0; c < nCasc; c++){

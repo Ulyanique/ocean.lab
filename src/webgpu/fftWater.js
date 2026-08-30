@@ -341,7 +341,21 @@ function enqueueReadback(c){
       R._mapped[c] = false;
     }).catch(() => { R._mapped[c] = false; });
 }
+let _nanWarnAt = 0;
 function handoff(c, f){
+  /* NaN/Inf guard: if the WGSL math produced non-finite values, uploading
+     them would render as a black/invalid water surface. Skip the frame and
+     keep the last good result instead (cheap: sample every 512th float). */
+  for (let i = 0; i < f.length; i += 512){
+    if (!Number.isFinite(f[i])){
+      const now = Date.now();
+      if (now - _nanWarnAt > 2000){
+        _nanWarnAt = now;
+        console.warn('[water] WebGPU readback non-finite — keeping last frame');
+      }
+      return;
+    }
+  }
   const d = webDisp[c].image.data, dv = webDeriv[c].image.data;
   // out layout: disp = [f0,f1,f2,f3], deriv = [f4,f5,f6,f7]
   for (let i = 0, o = 0, q = 0; i < N * N; i++, o += 8, q += 4){
