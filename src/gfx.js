@@ -21,16 +21,51 @@ export function bootDone(){
 }
 
 export const canvas = document.getElementById('c');
+
 export const renderer = new THREE.WebGLRenderer({
   canvas, antialias: false, alpha: false,
   powerPreference: 'high-performance', stencil: false
 });
-if (!renderer.capabilities.isWebGL2) fatal('WebGL2 is required.<br>Please use a recent desktop browser.');
+
+// Only check WebGL2 in browser environment (not in harness/node)
+if (typeof window !== 'undefined' && window.navigator) {
+  console.log('[gfx] Renderer created, WebGL version:', renderer.capabilities.version);
+  
+  if (!renderer.capabilities.isWebGL2) {
+    fatal('WebGL2 is required.<br>Please use a recent desktop browser.');
+  }
+}
+
 const gl = renderer.getContext();
-if (!gl.getExtension('EXT_color_buffer_float'))
-  fatal('EXT_color_buffer_float is unavailable.<br>Floating-point render targets are required for the FFT simulation.');
-gl.getExtension('OES_texture_float_linear');
-gl.getExtension('EXT_float_blend');
+
+// Only check extensions in browser environment
+if (typeof window !== 'undefined' && window.navigator) {
+  const requiredExtensions = ['EXT_color_buffer_float'];
+  const optionalExtensions = ['OES_texture_float_linear', 'EXT_float_blend'];
+  
+  const missingExts = [];
+  for (const ext of requiredExtensions) {
+    if (!gl.getExtension(ext)) missingExts.push(ext);
+  }
+  
+  if (missingExts.length > 0) {
+    fatal(`Missing required extensions:<br>${missingExts.join('<br>')}<br>Floating-point render targets are required for the FFT simulation.`);
+  }
+  
+  // Get optional extensions
+  for (const ext of optionalExtensions) {
+    const e = gl.getExtension(ext);
+    console.log('[gfx] Extension', ext + ':', e ? 'available' : 'unavailable');
+  }
+  
+  // Diagnostic info
+  console.log('[gfx] Renderer info:', {
+    vendor: gl.getParameter(gl.VENDOR),
+    renderer: gl.getParameter(gl.RENDERER),
+    version: gl.getParameter(gl.VERSION),
+    glslVersion: gl.getParameter(gl.SHADING_LANGUAGE_VERSION)
+  });
+}
 
 /* WebGL context loss: GPU resets (driver update, OOM, tab backgrounding
    on mobile) silently kill the canvas. Show a banner and auto-reload

@@ -32,6 +32,8 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",
-    "@shaderfrog/glsl-parser": "^7.0.1"
+    "@shaderfrog/glsl-parser": "^7.0.1",
+    "@sparticuz/chromium": "^126.0.0",
+    "puppeteer-core": "^25.9.0"
   }
 }
