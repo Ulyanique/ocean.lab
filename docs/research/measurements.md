@@ -308,6 +308,38 @@ dissolves seamlessly because at the 24 km grid edge the transmittance falls
 below ~3%. The wavelength dependence also means distant water/island stays
 blue-hazed at noon and reddens toward sunset instead of a uniform grey veil.
 
+### Multiple scattering (2nd order) for sunset/dawn — 2026-08-31
+
+The sky was single-scatter Preetham: `Lin = E·P(θ)·(1−Fex)`, which leaves the
+anti-solar hemisphere a dark blue dip and mutes sunset colour. Added an
+analytic second-order term (Hosek–Wilkie-style floor + forward lobe):
+
+```glsl
+vec3 Lms = E*uMultiScatter*(0.55 + 0.45*sat(ct))*uMSColor*(vec3(1.0) - Fex);
+res = ((Lin + L0 + Lms)*0.045 + base)*uSkyGain;
+```
+
+`uMultiScatter` grows with the slant path (0.13 at noon → 0.22 at the
+horizon) and `uMSColor` is the max-normalised chromaticity of the extincted
+solar spectrum — white at noon, orange-red at sunset — so the glow's colour
+follows the sun automatically. It is energy-scaled by `E = uE0·uSunE`, so it
+vanishes at night and follows the sun-power control.
+
+Measured on `golden-hour` (640×360, SwiftShader), HDR sky:
+
+| Sample point | Before (single scatter) | After (multi scatter) |
+|---|---:|---:|
+| Anti-solar upper sky | 0.05, 0.07, 0.10 | 0.10, 0.10, 0.11 |
+| Horizon (away from sun) | 0.39, 0.31, 0.28 | 0.47, 0.34, 0.29 |
+| Sky mean R/B (excl. sun) | 1.28 | 1.52 |
+
+The anti-solar dip is filled (upper-sky luma roughly doubles and turns
+neutral-warm instead of blue) and the whole sunset warms by ~19% in R/B.
+At noon the sky stays blue (R/B 0.41, R/G 0.53) because the 13% ms term is
+dwarfed by single Rayleigh scatter; the night frame is unchanged (mean luma
+≈ 2e-2, no added glow). A/B image: `docs/research/golden-hour-aerial-ms.png`
+(left = before, right = after).
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.

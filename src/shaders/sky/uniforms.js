@@ -20,6 +20,11 @@ uniform float uSkyGain;
    aerial-perspective transmittance so water/terrain haze is consistent with
    the sky's Rayleigh/Mie coefficients. */
 uniform float uHaze;
+/* Multiple scattering (2nd order): strength + normalized warm tint.  Single
+   scattering leaves the anti-solar sky a dark dip and mutes sunsets; this
+   analytic floor+lobe fills it and warms the hemisphere toward the sun. */
+uniform float uMultiScatter;
+uniform vec3  uMSColor;
 uniform float uSkySimple;      // 1 → cheap gradient sky (F.sky off)
 uniform float uCloudCover;     // 0 → clouds skipped entirely
 uniform float uCloudTime;

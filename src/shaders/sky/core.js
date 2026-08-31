@@ -151,6 +151,15 @@ vec3 skyAmbientC(vec3 dir, float cloudOn){
        artistic pow(1.5) broadened the forward lobe into a giant exposure blob
        and violated energy scaling as the sun-power control changed. */
     vec3 Lin = E*((bR+bM)/tot)*(1.0 - Fex);
+    /* Multiple scattering (2nd order).  Single scatter leaves the anti-solar
+       sky a dark dip and mutes sunset colours.  Real higher-order scatter
+       smooths the hemisphere and shifts it toward the forward (sunward) lobe.
+       Cheap Hosek-Wilkie-style analytic shape — an isotropic floor plus a
+       mild forward lobe, weighted by the same (1 - Fex) path transmittance so
+       it is strongest along low slant paths — tinted by the extincted solar
+       spectrum (uMSColor: white at noon, orange-red at sunset) and scaled by
+       the unified solar energy E, so it vanishes at night. */
+    vec3 Lms = E*uMultiScatter*(0.55 + 0.45*sat(ct))*uMSColor*(vec3(1.0) - Fex);
     /* Do not apply the old low-sun sqrt boost here.  It was not a scattering
        order; at sunset it multiplied the whole Mie lobe into a 20° lamp-like
        patch and partially neutralised the spectral extinction in Fex. */
@@ -160,7 +169,7 @@ vec3 skyAmbientC(vec3 dir, float cloudOn){
        to make a many-degree white plateau when aimed at the Sun.  Compress
        only that circumsolar lobe, colour-preservingly; the rest of the sky is
        untouched and the 0.533° source is added afterwards. */
-    res = ((Lin + L0)*0.045 + vec3(0.0, 0.0003, 0.00075))*uSkyGain;
+    res = ((Lin + L0 + Lms)*0.045 + vec3(0.0, 0.0003, 0.00075))*uSkyGain;
     float aureole = 1.0 - smoothstep(0.0014, 0.090, max(1.0 - ct, 0.0));
     float peak = max(res.r, max(res.g, res.b));
     float start = mix(10.0, 3.0, aureole);

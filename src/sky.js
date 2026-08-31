@@ -155,6 +155,7 @@ export const SKY_U = {
   uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
   uSunE:{ value: SUN.E }, uE0:{ value: SUN.E0 }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
   uHaze:{ value: 0.0 },
+  uMultiScatter:{ value: 0.13 }, uMSColor:{ value: new THREE.Vector3(1, 1, 1) },
   uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
   /* volumetric cloud backend (clouds.js) — values driven per frame there */
   uCloudMode:{ value: 0 }, uCloudRef:{ value: 1.0 }, uClHalfXZ:{ value: 6000 },
@@ -185,6 +186,15 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
     const s = P.sunElev;
     const tw = Math.min(1, Math.max(0, 1.0 - Math.abs(s)/8.0));
     SKY_U.uHaze.value = 9.0e-5*(1.0 + 2.2*tw*tw*(3.0 - 2.0*tw));
+  }
+  /* Multiple scattering grows with the slant path (longer at low sun); its
+     colour is the chromaticity of the extincted solar spectrum — white at
+     noon, orange-red at sunset.  Max-channel normalised so the peak channel
+     is 1 and energy is carried by uMultiScatter. */
+  {
+    SKY_U.uMultiScatter.value = 0.13 + 0.09*(1.0 - Math.min(1, Math.abs(P.sunElev)/14.0));
+    const m = Math.max(SUN.solarColor.x, SUN.solarColor.y, SUN.solarColor.z, 1e-4);
+    SKY_U.uMSColor.value.set(SUN.solarColor.x/m, SUN.solarColor.y/m, SUN.solarColor.z/m);
   }
   SKY_U.uSkySimple.value = skySimple ? 1 : 0;
   SKY_U.uCloudCover.value = cloudCover;

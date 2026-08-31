@@ -473,6 +473,19 @@ console.log('── O: calibrated celestial sources + gaze adaptation');
         'got ' + hazeNoon.toExponential(2));
   check('marine haze strengthens through twilight', hazeTwilight > hazeNoon*1.5,
         `noon=${hazeNoon.toExponential(2)} twilight=${hazeTwilight.toExponential(2)}`);
+
+  /* Multiple scattering: present, and its tint follows the sun's spectral
+     extinction (warm at low sun, near-white at noon). */
+  P.sunElev = 3; refreshSkyUniforms(false, P.cloudCover, 0);
+  const lowR = SKY_U.uMSColor.value.x, lowB = SKY_U.uMSColor.value.z;
+  P.sunElev = 40; refreshSkyUniforms(false, P.cloudCover, 0);
+  const noonR = SKY_U.uMSColor.value.x, noonB = SKY_U.uMSColor.value.z;
+  P.sunElev = 17; refreshSkyUniforms(false, P.cloudCover, 0);
+  check('multiple scattering is active', SKY_U.uMultiScatter.value > 0.10,
+        'got ' + SKY_U.uMultiScatter.value.toFixed(3));
+  check('multiple-scatter tint warms at low sun',
+        (lowR - lowB) > (noonR - noonB) + 0.1,
+        `low=${lowR.toFixed(2)},${lowB.toFixed(2)} noon=${noonR.toFixed(2)},${noonB.toFixed(2)}`);
 }
 
 console.log('── P: yacht scale, offshore route and preview terrain clearance');
