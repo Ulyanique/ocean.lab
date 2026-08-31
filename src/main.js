@@ -45,6 +45,7 @@ import { syncUniforms, eyeAdaptation } from './app/uniformSync.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
 import { renderIBL } from './app/ibl.js';
 import { renderRays } from './app/rays.js';
+import { renderFog } from './app/fog.js';
 import { renderBloom } from './app/bloom.js';
 import { hudTick } from './app/hud.js';
 import { shaderWatch } from './app/shaderWatch.js';
@@ -414,6 +415,7 @@ function loop(now){
   /* ---- post chain ---- */
   const sceneTex = taaResolve();       // TAA history (or mainRT when off)
   renderRays(under, sceneTex);
+  renderFog(under, simTime);
   const nBloom = renderBloom(sceneTex);
 
   finalPass.u.uScene.value = sceneTex;
@@ -421,6 +423,7 @@ function loop(now){
   finalPass.u.uBloomStr.value = nBloom > 0 ? P.bloom : 0.0;
   finalPass.u.uDepth.value = T.mainRT.depthTexture;
   finalPass.u.uRays.value  = T.raysRTA.texture;
+  finalPass.u.uFog.value   = T.fogRT.texture;
   finalPass.u.uTexel.value.set(1 / T.RW, 1 / T.RH);
   finalPass.u.uNear.value = camera.near; finalPass.u.uFar.value = camera.far;
   finalPass.to(null);

@@ -121,6 +121,7 @@ function ensureTargets(){
     depth: floatRT(T.RW, T.RH),
     normalFoam: floatRT(T.RW, T.RH),
     cloud: floatRT(T.RW, T.RH),
+    fog: floatRT(T.RW, T.RH),
     skyScreen: floatRT(T.RW, T.RH),
     skyEnvironment: floatRT(T.RW, T.RH)
   };
@@ -160,6 +161,10 @@ export function initRepro(){
     timeScale: 1, rain: 0, eyeAdapt: true, wetLens: 0,
     starsProcGain: 0
   }, scene.P || {});
+  /* A/B the low-fog bank independently of a scene's P: ?fog=0 isolates the
+     atmospheric pass, ?fog=1.2 stress-tests it. Same shape as ?fov/tonemap. */
+  const fogQ = QS.get('fog');
+  if (fogQ !== null) P.fog = clamp(parseFloat(fogQ) || 0, 0, 4);
   Object.assign(B, { water:'fft', clouds:'raymarch', tonemap:'neutral' });
   /* A/B the tone mapper deterministically: ?tonemap=agx rebuilds the final
      composite shader the same way the UI switch does. setBackend assigns
@@ -234,6 +239,9 @@ function takeSnapshot({ sceneTexture, finalPass, renderNormalFoam }){
     renderer.setRenderTarget(snapshotTargets.cloud);
     renderer.clear(true, false, false);
   }
+  /* volumetric fog pass (in-scatter RGB + transmittance A), same reasoning
+     as the cloud buffer: A/B the atmospheric bank independently */
+  renderCopy(T.fogRT.texture, snapshotTargets.fog);
   const environment = cloudEnvironmentTexture();
   if (clouds && environment && SKY_U.uSkyEnvReady.value > 0.5){
     skyComparePass.u.uCompareInvProj.value.copy(camera.projectionMatrix).invert();

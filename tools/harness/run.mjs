@@ -486,6 +486,29 @@ console.log('── O: calibrated celestial sources + gaze adaptation');
   check('multiple-scatter tint warms at low sun',
         (lowR - lowB) > (noonR - noonB) + 0.1,
         `low=${lowR.toFixed(2)},${lowB.toFixed(2)} noon=${noonR.toFixed(2)},${noonB.toFixed(2)}`);
+
+  /* Volumetric low fog (Phase C): a screen-space raymarch bank that is
+     subtle at noon and thickens through twilight; its light follows the
+     solar spectrum (uniforms carry SUN.color, not a fixed tint). */
+  {
+    const { renderFog } = await import('../../src/app/fog.js');
+    const { fogPass, finalPass } = await import('../../src/post.js');
+    P.sunElev = 17; refreshSkyUniforms(false, P.cloudCover, 0);
+    renderFog(false, 0); const fogNoon = fogPass.u.uDensity.value;
+    P.sunElev = 2; refreshSkyUniforms(false, P.cloudCover, 0);
+    renderFog(false, 0); const fogTwilight = fogPass.u.uDensity.value;
+    P.sunElev = 17; refreshSkyUniforms(false, P.cloudCover, 0);
+    renderFog(false, 0);
+    check('low fog is present in daylight', fogNoon > 0.002 && fogNoon < 0.04,
+          'got ' + fogNoon.toFixed(4));
+    check('low fog thickens through twilight', fogTwilight > fogNoon*1.4,
+          `noon=${fogNoon.toFixed(4)} twilight=${fogTwilight.toFixed(4)}`);
+    check('fog composite gated above water only',
+          finalPass.u.uFogOn.value === 1 && fogPass.u.uDepth.value != null);
+    check('fog FS integrates transmittance × scene + in-scatter',
+          finalPass.mat.fragmentShader.includes('col*fg.a + fg.rgb') ||
+          finalPass.mat.fragmentShader.includes('col*fg.a+fg.rgb'));
+  }
 }
 
 console.log('── P: yacht scale, offshore route and preview terrain clearance');

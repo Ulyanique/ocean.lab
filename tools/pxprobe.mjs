@@ -91,6 +91,7 @@ function rawToVisual(kind,buf,w,h){
       r=r/(1+Math.max(0,r));g=g/(1+Math.max(0,g));b=b/(1+Math.max(0,b));
       if(kind==='cloud')a=Math.max(0,Math.min(1,buf[j+3]));
     }else if(kind==='normalFoam'){a=1;}
+    else if(kind==='fog'){a=1;}
     out[j]=Math.round(Math.max(0,Math.min(1,r))*255);
     out[j+1]=Math.round(Math.max(0,Math.min(1,g))*255);
     out[j+2]=Math.round(Math.max(0,Math.min(1,b))*255);
@@ -113,6 +114,7 @@ try{
     url.searchParams.set('frame',String(frame));url.searchParams.set('seed',String(seed));
     if(args.tonemap) url.searchParams.set('tonemap',args.tonemap);
     if(args.fov) url.searchParams.set('fov',args.fov);
+    if(args.fog !== undefined) url.searchParams.set('fog',String(args.fog));
     console.log(`── ${id}: ${REPRO_SCENES[id].label}`);
     await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:90_000});
     await page.waitForFunction(()=>{
@@ -128,7 +130,7 @@ try{
       status,buffers:{},consoleErrors:errors,
       skyDirectionAgreement:await page.evaluate(()=>window.__OCEAN_REPRO__.skyDirectionAgreement())
     };
-    for(const kind of ['ldr','hdr','depth','normalFoam','cloud']){
+    for(const kind of ['ldr','hdr','depth','normalFoam','cloud','fog']){
       metrics.buffers[kind]=await page.evaluate(k=>window.__OCEAN_REPRO__.metrics(k),kind);
       const cap=await page.evaluate(k=>window.__OCEAN_REPRO__.capture(k),kind);
       const bytes=Buffer.from(cap.data,'base64');

@@ -340,6 +340,38 @@ dwarfed by single Rayleigh scatter; the night frame is unchanged (mean luma
 ≈ 2e-2, no added glow). A/B image: `docs/research/golden-hour-aerial-ms.png`
 (left = before, right = after).
 
+### Volumetric low marine fog + spectral god rays — 2026-08-31
+
+Half-res screen-space raymarch of a low fog bank (Phase C): density is an
+exponential height falloff above sea level (scale 6 m) times a 2-octave fBm
+bank mask, drifted by the wind; the march integrates in-scatter (RGB) and
+transmittance (A) in world space to the nearest surface. Light reaching a
+sample is the direct sun through the local bank (`exp(-σ·uSunShadow)`, a
+soft mean-free-path self-shadow) plus a sky-ambient fill — so the spectrum
+follows `SUN.color` automatically (warm at dawn/dusk, white-grey at noon,
+faint moonlit at night) instead of a fixed tint. Underwater god rays were
+also made spectral: `tint = SUN.color · exp(-absorb(λ)·depth)` (Beer–Lambert
+of the water column) instead of the fixed teal `(0.25,0.65,0.7)`.
+
+Measured on `golden-hour` (640×360, SwiftShader), fog-pass raw output
+(RGB = in-scatter, A = transmittance):
+
+| Point | In-scatter (linear) | Transmittance |
+|---|---:|---:|
+| Near the sun | 1.77, 0.59, 0.20 | 0.32 |
+| Horizon away from sun | 0.88, 0.31, 0.12 | 0.55 |
+| Water just below horizon | 0.42, 0.14, 0.05 | 0.84 |
+| Near water (camera) | 0.17, 0.06, 0.02 | 0.93 |
+| Sky above horizon | 0.33, 0.11, 0.04 | 0.86 |
+
+The bank is a warm glow hugging the waterline (R≫B near the sun), partially
+transparent toward the camera and opaque along the horizon — a classic low
+marine fog. Daylight (`sunElev 38°`) fog stays faint and neutral
+(horizon in-scatter ≈ 0.41, A ≈ 0.85) and the sky is clean (A ≈ 0.97);
+the night frame adds nothing (in-scatter ≈ 0.002–0.007, mean LDR luma 16.3,
+no moon-glow artifact). A/B image: `docs/research/fog-comparison.png`
+(2×2: golden-hour fog off/on, daylight, night).
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.

@@ -266,6 +266,7 @@ export function buildUI(hooks){
     slider(b, P, 'sunPower', 'Яркость солнца', 0, 8, 0.05, '');
     slider(b, P, 'skyGain', 'Яркость неба', 0.1, 3, 0.01, '');
     slider(b, P, 'cloudCover', 'Облачность', 0, 1, 0.01, '');
+    slider(b, P, 'fog', 'Низкий туман', 0, 2, 0.01, '×');
     backendRow(b, 'clouds', 'Облака (реализация)');
     slider(b, P, 'moonPhase', 'Фаза луны', 0, 1, 0.01, '');
     slider(b, P, 'nightAmount', 'Глубина ночи', 0, 1, 0.01, '');
