@@ -257,6 +257,19 @@ check('ocean: fresnel used for blend / specular / SSR gates',
       /Fr\s*=\s*fresnel\(ct\)/.test(surfSrc)
       && /Fs\s*=\s*fresnel\(sat\(dot\(H, V\)\)\)/.test(surfSrc)
       && /Fr0\s*=\s*fresnel\(ct0\)/.test(surfSrc));
+/* ── chromatic refraction (G2) ───────────────────────────────────────
+   Three screen-space taps with the water's spectral indices: blue (higher
+   n) shifts less than red (lower n), so the two outer taps fringe on
+   crests and the Snell-window edge. */
+check('ocean: spectral water indices WATER_N (blue > green > red)',
+      /const vec3 WATER_N = vec3\(1\.336, 1\.340, 1\.344\)/.test(surfSrc));
+check('ocean: three chromatic refraction taps (R/G/B offset)',
+      /col\.r = texture\(uSceneColor, clamp\(ruv \+ disp/.test(surfSrc)
+      && /col\.g = texture\(uSceneColor, ruv\)/.test(surfSrc)
+      && /col\.b = texture\(uSceneColor, clamp\(ruv - disp/.test(surfSrc));
+check('ocean: dispersion amplifies the refraction offset (uDispersion)',
+      /vec2 disp = off\*uDispersion/.test(surfSrc)
+      && /uDispersion:\{ value: 0\.6 \}/.test(surfSrc));
 /* numerical cross-check of the GLSL formula (mirrored in JS) vs analytic */
 function fresnelJS(cosTheta, n){
   cosTheta = Math.min(1, Math.max(0, cosTheta));

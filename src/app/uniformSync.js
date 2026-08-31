@@ -89,6 +89,7 @@ export function syncUniforms(t){
   oceanU.uShoreWidth.value  = P.shoreWidth;
   oceanU.uSurf.value        = F.island ? P.surf : 0.0;
   oceanU.uRefract.value     = P.refract;
+  oceanU.uDispersion.value  = P.dispersion;
   oceanU.uUseRefract.value  = F.refraction ? 1.0 : 0.0;
   oceanU.uSSR.value         = F.ssr ? 1.0 : 0.0;
   oceanU.uSSRSteps.value    = Q.ssrSteps | 0;

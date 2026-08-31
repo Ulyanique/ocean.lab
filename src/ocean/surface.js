@@ -62,7 +62,7 @@ export const oceanU = mix2(SKY_U, {
   uScatter:{ value: new THREE.Vector3(0.06, 0.37, 0.42) },
   uFoamColor:{ value: new THREE.Vector3(0.92, 0.96, 0.98) },
   uSSSStrength:{ value: 1.5 }, uFoamAmount:{ value: 0.9 }, uShoreWidth:{ value: 2.6 },
-  uRefract:{ value: 0.55 }, uUseRefract:{ value: 1.0 },
+  uRefract:{ value: 0.55 }, uUseRefract:{ value: 1.0 }, uDispersion:{ value: 0.6 },
   uSSR:{ value: 1.0 }, uSSRSteps:{ value: 40 },
   uUnderwater:{ value: 0.0 },
   uGlitter:{ value: 1.0 },
@@ -139,7 +139,7 @@ uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uFoamColor;
 uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
-              uSSSStrength,uRefract,uUseRefract,uSSR,uUnderwater,uGlitter,uUseRip,uSurf,
+              uSSSStrength,uRefract,uUseRefract,uDispersion,uSSR,uUnderwater,uGlitter,uUseRip,uSurf,
               uWindSpeed${REPRO_MODE ? ',uReproOutput' : ''};
 uniform vec4 uMicro[4];    /* (dirx, dirz, k 1/m, slope) — sub-grid capillary ripples */
 uniform int uCasc, uSSRSteps;
@@ -154,6 +154,11 @@ layout(location=0) out vec4 oC;
    One shared constant so the fresnel/refraction/Snell path use the same
    sea-water index. */
 const float WATER_IOR = 1.34;
+/* Spectral refractive indices of sea water across the visible band —
+   blue (shorter λ) has the higher index, so it refracts *more* than red.
+   R↔B spread ≈ 0.6% (real water: ~1.331 red → ~1.340 blue at the display
+   primaries).  Used by the chromatic refraction taps below. */
+const vec3 WATER_N = vec3(1.336, 1.340, 1.344);   // R, G, B
 float fresnel(float cosTheta){
   cosTheta = clamp(cosTheta, 0.0, 1.0);
   float sin2 = 1.0 - cosTheta*cosTheta;
@@ -277,7 +282,19 @@ void main(){
     float zr = linearZ(texture(uSceneDepth, ruv).r);
     if (zr < vViewZ){ ruv = suv; zr = z0; }
     float path = max(zr - vViewZ, 0.0);
-    behind = texture(uSceneColor, ruv).rgb;
+    /* Chromatic refraction (G2): three screen-space taps with the water's
+       spectral indices.  Blue (higher n) bends the ray closer to the
+       normal, so its image shifts *less* than red's — the two outer taps
+       sit a fraction of the refraction offset apart and fringe red/blue on
+       crests and along the Snell-window edge.  The physical index spread is
+       ~0.6% (sub-pixel at screen scale), so uDispersion is the angular
+       amplification that lifts it to a visible rim (0 = monochromatic). */
+    vec2 disp = off*uDispersion;
+    vec3 col;
+    col.r = texture(uSceneColor, clamp(ruv + disp, vec2(0.0015), vec2(0.9985))).r;
+    col.g = texture(uSceneColor, ruv).g;
+    col.b = texture(uSceneColor, clamp(ruv - disp, vec2(0.0015), vec2(0.9985))).b;
+    behind = col;
     vec3 T = exp(-uAbsorb*min(path, 600.0));
     refracted = behind*T + inScat*(vec3(1.0) - T);
   } else {

@@ -117,6 +117,7 @@ try{
     if(args.fog !== undefined) url.searchParams.set('fog',String(args.fog));
     if(args.foamThresh !== undefined) url.searchParams.set('foamThresh',String(args.foamThresh));
     if(args.foamStrength !== undefined) url.searchParams.set('foamStrength',String(args.foamStrength));
+    if(args.disp !== undefined) url.searchParams.set('disp',String(args.disp));
     console.log(`── ${id}: ${REPRO_SCENES[id].label}`);
     await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:90_000});
     await page.waitForFunction(()=>{

@@ -174,6 +174,10 @@ export function initRepro(){
      swept against the Monahan law without a bespoke scene per wind. */
   const windQ = QS.get('wind');
   if (windQ !== null) P.windSpeed = clamp(parseFloat(windQ) || 0, 3, 30);
+  /* A/B the chromatic refraction (G2): ?disp=0 monochromatic, ?disp=0.3
+     default rim, ?disp=1.0 stress-test. */
+  const dispQ = QS.get('disp');
+  if (dispQ !== null) P.dispersion = clamp(parseFloat(dispQ) || 0, 0, 2);
   Object.assign(B, { water:'fft', clouds:'raymarch', tonemap:'neutral' });
   /* A/B the tone mapper deterministically: ?tonemap=agx rebuilds the final
      composite shader the same way the UI switch does. setBackend assigns

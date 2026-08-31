@@ -291,6 +291,7 @@ export function buildUI(hooks){
     colorRow(b, P, 'scatter', 'Цвет рассеяния');
     slider(b, P, 'sssStrength', 'Сила SSS', 0, 5, 0.01, '');
     slider(b, P, 'refract', 'Рефракция', 0, 2, 0.01, '');
+    slider(b, P, 'dispersion', 'Хроматика', 0, 1.5, 0.005, '');
   }, true);
 
   group('Рендер', b => {
