@@ -407,19 +407,20 @@ console.log('── N: sky/cloud continuity + physical overcast');
   check('overcast frames clean', frameErrors.length === 0,
         frameErrors[0] && String(frameErrors[0].message));
   P.cloudCover = 0.28;
-  /* Night: the scattered-sky ambient fill must collapse with the sky,
+  /* Night: the scattered-sky energy (haze/fog, which also tint the ambient
+     fill and the multiply-scattered glow) must collapse with the sky,
      otherwise clouds keep a fixed blue floor brighter than the moonless
      sky (the reported "bright clouds at night"). */
   P.sunElev = -25; refreshSkyUniforms(false, P.cloudCover, 0);
   frames(1);
-  check('cloud ambient fill collapses at night',
-        volPass.u.uAmbient.value < 0.10,
-        'got ' + volPass.u.uAmbient.value.toFixed(3));
+  check('cloud sky-light (haze) collapses at night',
+        volPass.u.uHazeColor.value.x < 0.10,
+        'got ' + volPass.u.uHazeColor.value.x.toFixed(3));
   P.sunElev = 17; refreshSkyUniforms(false, P.cloudCover, 0);
   frames(1);
-  check('cloud ambient fill restored in daylight',
-        volPass.u.uAmbient.value > 0.70,
-        'got ' + volPass.u.uAmbient.value.toFixed(3));
+  check('cloud sky-light (haze) restored in daylight',
+        volPass.u.uHazeColor.value.x > 0.70,
+        'got ' + volPass.u.uHazeColor.value.x.toFixed(3));
   check('moon beam keeps physical strength at night (no scotopic boost)',
         volPass.u.uSunStrength.value === 3.0,
         'got ' + volPass.u.uSunStrength.value.toFixed(2));

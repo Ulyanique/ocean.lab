@@ -237,40 +237,46 @@ while the real sky collapses ~100× (day ≈1–10 → night ≈0.015). The clou
 therefore kept a ~0.05 luma blue floor independent of the moon — brighter
 than the moonless sky itself.
 
-Fix (`src/clouds.js`), two parts:
+Fix (`src/clouds.js`), three parts, all night-only (day is bit-identical by
+construction — `night = 0` leaves every expression at its daytime value):
 
-1. Drive the ambient per frame with the daylight factor,
+1. **Ambient fill** — the scattered-sky fill was a constant 0.72 with only
+   its tint dimming ~4×, so clouds kept a blue floor brighter than the
+   moonless sky.
+
+2. **Beam boost** — the moonlight beam carried a ×2.2 "scotopic" gain all
+   night (`uSunStrength = 3.0*(1 + 1.2·night)`), even though `SUN.color`
+   already holds the ~400 000× moonlight dimming; it washed moonlit clouds
+   into a grey band. Beam now stays at its physical 3.0 strength.
+
+3. **Haze/fog energy** (the one that actually mattered) — `uHazeColor` and
+   `uFogColor` were dimmed only to 25% / 20% of day, and they tint the
+   **multiply-scattered glow** (`multiTint = mix(uSunColor, uHazeColor,
+   0.28+0.24·…)`), whose floor was brighter than the moon beam itself. The
+   sky-light energy now collapses with the sun:
 
 ```js
-u.uAmbient.value = 0.72*(1.0 - 0.95*SUN.night);
+const skyLight = 1.0 - 0.95*SUN.night;
+u.uFogColor.value.set( (0.30+0.18*el)*skyLight, … );
+u.uHazeColor.value.set( (1.0+(0.60-1.0)*k)*skyLight, … );
 ```
 
-so the fill is bit-identical at day (`night = 0`) and collapses to ~4% at
-deep night.
+Measured (broken cloud `cloudCover 0.6`, 640×360, SwiftShader):
 
-2. Remove the ×2.2 "scotopic" night boost on the beam — `uSunStrength`
-stays 3.0 all night. `SUN.color` already carries the ~400 000× moonlight
-dimming plus moon phase and elevation, so the boost only brightened
-moonlit clouds into a washed grey band around the moon.
+| Scene | Cloud LDR luma | Sky LDR luma | Cloud/sky | Cloud RGB |
+|---|---:|---:|---:|---|
+| Before (moonlit) | 49 | 9.1 | 4.9× | 39,51,64 |
+| After (full moon) | 12 | 9.1 | 1.3× | 4,13,24 |
+| After (moonless) | 5.0 | 9.8 | **0.5×** | 6,4,11 |
 
-Measured (moonlit broken cloud, `cloudCover 0.6`, 640×360, SwiftShader):
-
-| Quantity | Before | After (1) ambient | After (1+2) beam |
-|---|---:|---:|---:|
-| Cloud LDR luma (0..255) | 49 | 24 | 21 |
-| Cloud/sky luma ratio | 4.9× | 2.3× | 2.3× |
-| Cloud RGB | 39,51,64 | 13,25,37 | 11,22,34 |
-
-And the moonless case now stays a black silhouette: cloud luma 12 vs sky
-9.8 (ratio 1.2, RGB 16,10,16) — clouds can no longer be brighter than the
-night sky when there is no moon to light them.
-
-The sky itself is unchanged by both edits — they touch only the cloud
-volume (screen buffer and the shared 128² environment/IBL cube, which reuse
-the same uniforms). Day scenes are bit-identical by construction (`night =
-0` leaves both expressions at their daytime values). Three harness checks
-guard the behaviour: the fill is <0.10 at `sunElev −25`, restored >0.70 in
-daylight, and the beam strength stays 3.0 at night.
+Moonless clouds now render **darker than the sky** — true silhouettes
+against the starlit background — and full-moon clouds are a faint
+silver-blue. The sky itself is unchanged; only the cloud volume moves
+(screen buffer and the shared 128² environment/IBL cube reuse the same
+uniforms). The canonical `golden-hour` day capture is bit-identical after
+(cloud scatter RGB 0.475,0.328,0.265; coverage 39.3%). Three harness checks
+guard the behaviour: haze collapses <0.10 at `sunElev −25`, restores >0.70
+in daylight, and the beam strength stays 3.0 at night.
 
 ## Targets for later phases
 
