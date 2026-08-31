@@ -129,45 +129,52 @@ vec3 skySimpleBase(vec3 dir){ return skySimpleBaseC(dir, 1.0); }
    skyAmbientC(dir, 0) = the same sky with the analytic cloud deck
    disabled — the volumetric backend composites its buffer instead. */
 vec3 skyAmbientC(vec3 dir, float cloudOn){
-  if (uSkySimple > 0.5) return skySimpleBaseC(dir, cloudOn);
-  vec3 up = vec3(0.0,1.0,0.0);
-  float zen = acos(max(0.0, dot(up, dir)));
-  float inv = 1.0/(cos(zen) + 0.15*pow(max(93.885 - degrees(zen), 1e-3), -1.253));
-  vec3 Fex = exp(-(uBetaR*(RAY_ZENITH*inv) + uBetaM*(MIE_ZENITH*inv)));
-  float ct = dot(dir, uSunDir);
-  vec3 bR = uBetaR * rayleighPhase(ct*0.5 + 0.5);
-  vec3 bM = uBetaM * hgPhase(ct, uMieG);
-  vec3 tot = max(uBetaR + uBetaM, vec3(1e-9));
-  /* in-scatter ∝ direct solar irradiance → scale by the unified E0
-     (uE0, uSunE are scalar factors — the product is a float scale) */
-  float E = uE0*uSunE;
-  /* Single-scattering radiance is linear in source irradiance.  The former
-     artistic pow(1.5) broadened the forward lobe into a giant exposure blob
-     and violated energy scaling as the sun-power control changed. */
-  vec3 Lin = E*((bR+bM)/tot)*(1.0 - Fex);
-  /* Do not apply the old low-sun sqrt boost here.  It was not a scattering
-     order; at sunset it multiplied the whole Mie lobe into a 20° lamp-like
-     patch and partially neutralised the spectral extinction in Fex. */
-  vec3 L0 = 0.1*Fex;
-  /* Keep atmospheric forward scatter and the geometric photosphere on
-     separate HDR budgets.  Preetham's analytic Mie lobe is singular enough
-     to make a many-degree white plateau when aimed at the Sun.  Compress
-     only that circumsolar lobe, colour-preservingly; the rest of the sky is
-     untouched and the 0.533° source is added afterwards. */
-  vec3 res = ((Lin + L0)*0.045 + vec3(0.0, 0.0003, 0.00075))*uSkyGain;
-  float aureole = 1.0 - smoothstep(0.0014, 0.090, max(1.0 - ct, 0.0));
-  float peak = max(res.r, max(res.g, res.b));
-  float start = mix(10.0, 3.0, aureole);
-  float roll = mix(6.0, 2.0, aureole);
-  if (peak > start){
-    float d = peak - start;
-    float newPeak = start + d/(1.0 + d/roll);
-    res *= newPeak/max(peak, 1e-6);
+  /* Single return point: ANGLE's HLSL lowering emits an X4000
+     "potentially uninitialized" warning for multi-return functions, and
+     the extra noise sits right next to real shader diagnostics. */
+  vec3 res = vec3(0.0);
+  if (uSkySimple > 0.5){
+    res = skySimpleBaseC(dir, cloudOn);
+  } else {
+    vec3 up = vec3(0.0,1.0,0.0);
+    float zen = acos(max(0.0, dot(up, dir)));
+    float inv = 1.0/(cos(zen) + 0.15*pow(max(93.885 - degrees(zen), 1e-3), -1.253));
+    vec3 Fex = exp(-(uBetaR*(RAY_ZENITH*inv) + uBetaM*(MIE_ZENITH*inv)));
+    float ct = dot(dir, uSunDir);
+    vec3 bR = uBetaR * rayleighPhase(ct*0.5 + 0.5);
+    vec3 bM = uBetaM * hgPhase(ct, uMieG);
+    vec3 tot = max(uBetaR + uBetaM, vec3(1e-9));
+    /* in-scatter ∝ direct solar irradiance → scale by the unified E0
+       (uE0, uSunE are scalar factors — the product is a float scale) */
+    float E = uE0*uSunE;
+    /* Single-scattering radiance is linear in source irradiance.  The former
+       artistic pow(1.5) broadened the forward lobe into a giant exposure blob
+       and violated energy scaling as the sun-power control changed. */
+    vec3 Lin = E*((bR+bM)/tot)*(1.0 - Fex);
+    /* Do not apply the old low-sun sqrt boost here.  It was not a scattering
+       order; at sunset it multiplied the whole Mie lobe into a 20° lamp-like
+       patch and partially neutralised the spectral extinction in Fex. */
+    vec3 L0 = 0.1*Fex;
+    /* Keep atmospheric forward scatter and the geometric photosphere on
+       separate HDR budgets.  Preetham's analytic Mie lobe is singular enough
+       to make a many-degree white plateau when aimed at the Sun.  Compress
+       only that circumsolar lobe, colour-preservingly; the rest of the sky is
+       untouched and the 0.533° source is added afterwards. */
+    res = ((Lin + L0)*0.045 + vec3(0.0, 0.0003, 0.00075))*uSkyGain;
+    float aureole = 1.0 - smoothstep(0.0014, 0.090, max(1.0 - ct, 0.0));
+    float peak = max(res.r, max(res.g, res.b));
+    float start = mix(10.0, 3.0, aureole);
+    float roll = mix(6.0, 2.0, aureole);
+    if (peak > start){
+      float d = peak - start;
+      float newPeak = start + d/(1.0 + d/roll);
+      res *= newPeak/max(peak, 1e-6);
+    }
+    res += solarDisc(dir, ct);
+    /* moonlit ambient floor so the night ocean is not pure black */
+    res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
+    res = applyRainbow(applyTwilight(res, dir), dir);
   }
-  res += solarDisc(dir, ct);
-  /* moonlit ambient floor so the night ocean is not pure black */
-  res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
-  res = applyRainbow(applyTwilight(res, dir), dir);
   return cloudOn < 0.5 ? res : applyClouds(res, dir);
 }
 vec3 skyAmbient(vec3 dir){ return skyAmbientC(dir, 1.0); }

@@ -30,14 +30,14 @@ vec3 nightSky(vec3 sky, vec3 dir){
        cd: x = ra-0 axis, y = ra-90 axis, z = celestial pole */
     float ra  = fract(atan(cd.y, cd.x)/(2.0*PI) + 1.0);
     float dec = asin(clamp(cd.z, -1.0, 1.0))/PI + 0.5;
-    vec2 cell = texelFetch(uStarIdx,
+    vec2 cell = texelFetch(uStarAtlas,
       ivec2(int(ra*128.0)%128, min(int(dec*64.0), 63)), 0).rg;
     int start = int(cell.r), count = int(cell.g);
     for (int i = 0; i < 32; i++){
       if (i >= count) break;
       int o = (start + i)*2;
-      vec4 s0 = texelFetch(uStarList, ivec2(o%2048,     o/2048), 0);
-      vec4 s1 = texelFetch(uStarList, ivec2((o + 1)%2048, (o + 1)/2048), 0);
+      vec4 s0 = texelFetch(uStarAtlas, ivec2(o%2048,     64 + o/2048), 0);
+      vec4 s1 = texelFetch(uStarAtlas, ivec2((o + 1)%2048, 64 + (o + 1)/2048), 0);
       float c = dot(cd, s0.xyz);
       float d2 = max(1.0 - c*c, 0.0);
       /* A camera-like PSF with a sub-pixel core.  The previous ×40 HDR

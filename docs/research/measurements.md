@@ -144,6 +144,45 @@ The capture-frame draw count rises by exactly one fullscreen triangle pair
 browser/GPU budget because SwiftShader cube sampling and pass timers are not a
 60-fps predictor.
 
+### Fragment texture-unit budget — 2026-08-31
+
+A real-device report (`FRAGMENT shader texture image units count exceeds
+MAX_TEXTURE_IMAGE_UNITS(16)`) exposed that the ocean surface fragment shader
+declared 18 samplers, 17 of them active — one over the WebGL2 minimum. On
+16-unit GPUs the program fails to LINK and the ocean renders black, while
+SwiftShader (32 units) compiles it fine, so the browser-based smoke/pixel
+probes never saw the failure.
+
+Static recount of every reconstructed fragment shader:
+
+| Shader | Declared | Active |
+|---|---:|---:|
+| ocean surface | 18 | **17** (over budget) |
+| terrain | 11 | 10 |
+| boat / buoys | 9 | 8 |
+| sky / clouds / repro | 7 | 6–7 |
+| post / taa / fft / foam / ripples / probe | 1–4 | 1–4 |
+
+Fix (no visual change — the canonical `daylight` capture is bit-identical
+after: RMSE=0, ΔE=0, SSIM=1):
+
+1. The seabed height is now passed as the `vBed` varying (computed in the
+   vertex shader, which already samples the terrain for the shoaling
+   breaker) instead of re-sampling `uTerrain` per fragment. −1 sampler.
+2. The two star-catalog textures (`uStarIdx` 128×64 + `uStarList` 2048×N)
+   are merged into one `uStarAtlas` (rows 0..63 = index grid, rows 64.. =
+   star list). −1 sampler.
+
+Result: **15 active fragment samplers** in the ocean surface, under budget
+with one unit of headroom. A new static guard (`tools/sampler-budget.mjs`,
+`npm run samplers`) enforces ≤16 active samplers for every fragment shader
+and runs in both `npm test` and CI, since the software-rasterized browser
+cannot detect this class of failure.
+
+The `X4000: use of potentially uninitialized variable (f_skyAmbientC)`
+warning from ANGLE's HLSL lowering was silenced by converting
+`skyAmbientC` to a single return point with an initialized result.
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.

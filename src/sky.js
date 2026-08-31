@@ -163,7 +163,7 @@ export const SKY_U = {
   uMoonColorMap:{ value: _moonColorMap }, uMoonHeightMap:{ value: _moonHeightMap },
   uMoonTexel:{ value: _moonTexel },
   uStarRot:{ value: new THREE.Matrix3() }, uSunTrue:{ value: SUN.trueDir },
-  uStarIdx:{ value: _starLUT.idxTex }, uStarList:{ value: _starLUT.listTex },
+  uStarAtlas:{ value: _starLUT.atlasTex },
   uPlanets:{ value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
   uStarsCat:{ value: 1 }, uStarsProc:{ value: 0 }, uRainbow:{ value: 0 },
   uViewport:{ value: new THREE.Vector2(1, 1) }, uPixelAngle:{ value: 0.001 }

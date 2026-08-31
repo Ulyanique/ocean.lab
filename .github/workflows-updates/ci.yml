@@ -20,6 +20,8 @@ jobs:
         run: npm run lint:glsl
       - name: Physical probes (Hs/Tp vs theory, Monahan, Fresnel)
         run: npm run probes
+      - name: Fragment texture-unit budget (≤16 active samplers)
+        run: npm run samplers
       - name: Headless app harness (fake GL2, boot + backend switching)
         run: npm run harness
       - name: Production build

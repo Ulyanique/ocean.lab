@@ -1,9 +1,10 @@
 /* ══════════════════════════════════════════════════════════════════════
    STARS — Yale Bright Star Catalog rendered PROCEDURALLY.
    No baked sky image: the catalog (1630 stars to V 5.0) is binned into
-   a 128×64 (ra,dec) cell grid packed into two small data textures:
-     uStarIdx  128×64  RG = [start, count] into the list
-     uStarList 2048×N  two texels per star:
+   a 128×64 (ra,dec) cell grid packed into ONE data texture
+     (uStarAtlas, 2048×(64+N)):
+     rows 0..63  = cell grid, RG = [start, count] into the list
+     rows 64..   = packed stars, two texels per star:
                         texel0 = (x,y,z celestial dir, linear flux)
                         texel1 = (r,g,b colour,        brightness rank)
    The shader looks up the cell for its view direction and draws each
@@ -79,11 +80,25 @@ export function buildStarLUT(){
 
   /* pack the list: 2 texels per star */
   const H = Math.max(1, Math.ceil(list.length * 2 / LIST_W));
-  const data = new Float32Array(LIST_W * H * 4);
+  /* Single atlas texture: rows 0..CELLS_Y-1 hold the cell index grid,
+     rows CELLS_Y.. hold the packed star list. One sampler instead of two —
+     the fragment texture-unit budget on 16-unit GPUs is shared with the
+     water's spectral/foam/scene samplers, so every slot counts. */
+  const ATLAS_H = CELLS_Y + H;
+  const data = new Float32Array(LIST_W * ATLAS_H * 4);
+  for (let c = 0; c < cells.length; c++){
+    const px = c % CELLS_X, py = (c / CELLS_X) | 0;
+    const t = (py * LIST_W + px) * 4;
+    data[t] = idx[c * 4]; data[t + 1] = idx[c * 4 + 1];
+  }
   for (let i = 0; i < list.length; i++){
-    const s = list[i], o = i * 8;
-    data[o] = s.x; data[o + 1] = s.y; data[o + 2] = s.z; data[o + 3] = s.flux;
-    data[o + 4] = s.col[0]; data[o + 5] = s.col[1]; data[o + 6] = s.col[2]; data[o + 7] = s.rank;
+    const s = list[i];
+    const o0 = i * 2, o1 = i * 2 + 1;              // two texels per star
+    const x0 = o0 % LIST_W, y0 = ((o0 / LIST_W) | 0) + CELLS_Y;
+    const x1 = o1 % LIST_W, y1 = ((o1 / LIST_W) | 0) + CELLS_Y;
+    const p0 = (y0 * LIST_W + x0) * 4, p1 = (y1 * LIST_W + x1) * 4;
+    data[p0] = s.x; data[p0 + 1] = s.y; data[p0 + 2] = s.z; data[p0 + 3] = s.flux;
+    data[p1] = s.col[0]; data[p1 + 1] = s.col[1]; data[p1 + 2] = s.col[2]; data[p1 + 3] = s.rank;
   }
 
   const mk = (arr, w, h) => {
@@ -93,5 +108,5 @@ export function buildStarLUT(){
     t.needsUpdate = true;
     return t;
   };
-  return { idxTex: mk(idx, CELLS_X, CELLS_Y), listTex: mk(data, LIST_W, H) };
+  return { atlasTex: mk(data, LIST_W, ATLAS_H) };
 }

@@ -40,8 +40,8 @@ uniform sampler2D uMoonHeightMap;
 uniform vec2  uMoonTexel;
 uniform mat3  uStarRot;        // world (horizon) → celestial (equatorial) frame
 uniform vec3  uSunTrue;        // real sun direction (uSunDir crossfades to moon)
-uniform sampler2D uStarIdx;    // 128×64 cell grid: R = start, G = count
-uniform sampler2D uStarList;   // packed stars: 2 texels each (dir+flux, col+rank)
+uniform sampler2D uStarAtlas;  // rows 0..63: cell grid (R=start,G=count);
+                               // rows 64..: packed stars, 2 texels each (dir+flux, col+rank)
 uniform vec4  uPlanets[4];     // xyz = world dir, w = linear flux (0 = hidden)
 uniform float uStarsCat;       // catalog star brightness (0 = off)
 uniform float uStarsProc;      // procedural star brightness (0 = off)

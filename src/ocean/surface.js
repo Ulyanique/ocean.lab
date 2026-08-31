@@ -96,6 +96,7 @@ uniform float uL0, uL1, uL2, uTerrainSize, uIsland, uUseRip, uSurf, uTime;
 uniform int uCasc;
 out vec3 vW; out vec3 vDisp; out float vDist; out float vShoal; out float vViewZ;
 out vec3 vSurf;                       // (breaker phase, amplitude, breaking)
+out float vBed;                       // seabed height under this vertex (m, -400 = open water)
 float bedAt(vec2 p){
   vec2 uv = p/uTerrainSize + 0.5;
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return -400.0;
@@ -112,9 +113,11 @@ void main(){
   if (uCasc > 1) disp += textureLod(uD1, p.xz/uL1, 0.0).xyz*w1;
   if (uCasc > 2) disp += textureLod(uD2, p.xz/uL2, 0.0).xyz*w2;
   float shoal = 1.0;
+  vBed = -400.0;
   vSurf = vec3(0.0);
   if (uIsland > 0.5){
     float bed = bedAt(p.xz);
+    vBed = bed;
     shoal = smoothstep(0.0, 9.0, -bed);
     disp.xz *= mix(0.12, 1.0, shoal);
     disp.y  *= mix(0.20, 1.0, shoal);
@@ -132,10 +135,10 @@ void main(){
 }`,
   fragmentShader: `${GL_HEAD}${GL_SKY}${GL_NOISE}${GL_DEPTH}${GL_RIPPLE}${GL_WAKE}
 in vec3 vW; in vec3 vDisp; in float vDist; in float vShoal; in float vViewZ;
-in vec3 vSurf;
+in vec3 vSurf; in float vBed;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uSSSColor, uFoamColor;
-uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uTerrain,uZenith;
+uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
               uSSSStrength,uRefract,uUseRefract,uSSR,uUnderwater,uFogDensity,uGlitter,uUseRip,uSurf,
               uWindSpeed${REPRO_MODE ? ',uReproOutput' : ''};
@@ -143,12 +146,6 @@ uniform vec4 uMicro[4];    /* (dirx, dirz, k 1/m, slope) — sub-grid capillary 
 uniform int uCasc, uSSRSteps;
 uniform vec2 uResolution;
 layout(location=0) out vec4 oC;
-
-float bedAt(vec2 p){
-  vec2 uv = p/uTerrainSize + 0.5;
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return -400.0;
-  return texture(uTerrain, uv).r;
-}
 
 void main(){
   vec3  toEye = uCamPos - vW;
@@ -220,7 +217,7 @@ void main(){
     float fn = fbm(vW.xz*0.85 + vec2(uTime*0.04, -uTime*0.03), 4);
     foam = sat(foam*uFoamAmount*(0.45 + 1.05*fn));
     if (uIsland > 0.5){
-      float bed = bedAt(vW.xz);
+      float bed = vBed;
       if (bed > -200.0){
         float wd = max(0.0, vW.y - bed);
         float shore = 1.0 - smoothstep(0.0, uShoreWidth, wd);
