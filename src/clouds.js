@@ -264,9 +264,12 @@ export function renderClouds(t){
   _cloudLightColor.copy(SUN.color).divideScalar(SUN_POWER_REF);
   u.uSunColor.value.copy(SUN.cloudColor).lerp(_cloudLightColor, SUN.night);
   /* Volume particles intercept beam radiance rather than horizontal-plane
-     irradiance, so no extra low-elevation cosine belongs here.  A modest
-     night multiplier compensates for display/scotopic compression only. */
-  u.uSunStrength.value = 3.0*(1.0 + 1.2*SUN.night);
+     irradiance, so no extra low-elevation cosine belongs here.  The beam
+     keeps its physical daytime strength all night: SUN.color already carries
+     the ~400 000× moonlight dimming plus moon phase and elevation, so the
+     former ×2.2 "scotopic" boost only brightened moonlit clouds into a
+     washed grey band around the moon. */
+  u.uSunStrength.value = 3.0;
   /* The ambient fill is scattered skylight, so it must collapse with the
      sky at night.  The fog/haze tint above dims only ~4-5× (its job is the
      spectral shift, not the energy); with a constant 0.72 the clouds kept a

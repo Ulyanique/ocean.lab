@@ -237,28 +237,40 @@ while the real sky collapses ~100× (day ≈1–10 → night ≈0.015). The clou
 therefore kept a ~0.05 luma blue floor independent of the moon — brighter
 than the moonless sky itself.
 
-Fix (`src/clouds.js`): drive the ambient per frame with the daylight factor,
+Fix (`src/clouds.js`), two parts:
+
+1. Drive the ambient per frame with the daylight factor,
 
 ```js
 u.uAmbient.value = 0.72*(1.0 - 0.95*SUN.night);
 ```
 
 so the fill is bit-identical at day (`night = 0`) and collapses to ~4% at
-deep night, leaving moonlit clouds lit by the (cool, directional) moon beam
-plus a small sky-consistent ambient. Measured before → after:
+deep night.
 
-| Quantity | Before | After |
-|---|---:|---:|
-| Cloud scatter luma (HDR) | 0.069 | 0.033 |
-| Cloud/sky luma ratio | 4.9× | 2.3× |
-| Cloud LDR luma (0..255) | 49 | 24 |
-| Cloud RGB | 39,51,64 | 13,25,37 |
+2. Remove the ×2.2 "scotopic" night boost on the beam — `uSunStrength`
+stays 3.0 all night. `SUN.color` already carries the ~400 000× moonlight
+dimming plus moon phase and elevation, so the boost only brightened
+moonlit clouds into a washed grey band around the moon.
 
-The sky itself is unchanged (0.0147 both) — the fix touches only the cloud
+Measured (moonlit broken cloud, `cloudCover 0.6`, 640×360, SwiftShader):
+
+| Quantity | Before | After (1) ambient | After (1+2) beam |
+|---|---:|---:|---:|
+| Cloud LDR luma (0..255) | 49 | 24 | 21 |
+| Cloud/sky luma ratio | 4.9× | 2.3× | 2.3× |
+| Cloud RGB | 39,51,64 | 13,25,37 | 11,22,34 |
+
+And the moonless case now stays a black silhouette: cloud luma 12 vs sky
+9.8 (ratio 1.2, RGB 16,10,16) — clouds can no longer be brighter than the
+night sky when there is no moon to light them.
+
+The sky itself is unchanged by both edits — they touch only the cloud
 volume (screen buffer and the shared 128² environment/IBL cube, which reuse
-the same uniforms). Day scenes are bit-identical by construction. Two
-harness checks guard the behaviour: the fill is <0.10 at `sunElev −25` and
-restored >0.70 in daylight.
+the same uniforms). Day scenes are bit-identical by construction (`night =
+0` leaves both expressions at their daytime values). Three harness checks
+guard the behaviour: the fill is <0.10 at `sunElev −25`, restored >0.70 in
+daylight, and the beam strength stays 3.0 at night.
 
 ## Targets for later phases
 

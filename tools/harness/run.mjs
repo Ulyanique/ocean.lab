@@ -420,6 +420,9 @@ console.log('── N: sky/cloud continuity + physical overcast');
   check('cloud ambient fill restored in daylight',
         volPass.u.uAmbient.value > 0.70,
         'got ' + volPass.u.uAmbient.value.toFixed(3));
+  check('moon beam keeps physical strength at night (no scotopic boost)',
+        volPass.u.uSunStrength.value === 3.0,
+        'got ' + volPass.u.uSunStrength.value.toFixed(2));
 }
 
 console.log('── O: calibrated celestial sources + gaze adaptation');
