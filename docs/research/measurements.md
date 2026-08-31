@@ -1,0 +1,158 @@
+# Renderer measurements
+
+All display measurements must name scene, dimensions, capture frame, seed,
+browser and GPU. Values from different GPUs are compared perceptually, not
+byte-for-byte. Raw reference buffers are generated with `npm run pxprobe`.
+
+## Protocol
+
+Canonical capture:
+
+- viewport: 640×360;
+- capture frame: 48;
+- fixed timestep: 1/60 s;
+- seed: 1337;
+- tonemap: Neutral;
+- render scale: 1;
+- water: WebGL2 FFT, no cascade interleave;
+- clouds: volumetric raymarch, 48 view steps;
+- date: 2026-08-30, fixed manual sun/moon controls per scene.
+
+Buffers and units are documented in `tools/golden/manifest.json`.
+
+## Instrument verification — 2026-08-30
+
+Two independent `overcast` captures at 320×180, frame 12, seed 1337 on the
+same portable Chromium/SwiftShader stack were compared:
+
+| Metric | Result |
+|---|---:|
+| RGBA byte RMSE | 0 |
+| Maximum channel error | 0 |
+| Mean / p95 / p99 ΔE2000 | 0 / 0 / 0 |
+| Block SSIM | 1.0 |
+
+This verifies deterministic camera, fixed stepping, FFT phase, TAA/cloud
+jitter sequence and CPU rain/churn RNG on a fixed implementation.
+
+## Initial findings
+
+### Daylight exposure ceiling
+
+Canonical `daylight`, 640×360, frame 48, seed 1337, portable
+Chromium/SwiftShader:
+
+| Metric | Value |
+|---|---:|
+| Median final-display luminance Y | 0.899 |
+| Pixels with any channel at ≥254.7/255 | 5.35% |
+
+The frame remains readable, but the median is too close to display white and
+large regions lose highlight separation. This confirms that the current
+sun-angle/gaze heuristic is not enough for maximal realism. The next exposure
+iteration should meter the HDR framebuffer (percentile-clipped log-luminance),
+then apply the existing asymmetric eye response to the measured EV target.
+
+The 320×180/frame-12 eight-scene smoke sweep also completed without browser,
+shader or capture errors. Those early-warm-up values are diagnostic only and
+must not be used as golden calibration numbers.
+
+### Celestial and sunset-cloud pass
+
+Canonical `sun-gaze`, `golden-hour` and `night` captures were repeated at
+640×360, frame 48, seed 1337 on portable Chromium/SwiftShader after separating
+the photosphere from atmospheric scatter and adding measured lunar maps:
+
+| Scene | Median LDR Y | Display-ceiling pixels | Max HDR Y |
+|---|---:|---:|---:|
+| sun-gaze | 0.236 | 0% | 34.010 |
+| golden-hour | 0.206 | 0% | 10.399 |
+| night | 0.055 | 0% | 1.212 |
+
+The low daylight medians are expected in these two deliberately source-centred
+views: gaze adaptation protects highlights while leaving the geometric source
+resolved. At physical size, the mean LDR luminance of the central solar core
+is 0.886 in `sun-gaze` versus 0.581 in the surrounding 0.8–2.7° annulus. In
+`golden-hour` through partial cloud it is 0.657 versus 0.468. Thus the disc
+remains separated after TAA, bloom, adaptation and Neutral tone mapping rather
+than becoming the previous many-degree plateau.
+
+For cloudy upper-sky pixels in `golden-hour`, mean pre-composite cloud scatter
+is RGB=(0.466, 0.321, 0.260): R/G=1.45 and R/B=1.79. This checks that the
+long-path solar spectrum survives single and multiple cloud scattering instead
+of returning to neutral white. Cloud coverage remains 39.3%; this is not a
+clear-sky workaround.
+
+The Moon remains physically sized in the canonical view. A validation-only
+5° camera crop (same shader and source size) resolved LROC/LOLA surface
+contrast with disc luminance coefficient of variation 0.16 and range
+0.517–0.984. A half-phase crop produced the spherical terminator and a
+lit/unlit hemisphere ratio of 11.4. Generic low cloud cover no longer creates
+the former synthetic 22° dark circular patch.
+
+The added detail does not add a full-frame texture path: LROC/LOLA accesses are
+inside the lunar-disc branch. The atmospheric hot path also removed two vector
+`pow` operations, and removal of the false 22° halo eliminates a per-pixel
+`acos`, exponentials and ring shaping at night.
+
+### Shared volumetric sky/cloud environment — 2026-08-31
+
+The canonical `golden-hour` scene was captured at 640×360/frame 48 on the same
+portable Chromium/SwiftShader stack after introducing the 128² half-float HDR
+cube. This candidate remains in `tools/probe-out`; it is **not** a promoted
+golden.
+
+The repro pass projects both radiance sources into the exact jittered camera:
+(1) resolved screen clouds composited over the celestial atmosphere and (2)
+the world-direction environment cube. A scale-4 Laplacian suppresses the
+smooth atmospheric gradient, then searches ±6 pixels for cloud-detail
+alignment:
+
+| Sky registration metric | Result |
+|---|---:|
+| Best full-resolution offset | −1, −1 px |
+| Angular offset | 0.193° |
+| Offset in 128² cube angular texels | **0.274 texel** |
+| Detail correlation at zero / best | 0.511 / 0.522 |
+| Linear RGB RMSE / relative RMSE | 0.0288 / 0.0625 |
+| Log-luminance RMSE | 0.0131 |
+
+Thus the optimum remains inside one angular environment texel; there is no
+face-orientation, camera-frustum or mirrored-coordinate displacement. Residual
+difference is expected from the cube's angular prefilter, stable per-direction
+jitter, screen TAA and the amortized age of individual faces. Both paths
+contain the identical `GL_CLOUD_MARCH` source, so this is estimator/filter
+difference rather than a second density or scattering model.
+
+No cloud, water or output quality knob was reduced: both volume paths use all
+48 cloud steps and the existing detail/light marches; screen clouds stay at
+their prior half resolution, the water grid/SSR/output resolution are
+unchanged. The environment adds one 128² face every other frame after a
+six-frame warm-up. On software SwiftShader, coarse pass-query medians changed
+as follows (useful for A/B plumbing, not a hardware frame budget):
+
+| Group | Before, ms | Shared environment, ms | Change |
+|---|---:|---:|---:|
+| simulation (control) | 124.75 | 126.91 | +1.7% |
+| atmosphere | 915.33 | 955.03 | +4.3% |
+| opaque scene | 855.33 | 927.04 | +8.4% |
+| water | 1045.56 | 1163.07 | +11.2% |
+| post | 158.75 | 157.45 | −0.8% |
+
+The capture-frame draw count rises by exactly one fullscreen triangle pair
+(99→100); CPU median is 1.1→1.2 ms. Real-hardware performance still needs a
+browser/GPU budget because SwiftShader cube sampling and pass timers are not a
+60-fps predictor.
+
+## Targets for later phases
+
+- Final daylight clipping: <0.5% excluding the geometric solar disc.
+- Foam coverage at U10≈10.5 m/s: 1.2–1.8% of valid water pixels.
+- Reflected/cloud directional registration: ≤1 environment angular texel
+  (current canonical result: 0.274).
+- Exact dielectric Fresnel: numerical error <1e-4 against the analytic curve.
+- H2 crest/trough slope asymmetry: >1.3 in the dedicated wave profile.
+- Atmospheric transmittance: compare RGB against the shared Rayleigh/Mie LUT,
+  not a hand-tuned horizon colour.
+- Golden regression defaults: RMSE ≤0.02, p95 ΔE2000 ≤2, SSIM ≥0.99; tighter
+  same-GPU gates may be introduced after baseline promotion.

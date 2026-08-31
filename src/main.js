@@ -21,7 +21,7 @@ import { skyMesh, SUN } from './sky.js';
 import { updateAstro } from './astro.js';
 import { terrainMat, terrainMesh, rebuildTerrain } from './terrain.js';
 import { buoyMeshes } from './buoys.js';
-import { boatMeshes, boatU, boatState, updateBoat } from './boat.js';
+import { boatMeshes, boatU, boatState, BOAT_DIMENSIONS, updateBoat } from './boat.js';
 import { simulate, resRT, foamRT, clearFoam, probeHeight, waterDispTex, waterDerivTex } from './ocean/sim.js';
 import * as SIM from './ocean/sim.js';
 import { probePass } from './ocean/probe.js';
@@ -49,11 +49,15 @@ import { renderBloom } from './app/bloom.js';
 import { hudTick } from './app/hud.js';
 import { shaderWatch } from './app/shaderWatch.js';
 import { autoQualityTick } from './app/autoQuality.js';
-import { gpuFrameBegin, gpuFrameEnd } from './app/gpuTimer.js';
+import { gpuFrameBegin, gpuFrameEnd, gpuPassBegin, gpuPassEnd } from './app/gpuTimer.js';
 import { loadSettings, scheduleSave, resetSettings } from './app/persist.js';
 import { setOnSwitched, defineComponent } from './app/backends.js';
 import { renderClouds, cloudsResize } from './clouds.js';
 import { requestShot, grabIfPending } from './app/screenshot.js';
+import { random } from './app/random.js';
+import {
+  initRepro, reproFixedDt, reproStartTime, reproFrameBegin, reproFrameComplete
+} from './app/repro.js';
 
 /* ── static uniform wiring ───────────────────────────────────────────── */
 for (let c = 0; c < CASC; c++){
@@ -120,6 +124,15 @@ function syncSceneToggles(){
   buoyMeshes.forEach(b => { b.visible = F.buoys; });
   boatMeshes.forEach(b => { b.visible = F.boat; });
 }
+/* One extra water-only draw at the chosen reference frame. It reuses the
+   exact displaced surface shader but routes encoded normal+foam to colour. */
+function renderNormalFoam(target){
+  oceanU.uReproOutput.value = 1.0;
+  renderer.setRenderTarget(target);
+  renderer.clear(true, false, false);
+  renderer.render(oceanMesh, camera);
+  oceanU.uReproOutput.value = 0.0;
+}
 syncSceneToggles();
 
 /* ── splash: unproject a double-click onto the y=0 plane ─────────────── */
@@ -168,7 +181,14 @@ function scheduleTerrainRebuild(){
   clearTimeout(terrainTimer);
   terrainTimer = setTimeout(() => { rebuildTerrain(); }, 180);
 }
-const hadSaved = loadSettings();
+/* Reference mode owns all state and deliberately ignores localStorage. */
+const reproEnabled = initRepro();
+const hadSaved = reproEnabled ? false : loadSettings();
+if (reproEnabled){
+  boatState.angle = 1.90;
+  updateBoat(0, 0);
+  syncSceneToggles();
+}
 buildUI({
   onScaleChange: allocTargets,
   onMeshChange:  rebuildOceanMesh,
@@ -198,7 +218,7 @@ clearFoam();
 clearRipples();
 
 /* ── main loop ───────────────────────────────────────────────────────── */
-let simTime = 0, last = performance.now();
+let simTime = reproStartTime(), last = performance.now();
 let waterY = 0, under = 0, ready = false, simAccum = 0, probeCounter = 0, wetLens = 0;
 
 /* surface a per-frame exception in the HUD (throttled) instead of letting it
@@ -218,7 +238,9 @@ function loop(now){
   requestAnimationFrame(loop);
   try {
   shaderWatch.tick();
-  const dt = Math.min(0.05, Math.max(0.0005, (now - last) / 1000));
+  reproFrameBegin();
+  const realDt = Math.min(0.05, Math.max(0.0005, (now - last) / 1000));
+  const dt = reproFixedDt(realDt);
   last = now;
   const running = F.waves && !ctl.paused;
   if (running) simTime += dt * P.timeScale;
@@ -237,6 +259,7 @@ function loop(now){
   taaJitter();               // sub-pixel jitter for temporal supersampling
 
   gpuFrameBegin();
+  gpuPassBegin('simulation');
 
   /* ---- ocean simulation (throttleable via Q.simRate) ---- */
   if (running){
@@ -253,10 +276,11 @@ function loop(now){
      whenever the boat crosses the camera-following ripple domain */
   if (F.ripples && F.boat && !ctl.paused && running){
     const bdx = boatState.x - camera.position.x, bdz = boatState.z - camera.position.z;
-    if (bdx * bdx + bdz * bdz < 72 * 72 && Math.random() < dt * 14){
-      addDrop(boatState.x - boatState.fx * 5.5 + (Math.random() - 0.5) * 2,
-              boatState.z - boatState.fz * 5.5 + (Math.random() - 0.5) * 2,
-              0.9 + Math.random() * 0.8, 0.016 * Math.min(P.boatSpeed / 7, 2));
+    if (bdx * bdx + bdz * bdz < 72 * 72 && random() < dt * 14){
+      const stern = BOAT_DIMENSIONS.length*0.5 + 0.8;
+      addDrop(boatState.x - boatState.fx * stern + (random() - 0.5) * 2,
+              boatState.z - boatState.fz * stern + (random() - 0.5) * 2,
+              0.9 + random() * 0.8, 0.016 * Math.min(P.boatSpeed / 7, 2));
     }
   }
   if (F.ripples && !ctl.paused) stepRipples(dt * P.timeScale, camera.position.x, camera.position.z);
@@ -271,11 +295,14 @@ function loop(now){
     boatU.uFwd.value.set(boatState.fx, boatState.fz);
     boatU.uCamPos.value.copy(camera.position);
     /* outward heel on the circle: tan φ = a_c/g = U²/(R·g), softened */
-    boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed / (330 * 9.81)) * 2.2;
+    boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed /
+                                   (boatState.radius * 9.81)) * 2.2;
     oceanU.uWakeAmp.value = P.wakeAmp;
     oceanU.uBoatPhase.value = boatState.angle;
+    oceanU.uBoatR.value = boatState.radius;
     oceanU.uBoatU.value = Math.max(P.boatSpeed, 2.0);
   } else oceanU.uWakeAmp.value = 0;
+  gpuPassEnd();
 
   /* ---- spray particles (stateless GPU pool, one draw call) ----
      visible for wind-torn crests (wind > 4) OR the boat's bow spray */
@@ -345,10 +372,10 @@ function loop(now){
     shoreDist: F.island ? Math.max(0, Math.hypot(camera.position.x, camera.position.z) - 260) : 1e5
   });
 
+  gpuPassBegin('atmosphere');
   /* ---- volumetric cloud buffers (before zenith + scene: both read them) ----
      Runs every frame so the camera can orbit through the deck; uses the
-     TAA-jittered camera for reprojection consistency. No-op unless the
-     'raymarch' backend is active. */
+     TAA-jittered camera for reprojection consistency. */
   renderClouds(simTime);
 
   /* ---- 1×1 zenith ambient cache (shared by the water shader) ---- */
@@ -358,14 +385,18 @@ function loop(now){
   /* ---- IBL probe cubes for the island / boat / buoys (after the cloud
      buffers, before the scene pass that consumes them) ---- */
   if (F.island || F.boat || F.buoys) renderIBL();
+  gpuPassEnd();
 
+  gpuPassBegin('opaque-scene');
   /* ---- scene pass (sky + optional island / buoys) ---- */
   skyMesh.position.copy(camera.position);
   skyMesh.updateMatrixWorld(true);
   renderer.setRenderTarget(T.sceneRT);
   renderer.clear(true, true, false);
   renderer.render(sceneA, camera);
+  gpuPassEnd();
 
+  gpuPassBegin('water');
   /* ---- water pass: blit colour+depth, then draw the surface ---- */
   renderer.setRenderTarget(T.mainRT);
   renderer.clear(true, true, false);
@@ -377,7 +408,9 @@ function loop(now){
   oceanU.uNear.value = camera.near; oceanU.uFar.value = camera.far;
   renderer.setRenderTarget(T.mainRT);
   renderer.render(sceneO, camera);
+  gpuPassEnd();
 
+  gpuPassBegin('post');
   /* ---- post chain ---- */
   const sceneTex = taaResolve();       // TAA history (or mainRT when off)
   renderRays(under, sceneTex);
@@ -391,7 +424,9 @@ function loop(now){
   finalPass.u.uTexel.value.set(1 / T.RW, 1 / T.RH);
   finalPass.u.uNear.value = camera.near; finalPass.u.uFar.value = camera.far;
   finalPass.to(null);
+  gpuPassEnd();
 
+  reproFrameComplete({ sceneTexture:sceneTex, finalPass, renderNormalFoam });
   gpuFrameEnd();
   grabIfPending();
 

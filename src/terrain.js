@@ -142,6 +142,8 @@ step('generating island…');
 const TR = TERRAIN_RES;
 const heights = new Float32Array((TR + 1) * (TR + 1));
 const terrainTexData = new Uint16Array((TR + 1) * (TR + 1) * 4);
+/* Updated on every rebuild from the outermost shallow-water sample. */
+let safeBoatRadius = 650;
 
 export const terrainTex = new THREE.DataTexture(terrainTexData, TR + 1, TR + 1, THREE.RGBAFormat, THREE.HalfFloatType);
 terrainTex.minFilter = terrainTex.magFilter = THREE.LinearFilter;
@@ -167,14 +169,39 @@ function sampleH(i, j){
   return heights[j * (TR + 1) + i];
 }
 
+/* CPU queries used by camera/boat safety.  They read the exact same
+   heightfield that was uploaded to the water and terrain shaders. */
+export function terrainHeightAt(x, z){
+  const half = TERRAIN_SIZE*0.5;
+  const gx = (x + half)/TERRAIN_SIZE*TR;
+  const gz = (z + half)/TERRAIN_SIZE*TR;
+  if (gx < 0 || gx > TR || gz < 0 || gz > TR) return -400;
+  const x0 = Math.floor(gx), z0 = Math.floor(gz);
+  const x1 = Math.min(TR, x0 + 1), z1 = Math.min(TR, z0 + 1);
+  const tx = gx - x0, tz = gz - z0;
+  const a = sampleH(x0, z0)*(1 - tx) + sampleH(x1, z0)*tx;
+  const b = sampleH(x0, z1)*(1 - tx) + sampleH(x1, z1)*tx;
+  return a*(1 - tz) + b*tz;
+}
+export function terrainSafeBoatRadius(){ return safeBoatRadius; }
+
 /* full rebuild: heightfield → lookup texture + mesh positions/normals */
 export function rebuildTerrain(){
   const terrainH = makeHeightFn();
   const stepW = TERRAIN_SIZE / TR, half = TERRAIN_SIZE * 0.5;
+  let outerShallow = 0;
   for (let j = 0; j <= TR; j++){
     const z = -half + j * stepW;
-    for (let i = 0; i <= TR; i++) heights[j * (TR + 1) + i] = terrainH(-half + i * stepW, z);
+    for (let i = 0; i <= TR; i++){
+      const x = -half + i * stepW;
+      const h = terrainH(x, z);
+      heights[j * (TR + 1) + i] = h;
+      /* Include the surf/reef shallows, not only dry land.  A 140 m sea
+         room keeps the 15.5 m yacht and its Kelvin wake off the beach. */
+      if (h > -2.5) outerShallow = Math.max(outerShallow, Math.hypot(x, z));
+    }
   }
+  safeBoatRadius = Math.max(650, outerShallow + 140);
   for (let j = 0; j <= TR; j++) for (let i = 0; i <= TR; i++){
     const o = (j * (TR + 1) + i) * 4;
     const v = THREE.DataUtils.toHalfFloat(heights[j * (TR + 1) + i]);
@@ -318,7 +345,9 @@ void main(){
   vec3 v = vW - uCamPos;
   float dist = length(v);
   float f = 1.0 - exp(-dist*dist*uFogDensity*uFogDensity);
-  col = mix(col, skyRadiance(normalize(v)), sat(f)*step(0.0, vW.y + 0.5));
+  /* Point stars are extinct in this horizon haze and evaluating their
+     catalog loop per terrain fragment only wastes GPU time. */
+  col = mix(col, skyRough(normalize(v), 0.10), sat(f)*step(0.0, vW.y + 0.5));
   oC = vec4(min(col, vec3(900.0)), 1.0);
 }`
 });

@@ -16,10 +16,20 @@ export { pass as zenithPass };                  // exposed for tests / GLSL lint
 const pass = makePass(`${GL_HEAD}${GL_SKY}
 layout(location=0) out vec4 oC;
 void main(){
-  vec3 a = skyAmbient(vec3(0.0, 1.0, 0.0));
-  /* volumetric clouds: the diffuse ambience drops with the real
-     transmittance straight overhead (centre of the shadow map) */
-  if (uCloudMode > 0.5) a *= texture(uClShadow, vec2(0.5, 0.5)).r;
+  vec3 a;
+  if (uCloudMode > 0.5 && uSkyEnvReady > 0.5){
+    /* Actual overhead radiance, already containing volume scatter and
+       transmittance. A broad mip is the old cache's intended diffuse scale. */
+    a = textureLod(uSkyEnv, vec3(0.0, 1.0, 0.0), 3.0).rgb;
+  } else {
+    a = skyAmbient(vec3(0.0, 1.0, 0.0));
+    /* Startup/backend fallback while the six environment faces warm. */
+    if (uCloudMode > 0.5){
+      float directT = texture(uClShadow, vec2(0.5, 0.5)).r;
+      float diffuseFloor = mix(0.42, 0.18, smoothstep(0.55, 1.0, uCloudCover));
+      a *= max(directT, diffuseFloor);
+    }
+  }
   oC = vec4(a, 1.0);
 }`, mix2(SKY_U, {}));
 

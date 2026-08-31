@@ -78,6 +78,9 @@ export function taaJitter(){
   /* NDC offset via the projection skew terms — sub-pixel amplitude */
   camera.projectionMatrix.elements[8] += (2 * j[0]) / T.RW;
   camera.projectionMatrix.elements[9] += (2 * j[1]) / T.RH;
+  /* Any screen-space ray reconstruction (volumetric clouds) must invert
+     the jittered projection, not the pre-jitter matrix cached by three.js. */
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 }
 
 /* call AFTER the water pass: resolves history, returns the texture the

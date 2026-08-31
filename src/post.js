@@ -26,10 +26,12 @@ uniform sampler2D uTex;
 uniform vec2 uTexel;
 uniform float uThresh, uKnee;
 layout(location=0) out vec4 oC;
-vec3 tap(vec2 o){ return min(texture(uTex, vUv + o*uTexel).rgb, vec3(420.0)); }
+/* Clamp only the bloom source, never the scene itself.  The former 420×
+   cap let the solar disc flood every mip and turn the complete frame white. */
+vec3 tap(vec2 o){ return min(texture(uTex, vUv + o*uTexel).rgb, vec3(24.0)); }
 void main(){
   vec3 c = (tap(vec2(-1,-1)) + tap(vec2(1,-1)) + tap(vec2(-1,1)) + tap(vec2(1,1)))*0.25;
-  float br = max(c.r, max(c.g, c.b));
+  float br = dot(c, vec3(0.2126, 0.7152, 0.0722));
   float s  = clamp(br - uThresh + uKnee, 0.0, 2.0*uKnee);
   s = s*s/(4.0*uKnee + 1e-4);
   oC = vec4(c*max(s, br - uThresh)/max(br, 1e-4), 1.0);
@@ -119,7 +121,7 @@ void main(){
    Each backend is a GLSL snippet defining `vec3 tonemap(vec3 x)` applied
    to the linear scene colour AFTER exposure. Switching rebuilds the
    final-pass shader (one program recompile). */
-function tonemapGLSL(id){ return TONEMAP_GLSL[id] || TONEMAP_GLSL.aces; }
+function tonemapGLSL(id){ return TONEMAP_GLSL[id] || TONEMAP_GLSL.neutral; }
 
 /* ── final composite: supersample resolve, underwater fog + rays, tonemap */
 export function finalPassFS(tonemapId){
@@ -222,7 +224,7 @@ void main(){
 }`;
 }
 
-export const finalPass = makePass(finalPassFS(), {
+export const finalPass = makePass(finalPassFS(B.tonemap), {
   uScene:{ value: null }, uBloom:{ value: null }, uDepth:{ value: null }, uRays:{ value: null },
   uTexel:{ value: new THREE.Vector2() }, uExposure:{ value: 1 }, uBloomStr:{ value: 0.4 },
   uUnder:{ value: 0 }, uUWDensity:{ value: 0.035 }, uTime:{ value: 0 }, uVignette:{ value: 0.34 },

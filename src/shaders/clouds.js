@@ -6,11 +6,16 @@
    ══════════════════════════════════════════════════════════════════════ */
 
 /* shared uniforms (referenced by the noise/envelope chunk below) */
+/* Layer state shared by the screen march, environment cube and shadow map. */
+export const GL_CLOUD_LAYER_UNIFORMS = `
+uniform vec3 uDrift;
+uniform float uBase, uHeight, uHalfXZ, uDensity, uCoverage, uCoverageEdge,
+              uNoiseScale, uHeightFalloff, uOvercast;
+`;
 export const GL_CLOUD_UNIFORMS = `
 uniform mat4 uInvProj, uInvView;
-uniform vec3 uCamPos, uSunDir, uDrift;
-uniform float uBase, uHeight, uHalfXZ, uDensity, uCoverage, uCoverageEdge,
-              uNoiseScale, uHeightFalloff, uEdgeFade;
+uniform vec3 uCamPos, uSunDir;
+${GL_CLOUD_LAYER_UNIFORMS}
 `;
 
 /* shared noise/envelope (view march + shadow pass must agree) */
@@ -38,46 +43,54 @@ float cfbm(vec3 p, int oct){
   }
   return v;
 }
-/* vertical / slab-wall envelope, 0 outside the layer; yl = 0..1 in-layer */
+/* Vertical envelope only.  The old camera-centred XZ box had literal
+   axis-aligned walls; at grazing angles they were the reported square sky.
+   An atmospheric layer is unbounded horizontally. */
 float cprof(vec3 p, out float yl){
   yl = (p.y - uBase) / max(uHeight, 1e-3);
-  vec2 rel = abs(p.xz - uCamPos.xz);
-  vec2 e = uHalfXZ - rel;
-  float edge = smoothstep(0.0, uEdgeFade, min(e.x, e.y));
-  if (yl <= 0.0 || yl >= 1.0 || edge <= 0.001) return 0.0;
-  return edge * smoothstep(0.0, 0.10, yl) * smoothstep(1.0, 0.80, yl);
+  if (yl <= 0.0 || yl >= 1.0) return 0.0;
+  return smoothstep(0.0, 0.10, yl) * smoothstep(1.0, 0.78, yl);
 }
-/* cheap density (shadow pass, light march): 3 octaves, no detail erosion */
+/* Shared low-cost density for shadow and light rays.  uDensity is an
+   extinction coefficient in m^-1 (not an arbitrary 0..1 opacity). */
 float cdens(vec3 p){
   float yl;
   float prof = cprof(p, yl);
   if (prof <= 0.0) return 0.0;
-  float n = cfbm(p*uNoiseScale + uDrift, 3)*1.07;
-  float cov = uCoverage*(1.0 - uHeightFalloff*yl);
+  vec3 q = p*uNoiseScale + uDrift;
+  float macro = cvn(q*0.19 + vec3(11.0, 3.0, -7.0));
+  float n = cfbm(q + vec3((macro - 0.5)*0.7), 3)*1.07;
+  float cov = uCoverage*(1.0 - uHeightFalloff*yl) + (macro - 0.5)*0.12;
   float th = 1.0 - cov;
-  return smoothstep(th - uCoverageEdge, th + uCoverageEdge, n)*prof*uDensity;
+  float shaped = smoothstep(th - uCoverageEdge, th + uCoverageEdge, n);
+  /* Once the control enters the overcast range, add a continuous stratus
+     body.  At 100% cover no random pinhole may pass direct sunlight. */
+  float stratus = uOvercast*(0.48 + 0.16*cvn(q*1.7 + 29.0));
+  return max(shaped, stratus)*prof*uDensity;
 }
 `;
 
 /* pass 1 body: the volume march (half-res HDR, scatter.rgb + transmittance.a) */
-export const GL_CLOUD_VOL = `
-in vec2 vUv;
+export const GL_CLOUD_MARCH = `
 uniform vec3 uSunColor, uFogColor, uHazeColor;
 uniform float uFrame, uDetail, uDetailScale, uSteps, uMaxSpan, uLightStepSize,
               uAniso, uAmbient, uSunStrength;
-layout(location=0) out vec4 oC;
 
 /* full density (view march): 4 octaves + a detail octave that frays edges */
 float cdensFull(vec3 p, out float yl){
   float prof = cprof(p, yl);
   if (prof <= 0.0) return 0.0;
   vec3 q = p*uNoiseScale + uDrift;
+  float macro = cvn(q*0.19 + vec3(11.0, 3.0, -7.0));
+  /* Mild domain warp removes the unmistakable stacked-fBm look. */
+  q += vec3(cvn(q*0.43 + 5.0), cvn(q*0.37 + 13.0), cvn(q*0.41 - 9.0))*0.42;
   float n = cfbm(q, 4);
-  float cov = uCoverage*(1.0 - uHeightFalloff*yl);
+  float cov = uCoverage*(1.0 - uHeightFalloff*yl) + (macro - 0.5)*0.12;
   float th = 1.0 - cov;
   float d = smoothstep(th - uCoverageEdge, th + uCoverageEdge, n);
   if (d > 0.001 && uDetail > 0.0)
     d = clamp(d - (1.0 - d)*cfbm(q*uDetailScale + uDrift*2.0 + 19.0, 3)*uDetail, 0.0, 1.0);
+  d = max(d, uOvercast*(0.48 + 0.16*cvn(q*1.7 + 29.0)));
   return d*prof*uDensity;
 }
 /* sun-ward optical depth: 5 exponentially spaced cheap samples */
@@ -91,51 +104,68 @@ float hg(float c, float g){
   float g2 = g*g;
   return (1.0 - g2)/(12.5663706*pow(1.0 + g2 - 2.0*g*c, 1.5));
 }
-vec2 hitBox(vec3 ro, vec3 rd, vec3 bmin, vec3 bmax){
-  vec3 inv = 1.0/rd;
-  vec3 t0 = (bmin - ro)*inv, t1 = (bmax - ro)*inv;
-  vec3 tmin = min(t0, t1), tmax = max(t0, t1);
-  return vec2(max(max(tmin.x, tmin.y), tmin.z),
-              min(min(tmax.x, tmax.y), tmax.z));
+vec2 hitLayer(vec3 ro, vec3 rd){
+  /* Parallel rays only hit when the camera itself is inside the deck. */
+  if (abs(rd.y) < 1e-5){
+    if (ro.y > uBase && ro.y < uBase + uHeight) return vec2(0.0, uMaxSpan);
+    return vec2(1.0, -1.0);
+  }
+  float a = (uBase - ro.y)/rd.y;
+  float b = (uBase + uHeight - ro.y)/rd.y;
+  return vec2(min(a, b), max(a, b));
 }
-void main(){
-  vec4 view = uInvProj*vec4(vUv*2.0 - 1.0, 1.0, 1.0);
-  view /= view.w;
-  vec3 rd = normalize((uInvView*view).xyz - uCamPos);
-  vec3 cen = vec3(uCamPos.x, 0.0, uCamPos.z);
-  vec2 hit = hitBox(uCamPos, rd,
-                    cen + vec3(-uHalfXZ, uBase, -uHalfXZ),
-                    cen + vec3( uHalfXZ, uBase + uHeight, uHalfXZ));
+vec4 marchCloud(vec3 ro, vec3 rd, float dither){
+  vec2 hit = hitLayer(ro, rd);
   float tN = max(hit.x, 0.0);
   float tF = min(hit.y, tN + uMaxSpan);
-  if (tF <= tN){ oC = vec4(0.0); return; }
+  if (tF <= tN){
+    /* A perfectly horizontal ray never intersects a flat layer.  Real
+       atmosphere/earth curvature replaces that measure-zero clear line
+       with cloud haze; otherwise full overcast showed a white horizon seam. */
+    float horizonOc = uOvercast*smoothstep(-0.008, 0.012, rd.y);
+    float tr = mix(1.0, 0.14, horizonOc);
+    return vec4(uHazeColor*(1.0 - tr), tr);
+  }
 
   float span = tF - tN;
   float stepLen = span/uSteps;
   float cosT = dot(rd, uSunDir);
   /* per-ray multi-scatter phase set: sharp forward lobe + back lobe,
      flattening toward isotropic with each "scattering" */
-  float ph0 = mix(hg(cosT, uAniso), hg(cosT, -0.22), 0.22);
-  float ph1 = mix(hg(cosT, uAniso*0.55), 0.0796, 0.35);
+  /* A thick overcast has multiply-scattered away the sharp forward solar
+     lobe, so it must not show a moon-like white dot where the sun is. */
+  float gCloud = uAniso*(1.0 - 0.88*uOvercast);
+  float ph0 = mix(hg(cosT, gCloud), hg(cosT, -0.22), 0.22);
+  float ph1 = mix(hg(cosT, gCloud*0.55), 0.0796, 0.35);
   const float ph2 = 0.0796;
 
-  /* per-frame jitter — the temporal resolve averages it to smoothness */
-  float dither = ch13(vec3(gl_FragCoord.xy, mod(uFrame, 64.0)));
   float t = tN + stepLen*dither;
   float trans = 1.0;
   vec3 scat = vec3(0.0);
 
   for (int i = 0; i < 128; i++){
     if (float(i) >= uSteps || t > tF) break;
-    vec3 p = uCamPos + rd*t;
+    vec3 p = ro + rd*t;
     float yl;
     float d = cdensFull(p, yl);
     if (d > 0.001){
       float tau = ctau(p, uSunDir);
-      float sunE = ph0*exp(-tau) + ph1*0.55*exp(-tau*0.40) + ph2*0.25*exp(-tau*0.15);
+      float single = ph0*exp(-tau);
+      float multiple = ph1*0.55*exp(-tau*0.40)
+                     + ph2*0.25*exp(-tau*0.15);
       float pw = 1.0 - 0.6*exp(-d*10.0);                     // Beer–Powder
-      vec3 amb = uFogColor*uAmbient*(0.35 + 0.65*yl);        // height-graded
-      vec3 lum = uSunColor*(uSunStrength*sunE*pw) + amb;
+      /* Low cloud bases see warm horizon radiance at sunset; tops see more
+         blue zenith skylight. This is ambient fill, not leaked direct sun. */
+      vec3 ambTint = mix(uHazeColor, uFogColor, smoothstep(0.12, 0.88, yl));
+      vec3 amb = ambTint*uAmbient*(0.35 + 0.65*yl);
+      /* The first event retains atmospheric spectral reddening. Successive
+         scattering mixes in diffuse horizon light but remains chromatic.
+         Closed overcast removes the direct event completely; only physically
+         diffuse/multiply-scattered skylight can illuminate its interior. */
+      vec3 multiTint = mix(uSunColor, uHazeColor, 0.28 + 0.24*sat(tau*0.08));
+      vec3 beam = uSunColor*(single*(1.0 - uOvercast))
+                + multiTint*(multiple*(1.0 - 0.55*uOvercast));
+      vec3 lum = beam*(uSunStrength*pw) + amb;
       float ai = 1.0 - exp(-d*stepLen);
       scat += trans*ai*lum;
       trans *= 1.0 - ai;
@@ -147,7 +177,20 @@ void main(){
   /* aerial perspective: distant clouds melt into horizon haze */
   float hazeAmt = 1.0 - exp(-tN*0.00016);
   scat = mix(scat, uHazeColor*(1.0 - trans), hazeAmt);
-  oC = vec4(scat, trans);
+  return vec4(scat, trans);
+}`;
+
+/* Screen-space entry point. The radiance integrator above is also used by
+   the world-direction environment cube, preventing a second cloud model. */
+export const GL_CLOUD_VOL = `
+in vec2 vUv;
+layout(location=0) out vec4 oC;
+void main(){
+  vec4 view = uInvProj*vec4(vUv*2.0 - 1.0, 1.0, 1.0);
+  view /= view.w;
+  vec3 rd = normalize((uInvView*view).xyz - uCamPos);
+  float dither = ch13(vec3(gl_FragCoord.xy, mod(uFrame, 64.0)));
+  oC = marchCloud(uCamPos, rd, dither);
 }`;
 
 /* pass 2 body: top-down XZ sun-transmittance map (cloud shadows).
@@ -158,30 +201,27 @@ export const GL_CLOUD_SHADOW = `
 in vec2 vUv;
 layout(location=0) out vec4 oC;
 void main(){
-  vec4 view = uInvProj*vec4(vUv*2.0 - 1.0, 1.0, 1.0);
-  view /= view.w;
-  vec3 ro = uCamPos;
-  vec3 rd = (uInvView*view).xyz - ro;
-  if (abs(rd.y) < 1e-7){ oC = vec4(1.0); return; }
-  float tP = -ro.y/rd.y;
-  if (tP <= 0.0){ oC = vec4(1.0); return; }        // sky pixel: nothing below
-  vec3 p0 = ro + rd*tP;
-  vec2 uvw = (p0.xz - uCamPos.xz)/uHalfXZ*0.5 + 0.5;
-  if (uvw.x < 0.0 || uvw.x > 1.0 || uvw.y < 0.0 || uvw.y > 1.0){ oC = vec4(1.0); return; }
-  if (uSunDir.y < 0.015){ oC = vec4(1.0); return; } // sun below horizon
-  vec3 cen = vec3(uCamPos.x, 0.0, uCamPos.z);
-  vec3 bmin = cen + vec3(-uHalfXZ, uBase, -uHalfXZ);
-  vec3 bmax = cen + vec3( uHalfXZ, uBase + uHeight, uHalfXZ);
-  vec3 inv = 1.0/uSunDir;
-  vec3 ta = (bmin - p0)*inv, tb = (bmax - p0)*inv;
-  float tN = max(max(ta.x, ta.y), ta.z);
-  float tF = min(min(tb.x, tb.y), tb.z);
-  if (tF <= tN){ oC = vec4(1.0); return; }
+  /* This target is a true orthographic XZ map.  The old implementation
+     rendered the camera perspective into it and later sampled it as an XZ
+     map, producing view-shaped dark blocks and moving shore shadows. */
+  vec3 p0 = vec3(uCamPos.x + (vUv.x*2.0 - 1.0)*uHalfXZ,
+                 0.0,
+                 uCamPos.z + (vUv.y*2.0 - 1.0)*uHalfXZ);
+  if (uSunDir.y < 0.015){ oC = vec4(1.0); return; }
+  float tN = (uBase - p0.y)/uSunDir.y;
+  float tF = (uBase + uHeight - p0.y)/uSunDir.y;
   float st = (tF - tN)/12.0;
   float tau = 0.0;
+  /* Interleaved rotation in the map prevents a visible twelve-band comb
+     while keeping this pass cheap enough to update every second frame. */
+  float j = fract(52.9829189*fract(dot(gl_FragCoord.xy,
+                                      vec2(0.06711056, 0.00583715))));
   for (int i = 0; i < 12; i++)
-    tau += cdens(p0 + uSunDir*(tN + st*(float(i) + 0.5)))*st;
-  oC = vec4(exp(-tau));
+    tau += cdens(p0 + uSunDir*(tN + st*(float(i) + j)))*st;
+  float tr = exp(-tau);
+  /* Complete overcast is a hard physical upper bound on transmission. */
+  tr = min(tr, mix(1.0, 0.015, uOvercast));
+  oC = vec4(vec3(tr), 1.0);
 }`;
 
 /* pass 3 body: temporal resolve — reproject last frame's result and blend.

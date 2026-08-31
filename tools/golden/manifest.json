@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "width": 640,
+  "height": 360,
+  "captureFrame": 48,
+  "seed": 1337,
+  "scenes": [
+    "daylight",
+    "sun-gaze",
+    "golden-hour",
+    "overcast",
+    "storm",
+    "night",
+    "shore",
+    "underwater"
+  ],
+  "thresholds": {
+    "rmse": 0.02,
+    "p95DeltaE2000": 2.0,
+    "ssim": 0.99
+  },
+  "buffers": {
+    "ldr": "RGBA8 sRGB after exposure, bloom and tone mapping",
+    "hdr": "RGBA32F linear scene radiance before bloom, exposure and tone mapping",
+    "depth": "RGBA32F: linear metres, raw device depth, logarithmic visualization, 1",
+    "normalFoam": "RGBA32F: world-space normal encoded to 0..1, visible foam mask",
+    "cloud": "RGBA32F: volume scatter RGB and view transmittance A"
+  }
+}
