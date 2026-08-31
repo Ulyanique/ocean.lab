@@ -387,7 +387,7 @@ console.log('── M: WebGPU water backend (lazy init + compute + handoff)');
 console.log('── N: sky/cloud continuity + physical overcast');
 {
   const { volPass, shadowPass } = await import('../../src/clouds.js');
-  const { skyMat } = await import('../../src/sky.js');
+  const { skyMat, refreshSkyUniforms } = await import('../../src/sky.js');
   const vf = volPass.mat.fragmentShader, sf = shadowPass.mat.fragmentShader;
   check('volume has no finite XZ hit box', !vf.includes('hitBox') && vf.includes('hitLayer'));
   check('a ray missing the layer preserves clear sky and closes overcast seam',
@@ -407,6 +407,19 @@ console.log('── N: sky/cloud continuity + physical overcast');
   check('overcast frames clean', frameErrors.length === 0,
         frameErrors[0] && String(frameErrors[0].message));
   P.cloudCover = 0.28;
+  /* Night: the scattered-sky ambient fill must collapse with the sky,
+     otherwise clouds keep a fixed blue floor brighter than the moonless
+     sky (the reported "bright clouds at night"). */
+  P.sunElev = -25; refreshSkyUniforms(false, P.cloudCover, 0);
+  frames(1);
+  check('cloud ambient fill collapses at night',
+        volPass.u.uAmbient.value < 0.10,
+        'got ' + volPass.u.uAmbient.value.toFixed(3));
+  P.sunElev = 17; refreshSkyUniforms(false, P.cloudCover, 0);
+  frames(1);
+  check('cloud ambient fill restored in daylight',
+        volPass.u.uAmbient.value > 0.70,
+        'got ' + volPass.u.uAmbient.value.toFixed(3));
 }
 
 console.log('── O: calibrated celestial sources + gaze adaptation');

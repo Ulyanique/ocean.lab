@@ -267,6 +267,12 @@ export function renderClouds(t){
      irradiance, so no extra low-elevation cosine belongs here.  A modest
      night multiplier compensates for display/scotopic compression only. */
   u.uSunStrength.value = 3.0*(1.0 + 1.2*SUN.night);
+  /* The ambient fill is scattered skylight, so it must collapse with the
+     sky at night.  The fog/haze tint above dims only ~4-5× (its job is the
+     spectral shift, not the energy); with a constant 0.72 the clouds kept a
+     ~0.05 luma blue floor all night — brighter than the moonless sky —
+     which read as "bright clouds at night". */
+  u.uAmbient.value = 0.72*(1.0 - 0.95*SUN.night);
   u.uFogColor.value.set((0.30 + 0.18*el)*(1 - 0.80*SUN.night),
                         (0.40 + 0.16*el)*(1 - 0.80*SUN.night),
                         (0.55 + 0.12*el)*(1 - 0.80*SUN.night));

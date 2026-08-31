@@ -220,6 +220,46 @@ additive, so a literal dark ring cannot originate in the tonemapper — a
 persisting halo would be scene-specific (clouds/haze near the disc) and
 needs the exact preset/camera to reproduce.
 
+### Bright clouds at night — 2026-08-31
+
+User report: at night the clouds read as much too light. Measured on a
+temporary probe view (moonlit night, broken cloud, `cloudCover 0.6`,
+`moonPhase 1`, 640×360, SwiftShader): the volume scatter had mean luma
+0.069 while the cloudless sky around it was 0.015, i.e. clouds ≈ 4.9× the
+sky, and after Neutral tone mapping they rendered at ≈49/255 with a flat
+blue-grey RGB (39,51,64).
+
+Root cause: the cloud ambient fill (`uAmbient`, the "scattered skylight"
+term in `GL_CLOUD_MARCH`) was a **constant 0.72** — declared once at pass
+construction and never updated per frame. Only its tint (`uFogColor` /
+`uHazeColor`) dims at night (×0.2–0.25), so the fill dropped only ~4–5×
+while the real sky collapses ~100× (day ≈1–10 → night ≈0.015). The clouds
+therefore kept a ~0.05 luma blue floor independent of the moon — brighter
+than the moonless sky itself.
+
+Fix (`src/clouds.js`): drive the ambient per frame with the daylight factor,
+
+```js
+u.uAmbient.value = 0.72*(1.0 - 0.95*SUN.night);
+```
+
+so the fill is bit-identical at day (`night = 0`) and collapses to ~4% at
+deep night, leaving moonlit clouds lit by the (cool, directional) moon beam
+plus a small sky-consistent ambient. Measured before → after:
+
+| Quantity | Before | After |
+|---|---:|---:|
+| Cloud scatter luma (HDR) | 0.069 | 0.033 |
+| Cloud/sky luma ratio | 4.9× | 2.3× |
+| Cloud LDR luma (0..255) | 49 | 24 |
+| Cloud RGB | 39,51,64 | 13,25,37 |
+
+The sky itself is unchanged (0.0147 both) — the fix touches only the cloud
+volume (screen buffer and the shared 128² environment/IBL cube, which reuse
+the same uniforms). Day scenes are bit-identical by construction. Two
+harness checks guard the behaviour: the fill is <0.10 at `sunElev −25` and
+restored >0.70 in daylight.
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.
