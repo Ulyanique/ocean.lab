@@ -10,7 +10,7 @@ import fss from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { chromium } from '@playwright/test';
-import sparticuz from '@sparticuz/chromium';
+import sparticuz, { inflate as inflateChromiumAsset } from '@sparticuz/chromium';
 import { REPRO_SCENES, DEFAULT_REPRO_SCENE, DEFAULT_REPRO_FRAME } from '../src/app/reproScenes.js';
 import { encodePngRgba } from './lib/image.mjs';
 
@@ -63,6 +63,11 @@ async function launchBrowser(){
     return await chromium.launch({headless:true,args:['--disable-dev-shm-usage','--use-angle=swiftshader','--enable-unsafe-swiftshader'],timeout:30_000});
   }catch(first){
     const exe=await sparticuz.executablePath();
+    /* Arena/Ubuntu is not detected as AWS Linux, so Sparticuz does not
+       automatically unpack its bundled NSS/NSPR libraries. Inflate them
+       explicitly when the host lacks a system Chromium. */
+    if(!fss.existsSync('/tmp/al2023/lib/libnspr4.so'))
+      await inflateChromiumAsset(path.resolve('node_modules/@sparticuz/chromium/bin/al2023.tar.br'));
     const libCandidates=['/tmp/al2023/lib','/tmp/al2023-inspect/lib','/tmp'];
     const env={...process.env,
       LD_LIBRARY_PATH:libCandidates.filter(x=>fss.existsSync(x)).concat(process.env.LD_LIBRARY_PATH||[]).join(':'),
@@ -94,9 +99,10 @@ function rawToVisual(kind,buf,w,h){
   return out;
 }
 
-const browser=await launchBrowser();
+let browser=null;
 let failed=false;
 try{
+  browser=await launchBrowser();
   for(const id of ids){
     const page=await browser.newPage({viewport:{width,height}});
     const errors=[];
@@ -116,7 +122,10 @@ try{
       await page.waitForTimeout(100);
       status=await page.evaluate(()=>window.__OCEAN_REPRO__.status());
     }
-    const metrics={status,buffers:{},consoleErrors:errors};
+    const metrics={
+      status,buffers:{},consoleErrors:errors,
+      skyDirectionAgreement:await page.evaluate(()=>window.__OCEAN_REPRO__.skyDirectionAgreement())
+    };
     for(const kind of ['ldr','hdr','depth','normalFoam','cloud']){
       metrics.buffers[kind]=await page.evaluate(k=>window.__OCEAN_REPRO__.metrics(k),kind);
       const cap=await page.evaluate(k=>window.__OCEAN_REPRO__.capture(k),kind);
@@ -131,12 +140,14 @@ try{
     }
     await fs.writeFile(path.join(outDir,`${id}.json`),JSON.stringify(metrics,null,2)+'\n');
     const m=metrics.buffers.ldr;
+    const sa=metrics.skyDirectionAgreement;
     console.log(`   ${status.width}×${status.height}, CPU p50 ${status.cpu.medianMs.toFixed(2)} ms, LDR Y50 ${m.luminance.p50.toFixed(3)}, clipped ${(m.clippedFraction*100).toFixed(2)}%`);
+    console.log(`   sky registration ${sa.bestOffsetPixels.x},${sa.bestOffsetPixels.y} px (${sa.angularOffsetDeg.toFixed(4)}°), detail r=${sa.bestDetailCorrelation.toFixed(3)}`);
     if(errors.length){failed=true;console.error('   browser errors:',errors.slice(0,5));}
     await page.close();
   }
 }finally{
-  await browser.close();
+  if(browser) await browser.close();
   if(server){server.kill('SIGTERM');await new Promise(r=>setTimeout(r,100));if(!server.killed)server.kill('SIGKILL');}
 }
 console.log(`Reference outputs: ${outDir}`);

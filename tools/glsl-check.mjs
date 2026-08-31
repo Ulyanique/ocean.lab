@@ -28,7 +28,8 @@ import { GL_SKY_CLOUDS } from '../src/shaders/sky/clouds.js';
 import { GL_SKY_NIGHT } from '../src/shaders/sky/night.js';
 import { GL_SKY_CORE } from '../src/shaders/sky/core.js';
 import {
-  GL_CLOUD_UNIFORMS, GL_CLOUD_NOISE, GL_CLOUD_VOL, GL_CLOUD_SHADOW, GL_CLOUD_RESOLVE,
+  GL_CLOUD_LAYER_UNIFORMS, GL_CLOUD_UNIFORMS, GL_CLOUD_NOISE,
+  GL_CLOUD_MARCH, GL_CLOUD_VOL, GL_CLOUD_SHADOW, GL_CLOUD_RESOLVE,
 } from '../src/shaders/clouds.js';
 import { GL_IBL_SKY, GL_IBL_IRRAD, GL_IBL_SPEC, GL_IBL_FACE_DIRS } from '../src/shaders/ibl.js';
 
@@ -67,6 +68,7 @@ const chunks = [
   ['shaders/sky/night', GL_SKY_NIGHT],
   ['shaders/sky/core', GL_SKY_CORE],
   ['shaders/clouds (uniforms)', GL_CLOUD_UNIFORMS],
+  ['shaders/clouds (march)', GL_CLOUD_MARCH],
   ['shaders/clouds (noise)', GL_CLOUD_NOISE],
   ['shaders/ibl (face dirs)', GL_IBL_FACE_DIRS],
 ];
@@ -81,9 +83,21 @@ for (const [n, s] of chunks){
 }
 
 /* ── composed units: full semantics ──────────────────────────────────── */
+const CLOUD_ENV_TEST = GL_HEAD + GL_SKY + `
+in vec2 vUv;
+uniform vec3 uCamPos;
+uniform int uFace;
+` + GL_CLOUD_LAYER_UNIFORMS + GL_CLOUD_NOISE + GL_CLOUD_MARCH + GL_IBL_FACE_DIRS + `
+layout(location=0) out vec4 oC;
+void main(){
+  vec3 dir = iblFaceDir(uFace, vUv);
+  vec4 cb = marchCloud(uCamPos, dir, 0.5);
+  oC = vec4(cb.rgb + nightSky(skyAmbientC(dir, 0.0), dir)*cb.a, 1.0);
+}`;
 const units = [
   ['sky dome (GL_HEAD+GL_SKY)', GL_HEAD + GL_SKY],
-  ['clouds: volume pass', GL_HEAD + GL_CLOUD_UNIFORMS + GL_CLOUD_NOISE + GL_CLOUD_VOL],
+  ['clouds: volume pass', GL_HEAD + GL_CLOUD_UNIFORMS + GL_CLOUD_NOISE + GL_CLOUD_MARCH + GL_CLOUD_VOL],
+  ['clouds: environment pass', CLOUD_ENV_TEST],
   ['clouds: shadow pass', GL_HEAD + GL_CLOUD_UNIFORMS + GL_CLOUD_NOISE + GL_CLOUD_SHADOW],
   ['clouds: resolve pass', GL_HEAD + GL_CLOUD_RESOLVE],
   ...Object.entries(TONEMAP_GLSL).map(([id, s]) => [`tonemap:${id}`, GL_HEAD + s]),

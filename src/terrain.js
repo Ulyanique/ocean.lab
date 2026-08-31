@@ -347,7 +347,7 @@ void main(){
   float f = 1.0 - exp(-dist*dist*uFogDensity*uFogDensity);
   /* Point stars are extinct in this horizon haze and evaluating their
      catalog loop per terrain fragment only wastes GPU time. */
-  col = mix(col, skyAmbient(normalize(v)), sat(f)*step(0.0, vW.y + 0.5));
+  col = mix(col, skyRough(normalize(v), 0.10), sat(f)*step(0.0, vW.y + 0.5));
   oC = vec4(min(col, vec3(900.0)), 1.0);
 }`
 });

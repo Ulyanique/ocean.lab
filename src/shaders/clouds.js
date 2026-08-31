@@ -6,11 +6,16 @@
    ══════════════════════════════════════════════════════════════════════ */
 
 /* shared uniforms (referenced by the noise/envelope chunk below) */
-export const GL_CLOUD_UNIFORMS = `
-uniform mat4 uInvProj, uInvView;
-uniform vec3 uCamPos, uSunDir, uDrift;
+/* Layer state shared by the screen march, environment cube and shadow map. */
+export const GL_CLOUD_LAYER_UNIFORMS = `
+uniform vec3 uDrift;
 uniform float uBase, uHeight, uHalfXZ, uDensity, uCoverage, uCoverageEdge,
               uNoiseScale, uHeightFalloff, uOvercast;
+`;
+export const GL_CLOUD_UNIFORMS = `
+uniform mat4 uInvProj, uInvView;
+uniform vec3 uCamPos, uSunDir;
+${GL_CLOUD_LAYER_UNIFORMS}
 `;
 
 /* shared noise/envelope (view march + shadow pass must agree) */
@@ -66,12 +71,10 @@ float cdens(vec3 p){
 `;
 
 /* pass 1 body: the volume march (half-res HDR, scatter.rgb + transmittance.a) */
-export const GL_CLOUD_VOL = `
-in vec2 vUv;
+export const GL_CLOUD_MARCH = `
 uniform vec3 uSunColor, uFogColor, uHazeColor;
 uniform float uFrame, uDetail, uDetailScale, uSteps, uMaxSpan, uLightStepSize,
               uAniso, uAmbient, uSunStrength;
-layout(location=0) out vec4 oC;
 
 /* full density (view march): 4 octaves + a detail octave that frays edges */
 float cdensFull(vec3 p, out float yl){
@@ -111,11 +114,8 @@ vec2 hitLayer(vec3 ro, vec3 rd){
   float b = (uBase + uHeight - ro.y)/rd.y;
   return vec2(min(a, b), max(a, b));
 }
-void main(){
-  vec4 view = uInvProj*vec4(vUv*2.0 - 1.0, 1.0, 1.0);
-  view /= view.w;
-  vec3 rd = normalize((uInvView*view).xyz - uCamPos);
-  vec2 hit = hitLayer(uCamPos, rd);
+vec4 marchCloud(vec3 ro, vec3 rd, float dither){
+  vec2 hit = hitLayer(ro, rd);
   float tN = max(hit.x, 0.0);
   float tF = min(hit.y, tN + uMaxSpan);
   if (tF <= tN){
@@ -124,8 +124,7 @@ void main(){
        with cloud haze; otherwise full overcast showed a white horizon seam. */
     float horizonOc = uOvercast*smoothstep(-0.008, 0.012, rd.y);
     float tr = mix(1.0, 0.14, horizonOc);
-    oC = vec4(uHazeColor*(1.0 - tr), tr);
-    return;
+    return vec4(uHazeColor*(1.0 - tr), tr);
   }
 
   float span = tF - tN;
@@ -140,15 +139,13 @@ void main(){
   float ph1 = mix(hg(cosT, gCloud*0.55), 0.0796, 0.35);
   const float ph2 = 0.0796;
 
-  /* per-frame jitter — the temporal resolve averages it to smoothness */
-  float dither = ch13(vec3(gl_FragCoord.xy, mod(uFrame, 64.0)));
   float t = tN + stepLen*dither;
   float trans = 1.0;
   vec3 scat = vec3(0.0);
 
   for (int i = 0; i < 128; i++){
     if (float(i) >= uSteps || t > tF) break;
-    vec3 p = uCamPos + rd*t;
+    vec3 p = ro + rd*t;
     float yl;
     float d = cdensFull(p, yl);
     if (d > 0.001){
@@ -180,7 +177,20 @@ void main(){
   /* aerial perspective: distant clouds melt into horizon haze */
   float hazeAmt = 1.0 - exp(-tN*0.00016);
   scat = mix(scat, uHazeColor*(1.0 - trans), hazeAmt);
-  oC = vec4(scat, trans);
+  return vec4(scat, trans);
+}`;
+
+/* Screen-space entry point. The radiance integrator above is also used by
+   the world-direction environment cube, preventing a second cloud model. */
+export const GL_CLOUD_VOL = `
+in vec2 vUv;
+layout(location=0) out vec4 oC;
+void main(){
+  vec4 view = uInvProj*vec4(vUv*2.0 - 1.0, 1.0, 1.0);
+  view /= view.w;
+  vec3 rd = normalize((uInvView*view).xyz - uCamPos);
+  float dither = ch13(vec3(gl_FragCoord.xy, mod(uFrame, 64.0)));
+  oC = marchCloud(uCamPos, rd, dither);
 }`;
 
 /* pass 2 body: top-down XZ sun-transmittance map (cloud shadows).

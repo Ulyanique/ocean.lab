@@ -307,7 +307,10 @@ export function makePass(fs, uniforms, opts){
   const scn = new THREE.Scene(); scn.add(mesh);
   return {
     mat, u: uniforms,
-    to(target){ renderer.setRenderTarget(target); renderer.render(scn, quadCam); }
+    to(target, activeCubeFace = 0, activeMipmapLevel = 0){
+      renderer.setRenderTarget(target, activeCubeFace, activeMipmapLevel);
+      renderer.render(scn, quadCam);
+    }
   };
 }
 

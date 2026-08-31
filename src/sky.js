@@ -158,6 +158,7 @@ export const SKY_U = {
   /* volumetric cloud backend (clouds.js) — values driven per frame there */
   uCloudMode:{ value: 0 }, uCloudRef:{ value: 1.0 }, uClHalfXZ:{ value: 6000 },
   uClouds:{ value: null }, uClShadow:{ value: null },
+  uSkyEnv:{ value: null }, uSkyEnvReady:{ value: 0 }, uSkyEnvMaxLod:{ value: 0 },
   uMoonDir:{ value: SUN.moonDir }, uNight:{ value: 0 }, uMoonPhase:{ value: 1 },
   uMoonColorMap:{ value: _moonColorMap }, uMoonHeightMap:{ value: _moonHeightMap },
   uMoonTexel:{ value: _moonTexel },

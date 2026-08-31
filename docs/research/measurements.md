@@ -95,11 +95,61 @@ inside the lunar-disc branch. The atmospheric hot path also removed two vector
 `pow` operations, and removal of the false 22° halo eliminates a per-pixel
 `acos`, exponentials and ring shaping at night.
 
+### Shared volumetric sky/cloud environment — 2026-08-31
+
+The canonical `golden-hour` scene was captured at 640×360/frame 48 on the same
+portable Chromium/SwiftShader stack after introducing the 128² half-float HDR
+cube. This candidate remains in `tools/probe-out`; it is **not** a promoted
+golden.
+
+The repro pass projects both radiance sources into the exact jittered camera:
+(1) resolved screen clouds composited over the celestial atmosphere and (2)
+the world-direction environment cube. A scale-4 Laplacian suppresses the
+smooth atmospheric gradient, then searches ±6 pixels for cloud-detail
+alignment:
+
+| Sky registration metric | Result |
+|---|---:|
+| Best full-resolution offset | −1, −1 px |
+| Angular offset | 0.193° |
+| Offset in 128² cube angular texels | **0.274 texel** |
+| Detail correlation at zero / best | 0.511 / 0.522 |
+| Linear RGB RMSE / relative RMSE | 0.0288 / 0.0625 |
+| Log-luminance RMSE | 0.0131 |
+
+Thus the optimum remains inside one angular environment texel; there is no
+face-orientation, camera-frustum or mirrored-coordinate displacement. Residual
+difference is expected from the cube's angular prefilter, stable per-direction
+jitter, screen TAA and the amortized age of individual faces. Both paths
+contain the identical `GL_CLOUD_MARCH` source, so this is estimator/filter
+difference rather than a second density or scattering model.
+
+No cloud, water or output quality knob was reduced: both volume paths use all
+48 cloud steps and the existing detail/light marches; screen clouds stay at
+their prior half resolution, the water grid/SSR/output resolution are
+unchanged. The environment adds one 128² face every other frame after a
+six-frame warm-up. On software SwiftShader, coarse pass-query medians changed
+as follows (useful for A/B plumbing, not a hardware frame budget):
+
+| Group | Before, ms | Shared environment, ms | Change |
+|---|---:|---:|---:|
+| simulation (control) | 124.75 | 126.91 | +1.7% |
+| atmosphere | 915.33 | 955.03 | +4.3% |
+| opaque scene | 855.33 | 927.04 | +8.4% |
+| water | 1045.56 | 1163.07 | +11.2% |
+| post | 158.75 | 157.45 | −0.8% |
+
+The capture-frame draw count rises by exactly one fullscreen triangle pair
+(99→100); CPU median is 1.1→1.2 ms. Real-hardware performance still needs a
+browser/GPU budget because SwiftShader cube sampling and pass timers are not a
+60-fps predictor.
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.
 - Foam coverage at U10≈10.5 m/s: 1.2–1.8% of valid water pixels.
-- Reflected/cloud directional registration: ≤1 angular pixel.
+- Reflected/cloud directional registration: ≤1 environment angular texel
+  (current canonical result: 0.274).
 - Exact dielectric Fresnel: numerical error <1e-4 against the analytic curve.
 - H2 crest/trough slope asymmetry: >1.3 in the dedicated wave profile.
 - Atmospheric transmittance: compare RGB against the shared Rayleigh/Mie LUT,

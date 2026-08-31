@@ -10,14 +10,15 @@ import { P, F, Q, C, B, ASTRO, QS, REPRO_MODE } from '../config.js';
 import { camera, ctl, renderer, makePass } from '../gfx.js';
 import { T } from './targets.js';
 import { GL_HEAD } from '../shaders/head.js';
+import { GL_SKY } from '../shaders/chunks.js';
 import { GL_DEPTH } from '../shaders/depth.js';
-import { cloudTexture } from '../clouds.js';
+import { cloudTexture, cloudEnvironmentTexture } from '../clouds.js';
 import { setRandomSeed } from './random.js';
 import { setGpuPassProfiling, gpuPassProfile } from './gpuTimer.js';
 import {
   REPRO_SCENES, DEFAULT_REPRO_SCENE, DEFAULT_REPRO_FRAME, REPRO_FIXED_DT
 } from './reproScenes.js';
-import { updateSun, SUN } from '../sky.js';
+import { updateSun, SUN, SKY_U } from '../sky.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const requestedScene = QS.get('scene') || DEFAULT_REPRO_SCENE;
@@ -42,6 +43,34 @@ uniform sampler2D uTex;
 layout(location=0) out vec4 oC;
 void main(){ oC = texture(uTex, vUv); }
 `, { uTex:{ value:null } }) : null;
+
+/* Sky-only comparison pass. At capture time it renders the current view once
+   from the screen cloud buffer and once from the direction-indexed cube.
+   This gives fixed scenes a direct registration metric without scene/water
+   geometry, tonemapping or exposure confounding it. */
+const skyComparePass = REPRO_MODE ? makePass(`${GL_HEAD}${GL_SKY}
+in vec2 vUv;
+uniform mat4 uCompareInvProj, uCompareInvView;
+uniform float uCompareEnvironment;
+layout(location=0) out vec4 oC;
+void main(){
+  vec4 v = uCompareInvProj*vec4(vUv*2.0 - 1.0, 1.0, 1.0);
+  v /= v.w;
+  vec3 dir = normalize((uCompareInvView*vec4(v.xyz, 0.0)).xyz);
+  if (uCompareEnvironment > 0.5 && uSkyEnvReady > 0.5){
+    oC = vec4(textureLod(uSkyEnv, dir, 0.0).rgb, 1.0);
+  } else {
+    vec4 cb = texture(uClouds, vUv);
+    vec3 base = nightSky(skyAmbientC(dir, 0.0), dir);
+    oC = vec4(cb.rgb + base*cb.a, 1.0);
+  }
+}
+`, {
+  ...SKY_U,
+  uCompareInvProj:{ value:new THREE.Matrix4() },
+  uCompareInvView:{ value:new THREE.Matrix4() },
+  uCompareEnvironment:{ value:0 }
+}) : null;
 
 const depthPass = REPRO_MODE ? makePass(`${GL_HEAD}${GL_DEPTH}
 in vec2 vUv;
@@ -90,7 +119,9 @@ function ensureTargets(){
     hdr: floatRT(T.RW, T.RH),
     depth: floatRT(T.RW, T.RH),
     normalFoam: floatRT(T.RW, T.RH),
-    cloud: floatRT(T.RW, T.RH)
+    cloud: floatRT(T.RW, T.RH),
+    skyScreen: floatRT(T.RW, T.RH),
+    skyEnvironment: floatRT(T.RW, T.RH)
   };
 }
 
@@ -196,6 +227,20 @@ function takeSnapshot({ sceneTexture, finalPass, renderNormalFoam }){
   else {
     renderer.setRenderTarget(snapshotTargets.cloud);
     renderer.clear(true, false, false);
+  }
+  const environment = cloudEnvironmentTexture();
+  if (clouds && environment && SKY_U.uSkyEnvReady.value > 0.5){
+    skyComparePass.u.uCompareInvProj.value.copy(camera.projectionMatrix).invert();
+    skyComparePass.u.uCompareInvView.value.copy(camera.matrixWorld);
+    skyComparePass.u.uCompareEnvironment.value = 0;
+    skyComparePass.to(snapshotTargets.skyScreen);
+    skyComparePass.u.uCompareEnvironment.value = 1;
+    skyComparePass.to(snapshotTargets.skyEnvironment);
+  } else {
+    for (const target of [snapshotTargets.skyScreen, snapshotTargets.skyEnvironment]){
+      renderer.setRenderTarget(target);
+      renderer.clear(true, false, false);
+    }
   }
   finalPass.to(snapshotTargets.ldr);
   renderer.setRenderTarget(prev);
@@ -364,12 +409,80 @@ function pixel(name, x, y){
   const s = snap.format === 'rgba8' ? 1/255 : 1;
   return Array.from(snap.data.subarray(i, i + 4), v => finite(v*s));
 }
+function skyDirectionAgreement(){
+  const screen = snapshotBuffers.get('skyScreen');
+  const environment = snapshotBuffers.get('skyEnvironment');
+  if (!screen || !environment) throw new Error('Sky comparison buffers are not ready');
+  const { width:w, height:h } = screen;
+  if (environment.width !== w || environment.height !== h)
+    throw new Error('Sky comparison buffer sizes do not match');
+
+  const n = w*h, la = new Float32Array(n), lb = new Float32Array(n);
+  let rgbErr = 0, logErr = 0, meanY = 0;
+  for (let i = 0; i < n; i++){
+    const j = i*4;
+    const ar=finite(screen.data[j]), ag=finite(screen.data[j+1]), ab=finite(screen.data[j+2]);
+    const br=finite(environment.data[j]), bg=finite(environment.data[j+1]), bb=finite(environment.data[j+2]);
+    const ya=ar*0.2126 + ag*0.7152 + ab*0.0722;
+    const yb=br*0.2126 + bg*0.7152 + bb*0.0722;
+    la[i]=Math.log2(1 + Math.max(0, ya)); lb[i]=Math.log2(1 + Math.max(0, yb));
+    const dr=ar-br, dg=ag-bg, db=ab-bb;
+    rgbErr += (dr*dr + dg*dg + db*db)/3;
+    const dl=la[i]-lb[i]; logErr += dl*dl; meanY += ya;
+  }
+  /* A Laplacian rejects the smooth atmospheric gradient and compares cloud
+     structure. Search a small offset window: correctly registered capture
+     should select (0,0), while a projection/orientation bug is quantified in
+     pixels and degrees rather than hidden in a whole-image RMSE. */
+  const da = new Float32Array(n), db = new Float32Array(n);
+  /* Compare at roughly one cube-texel scale, not single screen pixels: the
+     128² environment intentionally filters sub-texel volume jitter. */
+  const detailScale=Math.max(2,Math.round(w/180));
+  for (let y=detailScale; y<h-detailScale; y++)
+    for (let x=detailScale; x<w-detailScale; x++){
+      const i=y*w+x, s=detailScale;
+      da[i]=4*la[i]-la[i-s]-la[i+s]-la[i-s*w]-la[i+s*w];
+      db[i]=4*lb[i]-lb[i-s]-lb[i+s]-lb[i-s*w]-lb[i+s*w];
+    }
+  const corr = (dx,dy) => {
+    let sa=0,sb=0,saa=0,sbb=0,sab=0,count=0;
+    const m=detailScale+7;
+    for (let y=m; y<h-m; y+=2) for (let x=m; x<w-m; x+=2){
+      const a=da[y*w+x], b=db[(y+dy)*w+x+dx];
+      sa+=a; sb+=b; saa+=a*a; sbb+=b*b; sab+=a*b; count++;
+    }
+    const cov=sab-sa*sb/count;
+    return cov/Math.sqrt(Math.max(1e-20,(saa-sa*sa/count)*(sbb-sb*sb/count)));
+  };
+  let best={ dx:0, dy:0, correlation:-Infinity };
+  for (let dy=-6; dy<=6; dy++) for (let dx=-6; dx<=6; dx++){
+    const correlation=corr(dx,dy);
+    if (correlation > best.correlation) best={ dx,dy,correlation };
+  }
+  const vfov=camera.fov*Math.PI/180;
+  const hfov=2*Math.atan(Math.tan(vfov/2)*(w/h));
+  const angularOffsetDeg=Math.hypot(best.dx*hfov/w,best.dy*vfov/h)*180/Math.PI;
+  return {
+    source:'screen shared march vs camera-projected shared environment',
+    width:w, height:h,
+    rgbRmse:Math.sqrt(rgbErr/n),
+    relativeRgbRmse:Math.sqrt(rgbErr/n)/Math.max(1e-6,meanY/n),
+    logLuminanceRmse:Math.sqrt(logErr/n),
+    detailScalePixels:detailScale,
+    detailCorrelationAtZero:corr(0,0),
+    bestOffsetPixels:{ x:best.dx, y:best.dy },
+    bestDetailCorrelation:best.correlation,
+    angularOffsetDeg,
+    environmentTexelOffset:angularOffsetDeg/(90/128)
+  };
+}
 function installApi(){
   window.__OCEAN_REPRO__ = Object.freeze({
     status,
     listScenes:() => Object.entries(REPRO_SCENES).map(([id,s]) => ({id,label:s.label})),
     capture,
     metrics:summarize,
+    skyDirectionAgreement,
     pixel
   });
 }

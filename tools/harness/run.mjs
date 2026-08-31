@@ -273,15 +273,46 @@ check('terrain wired to irradiance cube', terrainMat.uniforms.uIrrad.value === i
 check('boat FS uses the cube + gain', boatMat.fragmentShader.includes('texture(uIrrad, N)') &&
       boatMat.fragmentShader.includes('uIrradK'));
 const { skyPass, irradPass } = await import('../../src/app/ibl.js');
+const {
+  CLOUD_ENV_SIZE, cloudEnvironmentTexture, cloudEnvironmentReady,
+  environmentPass, volPass: sharedVolPass
+} = await import('../../src/clouds.js');
+const { GL_CLOUD_MARCH } = await import('../../src/shaders/clouds.js');
+const environmentTexture = cloudEnvironmentTexture();
+check('shared sky environment is a 128² mipmapped HDR cube',
+      CLOUD_ENV_SIZE === 128 && environmentTexture?.isCubeTexture === true &&
+      environmentTexture.generateMipmaps === true);
+check('all six environment faces are initialized before consumers see it',
+      cloudEnvironmentReady() && SKY_U.uSkyEnvReady.value === 1 &&
+      SKY_U.uSkyEnv.value === environmentTexture);
+check('screen and environment shaders contain the exact shared marcher',
+      sharedVolPass.mat.fragmentShader.includes(GL_CLOUD_MARCH.trim()) &&
+      environmentPass.mat.fragmentShader.includes(GL_CLOUD_MARCH.trim()));
+check('environment cube pass rendered live',
+      gl.drawsOf('dir*173.31').length >= 6,
+      `draws=${gl.drawsOf('dir*173.31').length}`);
+check('IBL samples the full-sphere environment, not a camera projection',
+      skyPass.mat.fragmentShader.includes('textureLod(uSkyEnv, dir, 2.0)') &&
+      !skyPass.mat.fragmentShader.includes('uIblProj'));
+const { zenithPass } = await import('../../src/app/zenith.js');
+check('water, terrain and zenith ambient sample the shared environment',
+      oceanMat.fragmentShader.includes('textureLod(uSkyEnv') &&
+      terrainMat.fragmentShader.includes('textureLod(uSkyEnv') &&
+      zenithPass.mat.fragmentShader.includes('textureLod(uSkyEnv'));
 /* taps are unrolled: GLSL ES 3.00 (WebGL2) has no array initializers in
    any scope, so the 32-direction lookup table is folded into the code */
 const irradFS = irradPass.mat.fragmentShader;
 const irradTaps = (irradFS.match(/acc \+= texture\(uIblRaw, t\*/g) || []).length;
 check('irradiance pass integrates 32 taps (unrolled, no array init)',
       irradTaps === 32 && !irradFS.includes('IBL_H'));
+const environmentDrawsBefore = gl.drawsOf('dir*173.31').length;
 clearFrameErrors();
 frames(5);
-check('IBL frames clean (18 cube draws/frame)', frameErrors.length === 0,
+const environmentDrawDelta = gl.drawsOf('dir*173.31').length - environmentDrawsBefore;
+check('environment refresh is amortized to one face every other frame',
+      environmentDrawDelta >= 2 && environmentDrawDelta <= 3,
+      `5-frame draws=${environmentDrawDelta}`);
+check('IBL frames clean', frameErrors.length === 0,
   frameErrors[0] && String(frameErrors[0].message));
 
 console.log('── L: foam production calibrated to Monahan spray law');

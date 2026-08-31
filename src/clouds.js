@@ -21,17 +21,20 @@
      • height-graded ambient (sky-lit tops, occluded bases) + horizon
        haze melt.
 
-   Shadows: a second cheap half-res pass renders a TOP-DOWN XZ map of
-   sun-direction transmittance (12-step march through the layer). When
-   uCloudMode=1 the shared cloudShadow() (water + terrain) samples it —
-   real drifting cloud shadows on the sea replace the analytic 2-D ones,
-   and the god-rays chain needs no changes: its bright pass sees the
+   Shared environment: the exact same marchCloud() renders a camera-centred
+   128² HDR cubemap. All six faces become valid before it is published; then
+   one face is refreshed every other frame. Its mip chain supplies rough
+   water, horizon, zenith and IBL radiance without an unrelated cloud model.
+
+   Shadows: a separate cheap pass renders a TOP-DOWN XZ map of sun-direction
+   transmittance (12-step march through the layer). When uCloudMode=1 the
+   shared cloudShadow() (water + terrain) samples it — real drifting cloud
+   shadows replace the analytic 2-D ones. The god-rays bright pass sees the
    already-shadowed sky, so cloud gaps carve the beams for free.
 
    Sky compositing: the sky dome renders skyAmbient WITHOUT the analytic
-   deck and composites the buffer (scatter + T·sky), so stars in gaps
-   stay crisp at night. Rough water reflections keep a 45 % ghost of the
-   analytic deck (uCloudRef) so the far horizon does not read cloudless.
+   deck and composites the high-resolution screen buffer (scatter + T·sky),
+   so stars in gaps stay crisp at night. Rough consumers use the shared cube.
 
    Reference approach: achrefelouafi/WaterThreeJS (Clouds.js), adapted to
    this codebase's RawShaderMaterial/quad-pass conventions.
@@ -39,8 +42,11 @@
 import * as THREE from 'three';
 import { makePass, rtSmooth, renderer, camera } from './gfx.js';
 import { GL_HEAD } from './shaders/head.js';
-import { GL_CLOUD_UNIFORMS, GL_CLOUD_NOISE, GL_CLOUD_VOL,
-         GL_CLOUD_SHADOW, GL_CLOUD_RESOLVE } from './shaders/clouds.js';
+import { GL_SKY } from './shaders/chunks.js';
+import { GL_IBL_FACE_DIRS } from './shaders/ibl.js';
+import { GL_CLOUD_LAYER_UNIFORMS, GL_CLOUD_UNIFORMS, GL_CLOUD_NOISE,
+         GL_CLOUD_MARCH, GL_CLOUD_VOL, GL_CLOUD_SHADOW,
+         GL_CLOUD_RESOLVE } from './shaders/clouds.js';
 import { P, B, Q, CLOUD_SLAB, SUN_POWER_REF } from './config.js';
 import { SUN, SKY_U } from './sky.js';
 import { T } from './app/targets.js';
@@ -52,7 +58,7 @@ const S = CLOUD_SLAB;
 const SHADOW_SIZE = 512;
 
 /* ── pass 1: the volume march (half-res HDR, scatter.rgb + transmittance.a) ─ */
-const VOL_FS = `${GL_HEAD}${GL_CLOUD_UNIFORMS}${GL_CLOUD_NOISE}${GL_CLOUD_VOL}`;
+const VOL_FS = `${GL_HEAD}${GL_CLOUD_UNIFORMS}${GL_CLOUD_NOISE}${GL_CLOUD_MARCH}${GL_CLOUD_VOL}`;
 
 /* ── pass 2: top-down XZ sun-transmittance map (cloud shadows) ─────────
    Every screen pixel is unprojected onto the y=0 plane; the result is a
@@ -60,16 +66,41 @@ const VOL_FS = `${GL_HEAD}${GL_CLOUD_UNIFORMS}${GL_CLOUD_NOISE}${GL_CLOUD_VOL}`;
    point. Water/terrain sample it with (vW.xz - uCamPos.xz)/2h + 0.5. */
 const SHADOW_FS = `${GL_HEAD}${GL_CLOUD_UNIFORMS}${GL_CLOUD_NOISE}${GL_CLOUD_SHADOW}`;
 
-/* ── pass 3: temporal resolve — reproject last frame's result and blend ──
+/* ── temporal resolve — reproject last frame's result and blend ────────
    Reprojection runs through a representative point on the layer
    midplane (stable for any camera motion); a 5-tap neighbourhood clamp
    kills ghosting at cloud boundaries. */
 const RESOLVE_FS = `${GL_HEAD}${GL_CLOUD_RESOLVE}`;
 
+/* Full-sphere HDR environment. It stores final radiance (cloud scatter +
+   transmittance × celestial sky), so water and IBL need one filtered cube
+   lookup rather than another atmospheric/cloud model. 128² per face resolves
+   cloud structure below one degree; one face is refreshed every other frame. */
+export const CLOUD_ENV_SIZE = 128;
+export const CLOUD_ENV_MAX_LOD = Math.log2(CLOUD_ENV_SIZE);
+const ENV_FS = `${GL_HEAD}${GL_SKY}
+in vec2 vUv;
+uniform vec3 uCamPos;
+uniform int uFace;
+${GL_CLOUD_LAYER_UNIFORMS}${GL_CLOUD_NOISE}${GL_CLOUD_MARCH}${GL_IBL_FACE_DIRS}
+layout(location=0) out vec4 oC;
+void main(){
+  vec3 dir = iblFaceDir(uFace, vUv);
+  /* Stable world-direction dither: unlike the screen buffer this face is
+     updated intermittently, so a frame-varying seed would make reflections
+     shimmer. Directional hashing also agrees on adjacent cube faces. */
+  float dither = ch13(dir*173.31 + 11.7);
+  vec4 cb = marchCloud(uCamPos, dir, dither);
+  vec3 base = nightSky(skyAmbientC(dir, 0.0), dir);
+  oC = vec4(cb.rgb + base*cb.a, 1.0);
+}`;
+
 /* ── render targets + passes (allocated lazily on first activation) ──── */
-let rtCur = null, rtA = null, rtB = null, rtShadow = null;   // A = output/history
+let rtCur = null, rtA = null, rtB = null, rtShadow = null, rtEnvironment = null;
 let frame = 0, histValid = false, shadowValid = false;
+let environmentReady = false, environmentFace = 0, environmentTick = 0;
 const _prevVP = new THREE.Matrix4().identity();
+const _prevEnvironmentCamera = new THREE.Vector3(Number.POSITIVE_INFINITY, 0, 0);
 const _cloudLightColor = new THREE.Vector3();
 
 const volPass = makePass(VOL_FS, {
@@ -84,6 +115,15 @@ const volPass = makePass(VOL_FS, {
   uSteps:{ value: Q.cloudSteps }, uMaxSpan:{ value: S.maxDistance }, uLightStepSize:{ value: 80 },
   uAniso:{ value: 0.58 }, uAmbient:{ value: 0.72 }, uSunStrength:{ value: 3.0 }
 });
+const environmentUniforms = { ...SKY_U, uFace:{ value: 0 } };
+for (const name of [
+  'uCamPos','uSunDir','uDrift','uBase','uHeight','uHalfXZ','uDensity',
+  'uCoverage','uCoverageEdge','uNoiseScale','uHeightFalloff','uOvercast',
+  'uSunColor','uFogColor','uHazeColor','uFrame','uDetail','uDetailScale',
+  'uSteps','uMaxSpan','uLightStepSize','uAniso','uAmbient','uSunStrength'
+]) environmentUniforms[name] = volPass.u[name];
+const environmentPass = makePass(ENV_FS, environmentUniforms);
+
 const shadowPass = makePass(SHADOW_FS, {
   uInvProj:{ value: new THREE.Matrix4() }, uInvView:{ value: new THREE.Matrix4() },
   uCamPos:{ value: new THREE.Vector3() }, uSunDir:{ value: new THREE.Vector3(0, 1, 0) },
@@ -101,7 +141,9 @@ const resolvePass = makePass(RESOLVE_FS, {
 
 export function cloudsActive(){ return B.clouds === 'raymarch'; }
 export function cloudTexture(){ return rtA ? rtA.texture : null; }
-export { volPass, shadowPass, resolvePass };   // exposed for tests / GLSL lint
+export function cloudEnvironmentTexture(){ return rtEnvironment ? rtEnvironment.texture : null; }
+export function cloudEnvironmentReady(){ return environmentReady; }
+export { volPass, environmentPass, shadowPass, resolvePass }; // tests / GLSL lint
 
 function cloudSize(){
   /* Temporal reprojection reconstructs half-res cleanly.  Cap only extreme
@@ -122,9 +164,20 @@ function ensure(){
   const [rw, rh] = cloudSize();
   rtCur = rtSmooth(rw, rh); rtA = rtSmooth(rw, rh); rtB = rtSmooth(rw, rh);
   rtShadow = rtSmooth(SHADOW_SIZE, SHADOW_SIZE);
+  rtEnvironment = new THREE.WebGLCubeRenderTarget(CLOUD_ENV_SIZE, {
+    type: THREE.HalfFloatType, format: THREE.RGBAFormat,
+    minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
+    depthBuffer: false, stencilBuffer: false, generateMipmaps: true
+  });
+  rtEnvironment.texture.generateMipmaps = true;
+  rtEnvironment.texture.minFilter = THREE.LinearMipmapLinearFilter;
+  rtEnvironment.texture.magFilter = THREE.LinearFilter;
   clampTargets(rtCur, rtA, rtB, rtShadow);
   SKY_U.uClouds.value = rtA.texture;
   SKY_U.uClShadow.value = rtShadow.texture;
+  SKY_U.uSkyEnv.value = rtEnvironment.texture;
+  SKY_U.uSkyEnvReady.value = 0;
+  SKY_U.uSkyEnvMaxLod.value = CLOUD_ENV_MAX_LOD;
   SKY_U.uClHalfXZ.value = S.halfXZ;
 }
 export function cloudsResize(){
@@ -132,13 +185,54 @@ export function cloudsResize(){
   const [rw, rh] = cloudSize();
   rtCur.setSize(rw, rh); rtA.setSize(rw, rh); rtB.setSize(rw, rh);
   histValid = false;
-  /* The footprint did not resize, but forcing one fresh shadow frame makes
-     resize/backend transitions deterministic. */
+  /* Resize/backend transitions force coherent shadow and environment state. */
   shadowValid = false;
+  environmentReady = false;
+  environmentFace = environmentTick = 0;
+  _prevEnvironmentCamera.set(Number.POSITIVE_INFINITY, 0, 0);
+  SKY_U.uSkyEnvReady.value = 0;
+}
+
+function renderEnvironmentFace(face){
+  environmentPass.u.uFace.value = face;
+  environmentPass.to(rtEnvironment, face);
+}
+function renderEnvironment(){
+  /* A camera cut changes parallax through the finite-height layer. Normal
+     motion over the 12-frame refresh cycle is only a few metres; a large
+     one-frame jump invalidates all faces instead of showing stale clouds. */
+  const cp = volPass.u.uCamPos.value;
+  const hadPrevious = Number.isFinite(_prevEnvironmentCamera.x);
+  if (hadPrevious && cp.distanceToSquared(_prevEnvironmentCamera) > 200*200){
+    environmentReady = false;
+    environmentFace = environmentTick = 0;
+    SKY_U.uSkyEnvReady.value = 0;
+  }
+  _prevEnvironmentCamera.copy(cp);
+
+  if (!environmentReady){
+    /* Warm one face per frame: the analytic path remains active until all six
+       are valid, avoiding a heavy first-frame spike or uninitialized seams. */
+    renderEnvironmentFace(environmentFace++);
+    if (environmentFace >= 6){
+      environmentReady = true;
+      environmentFace = 0;
+      environmentTick = 0;
+      SKY_U.uSkyEnvReady.value = 1;
+    }
+    return;
+  }
+  /* Clouds and celestial motion are slow on a frame timescale. Refreshing one
+     face every other frame gives a complete 360° update in 0.2 s at 60 Hz,
+     while amortizing the extra marcher to 1/12 of a cube per frame. */
+  if ((environmentTick++ & 1) === 0){
+    renderEnvironmentFace(environmentFace);
+    environmentFace = (environmentFace + 1)%6;
+  }
 }
 
 /* per-frame driver — call after taaJitter, before the scene pass.
-   Renders (shadow, volume, resolve) only while the backend is active. */
+   Renders shadow, screen volume/resolve, and an amortized full-sphere cache. */
 export function renderClouds(t){
   if (!cloudsActive()) return;
   ensure();
@@ -209,6 +303,7 @@ export function renderClouds(t){
   resolvePass.to(rtB);
   const tmp = rtA; rtA = rtB; rtB = tmp;            // fresh buffer = out+history
   SKY_U.uClouds.value = rtA.texture;
+  renderEnvironment();
   _prevVP.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
   frame++;
   histValid = true;
@@ -222,4 +317,8 @@ defineComponent('clouds', {
   ensure();                              // allocate the buffers on first use
   histValid = false;
   shadowValid = false;
+  environmentReady = false;
+  environmentFace = environmentTick = 0;
+  _prevEnvironmentCamera.set(Number.POSITIVE_INFINITY, 0, 0);
+  SKY_U.uSkyEnvReady.value = 0;
 });

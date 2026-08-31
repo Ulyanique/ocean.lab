@@ -1,6 +1,6 @@
 # Дорожная карта: «лучшая фотореалистичная картинка океана»
 
-Дата: 30.08.2026. Статус: **Фаза 0 реализована; продвижение визуально
+Дата: 31.08.2026. Статус: **Фазы 0 и 0.5 реализованы; продвижение визуально
 проверенных golden-файлов ожидает ревью.** После аудита уже исправлены
 бесконечность/свет облаков, небесные источники, экспозиция, Neutral tonemap,
 масштаб яхты и безопасность камеры. Дополнительный celestial-pass разделил
@@ -119,7 +119,7 @@
 | G12 | Нет 2-го порядка свободной поверхности (H2) | fft/spectrum | **открыт, критично** |
 | G13 | Береговой foam band без персистентности | surface.js shore | открыт, средне |
 | G14 | Нет marine snow под водой | post.js | **закрыт:** двухслойная взвесь |
-| G15 | Видимые volumetric clouds и их rough-water reflection используют разные представления | sky/clouds/IBL | **открыт, критично для согласованности** |
+| G15 | Видимые volumetric clouds и их rough-water reflection используют разные представления | sky/clouds/IBL | **закрыт:** общий HDR cubemap вызывает тот же `marchCloud` |
 
 Уже на уровне лучших: окно Снелля+TIR, Beer–Lambert, SSR+IBL, caustics Якобиана,
 Monahan-спрей, TAA/bloom, ночное небо, Chappuis-озон, детерминизм FFT.
@@ -168,19 +168,24 @@ Lommel–Seeliger/Lambert; облачный beam сохраняет RGB-экст
 **Критерий полного закрытия:** проверенные golden-файлы приняты человеком и
 browser diff обязателен в CI.
 
-### Фаза 0.5 — Единый sky/cloud radiance cache (3–5 дней)
+### Фаза 0.5 — Единый sky/cloud radiance cache — реализовано
 
-Видимый sky dome уже получает настоящий screen-space volume, но rough-water
-reflection и направления вне camera frustum используют аналитическую копию
-облачного поля. Это нарушает один из самых заметных признаков реальности —
-отражение не обязано совпадать с облаком над ним.
+1. ✅ Volume-body вынесен в `marchCloud(ro, rd, dither)`: screen buffer и
+   environment capture разделяют побайтно один GLSL-чанк density, Beer–Lambert,
+   light march, dual-lobe HG, multiple scattering и overcast gate.
+2. ✅ Финальная HDR sky/cloud radiance пишется в half-float 128² cubemap.
+   До публикации прогреваются все шесть граней; дальше одна грань обновляется
+   через кадр со стабильным world-direction jitter. Телепорт камеры снова
+   закрывает readiness до полной перерисовки.
+3. ✅ Hardware mip-chain даёт roughness LOD. `skyRough`, ocean, мокрый песок,
+   zenith ambient и полный IBL hemisphere берут одну world-direction карту;
+   яхта, буи и terrain получают её через irradiance/specular IBL.
+4. ✅ `?repro=1` снимает скрытые `skyScreen`/`skyEnvironment` проекции и API
+   `skyDirectionAgreement()` ищет смещение cloud-detail в пикселях/градусах.
+   Golden-файлы по-прежнему не продвигаются без человеческого ревью.
 
-1. Рендерить ту же volume density в HDR octahedral environment map.
-2. Обновлять карту по тайлам/кадрам и темпорально стабилизировать.
-3. Построить roughness mip chain и использовать её в ocean, IBL, яхте и
-   мокром песке.
-4. Добавить repro-проверку направления: яркая/тёмная область sky и зеркальное
-   отражение должны совпадать в пределах углового пикселя.
+**Следующий приоритет:** Фаза 1 — точный Fresnel, реконструированный SSS и
+рефракция воды.
 
 ### Фаза 1 — Паритет по оптике воды с Poseidon (5–7 дней)
 1. **Точный диэлектрик Fresnel** (G3): n=1.34 видимый диапазон, заменить

@@ -1,8 +1,8 @@
 /* ── IBL probe passes (app/ibl.js drives them) ──────────────────────────
    Three small (16×16×6) cube passes built per frame from the live sky:
-   1. raw radiance face  — skyAmbient (or skyAmbientC + volumetric cloud
-      buffer when that backend is active) plus a below-horizon water
-      bounce, so hull bottoms see the sea instead of an extrapolated sky;
+   1. raw radiance face  — the shared full-sphere volumetric sky environment
+      plus a below-horizon water bounce, so hull bottoms see the sea instead
+      of an extrapolated sky;
    2. irradiance         — cosine-weighted hemisphere integral of (1)
       around each texel's direction: the physically correct diffuse
       ambient for an arbitrary surface normal;
@@ -47,36 +47,17 @@ vec3 iblFaceDir(int f, vec2 uv){
 export const GL_IBL_SKY = `
 in vec2 vUv;
 uniform int   uFace;
-uniform vec3  uCamPos;
-uniform mat4  uIblView, uIblProj;
 uniform vec3  uIblWater;
 ${GL_IBL_FACE_DIRS}
 layout(location=0) out vec4 oC;
 void main(){
   vec3 dir = iblFaceDir(uFace, vUv);
-  vec3 c;
-  if (uCloudMode > 0.5){
-    /* clear-sky base; the volumetric deck is a SCREEN-SPACE buffer, so
-       it is composited only where this direction projects inside the
-       current frustum (same composite as the dome). Directions outside
-       fall back to the analytic sky — for a boat near screen centre
-       that is a tiny fraction of the hemisphere. */
-    c = skyAmbientC(dir, 0.0);
-    /* Directions outside the camera frustum cannot sample the screen-space
-       volume, but overcast still has to dim the full lighting hemisphere. */
-    c *= mix(1.0, 0.22, smoothstep(0.72, 0.99, uCloudCover));
-    vec4 sp = uIblProj * uIblView * vec4(uCamPos + dir, 1.0);
-    if (sp.w > 0.0){
-      vec2 ndc = sp.xy / sp.w;
-      if (abs(ndc.x) <= 1.0 && abs(ndc.y) <= 1.0){
-        vec2 suv = ndc*0.5 + 0.5;
-        vec4 cb = texture(uClouds, suv);
-        c = cb.rgb + c * cb.a;
-      }
-    }
-  } else {
-    c = skyAmbient(dir);    /* off-frustum analytic cloud approximation */
-  }
+  /* One source for every direction: the same volumetric integrator used by
+     the visible dome. LOD 2 matches the 16² probe's angular footprint and
+     prevents undersampling fine cloud edges. */
+  vec3 c = (uCloudMode > 0.5 && uSkyEnvReady > 0.5)
+    ? textureLod(uSkyEnv, dir, 2.0).rgb
+    : skyAmbient(dir);
   /* below the horizon it is the sea, not the sky: the JS side passes a
      scatter-tinted water bounce scaled by sun visibility */
   c = mix(c, uIblWater, smoothstep(0.0, -0.15, dir.y));

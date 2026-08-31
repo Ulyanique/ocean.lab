@@ -54,10 +54,10 @@ export function eyeAdaptationState(){ return { gain: adaptGain, target: adaptTar
 
 export function syncUniforms(t){
   refreshSkyUniforms(!F.sky, P.cloudCover, t);
-  /* cloud backend gate: in volumetric mode the DOME composites the
-     volume buffer (analytic deck off there) while water/terrain
-     reflections keep a soft analytic ghost (uCloudRef < 1) and all
-     direct-sun terms sample the real shadow map via cloudShadow() */
+  /* Cloud backend gate: the dome composites the screen volume and all
+     reflection/IBL directions use the shared full-sphere environment once
+     its six faces are warm. uCloudRef is only the brief startup fallback;
+     direct-sun terms always sample the real shadow map. */
   const cm = B.clouds === 'raymarch' ? 1.0 : 0.0;
   SKY_U.uCloudMode.value = cm;
   SKY_U.uCloudRef.value = cm ? 0.45 : 1.0;

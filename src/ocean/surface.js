@@ -387,7 +387,7 @@ void main(){
     float f = 1.0 - exp(-dist*dist*uFogDensity*uFogDensity);
     /* Horizon extinction has already removed point sources here; avoid a
        catalog lookup in every distant water fragment. */
-    col = mix(col, skyAmbient(-V), sat(f));
+    col = mix(col, skyRough(-V, 0.10), sat(f));
   }
   ${REPRO_MODE
     ? 'vec4 normalFoam = vec4(N*0.5 + 0.5, foam);\n  oC = uReproOutput > 0.5 ? normalFoam : vec4(min(col, vec3(900.0)), 1.0);'
