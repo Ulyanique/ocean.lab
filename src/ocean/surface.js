@@ -66,7 +66,7 @@ export const oceanU = mix2(SKY_U, {
   uRefract:{ value: 0.55 }, uUseRefract:{ value: 1.0 },
   uSSR:{ value: 1.0 }, uSSRSteps:{ value: 40 },
   uUnderwater:{ value: 0.0 },
-  uFogDensity:{ value: 0.000085 }, uGlitter:{ value: 1.0 },
+  uGlitter:{ value: 1.0 },
   /* sub-grid capillary ripples (see FS micro-ripple block) */
   uWindSpeed:{ value: P.windSpeed },
   uMicro:{ value: [ new THREE.Vector4(), new THREE.Vector4(),
@@ -140,7 +140,7 @@ uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uSSSColor, uFoamColor;
 uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
-              uSSSStrength,uRefract,uUseRefract,uSSR,uUnderwater,uFogDensity,uGlitter,uUseRip,uSurf,
+              uSSSStrength,uRefract,uUseRefract,uSSR,uUnderwater,uGlitter,uUseRip,uSurf,
               uWindSpeed${REPRO_MODE ? ',uReproOutput' : ''};
 uniform vec4 uMicro[4];    /* (dirx, dirz, k 1/m, slope) — sub-grid capillary ripples */
 uniform int uCasc, uSSRSteps;
@@ -379,12 +379,14 @@ void main(){
     col = uc;
   }
 
-  /* ---- horizon fog blends water into the sky ------------------------- */
+  /* ---- aerial perspective: spectral haze melts water into the sky -----
+     Physical single-scatter transmittance from the shared sky extinction
+     (Rayleigh + Mie + marine haze), so the water reddens at sunset and stays
+     blue-hazed at noon, and the horizon dissolves seamlessly. */
   if (uUnderwater < 0.5){
-    float f = 1.0 - exp(-dist*dist*uFogDensity*uFogDensity);
-    /* Horizon extinction has already removed point sources here; avoid a
-       catalog lookup in every distant water fragment. */
-    col = mix(col, skyRough(-V, 0.10), sat(f));
+    vec3 skyH = skyRough(-V, 0.10);
+    vec3 T = aerialT(-V, dist);
+    col = col*T + skyH*(vec3(1.0) - T);
   }
   ${REPRO_MODE
     ? 'vec4 normalFoam = vec4(N*0.5 + 0.5, foam);\n  oC = uReproOutput > 0.5 ? normalFoam : vec4(min(col, vec3(900.0)), 1.0);'

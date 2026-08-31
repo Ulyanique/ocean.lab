@@ -154,6 +154,7 @@ export const SKY_U = {
   uSunDir:{ value: SUN.dir }, uSolarColor:{ value: SUN.solarColor },
   uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
   uSunE:{ value: SUN.E }, uE0:{ value: SUN.E0 }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
+  uHaze:{ value: 0.0 },
   uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
   /* volumetric cloud backend (clouds.js) — values driven per frame there */
   uCloudMode:{ value: 0 }, uCloudRef:{ value: 1.0 }, uClHalfXZ:{ value: 6000 },
@@ -176,6 +177,15 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
   SKY_U.uE0.value = SUN.E0;
   SKY_U.uMieG.value = P.mieG;
   SKY_U.uSkyGain.value = P.skyGain;
+  /* Marine haze (sea-salt aerosol + humidity, m^-1): the clear-day base is
+     ~9e-5 (~25-40 km visibility, the characteristic hazy marine horizon);
+     it triples through twilight as the air cools and fog forms, giving dawn
+     and dusk their low golden/grey haze. */
+  {
+    const s = P.sunElev;
+    const tw = Math.min(1, Math.max(0, 1.0 - Math.abs(s)/8.0));
+    SKY_U.uHaze.value = 9.0e-5*(1.0 + 2.2*tw*tw*(3.0 - 2.0*tw));
+  }
   SKY_U.uSkySimple.value = skySimple ? 1 : 0;
   SKY_U.uCloudCover.value = cloudCover;
   SKY_U.uCloudTime.value = t;

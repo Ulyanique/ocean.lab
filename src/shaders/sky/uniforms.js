@@ -15,6 +15,11 @@ uniform float uSunE;
 uniform float uE0;
 uniform float uMieG;
 uniform float uSkyGain;
+/* Marine-haze extinction (m^-1): near-surface sea-salt aerosol + humidity,
+   graded with view height and boosted through twilight.  Feeds the shared
+   aerial-perspective transmittance so water/terrain haze is consistent with
+   the sky's Rayleigh/Mie coefficients. */
+uniform float uHaze;
 uniform float uSkySimple;      // 1 → cheap gradient sky (F.sky off)
 uniform float uCloudCover;     // 0 → clouds skipped entirely
 uniform float uCloudTime;

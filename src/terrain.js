@@ -235,7 +235,7 @@ export const terrainMat = new THREE.RawShaderMaterial({
     uSunColor:{ value: SUN.color },
     uDeriv1:{ value: null }, uDeriv2:{ value: null },
     uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] },
-    uCaustics:{ value: 1.0 }, uTime:{ value: 0 }, uFogDensity:{ value: 0.000085 },
+    uCaustics:{ value: 1.0 }, uTime:{ value: 0 },
     /* IBL (app/ibl.js): normal-dependent sky irradiance + env reflection */
     uIrrad:{ value: irradRT.texture }, uIrradSpec:{ value: specRT.texture },
     uIrradK:{ value: IBL_GAIN }
@@ -254,7 +254,7 @@ in vec3 vW; in vec3 vN;
 uniform vec3  uCamPos, uSunColor, uIrradK;
 uniform sampler2D uDeriv1, uDeriv2;
 uniform samplerCube uIrrad, uIrradSpec;
-uniform float uL1, uL2, uCaustics, uTime, uFogDensity;
+uniform float uL1, uL2, uCaustics, uTime;
 layout(location=0) out vec4 oC;
 
 vec2 slopeAt(vec2 p){
@@ -344,10 +344,12 @@ void main(){
 
   vec3 v = vW - uCamPos;
   float dist = length(v);
-  float f = 1.0 - exp(-dist*dist*uFogDensity*uFogDensity);
-  /* Point stars are extinct in this horizon haze and evaluating their
-     catalog loop per terrain fragment only wastes GPU time. */
-  col = mix(col, skyRough(normalize(v), 0.10), sat(f)*step(0.0, vW.y + 0.5));
+  /* Aerial perspective: spectral transmittance from the shared sky
+     extinction, so the island dissolves into warm haze at sunset and
+     blue-grey haze at noon instead of a flat grey veil. */
+  vec3 skyH = skyRough(normalize(v), 0.10);
+  vec3 T = aerialT(normalize(v), dist);
+  col = col*T + skyH*(vec3(1.0) - T)*step(0.0, vW.y + 0.5);
   oC = vec4(min(col, vec3(900.0)), 1.0);
 }`
 });

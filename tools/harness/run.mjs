@@ -428,7 +428,7 @@ console.log('── N: sky/cloud continuity + physical overcast');
 
 console.log('── O: calibrated celestial sources + gaze adaptation');
 {
-  const { skyMat, SUN, refreshSkyUniforms } = await import('../../src/sky.js');
+  const { skyMat, SUN, SKY_U, refreshSkyUniforms } = await import('../../src/sky.js');
   const { camera } = await import('../../src/gfx.js');
   const { eyeAdaptation, eyeAdaptationState } = await import('../../src/app/uniformSync.js');
   const fs = skyMat.fragmentShader;
@@ -461,6 +461,18 @@ console.log('── O: calibrated celestial sources + gaze adaptation');
   const away = eyeAdaptationState();
   check('looking away restores daylight target', away.glare < 0.01 && away.target > 0.65,
         `glare=${away.glare.toFixed(3)} target=${away.target.toFixed(3)}`);
+
+  /* Marine-haze (aerial perspective) driver: a clear-day base that ramps
+     up through twilight — feeds the shared aerialT() in water + terrain. */
+  P.sunElev = 17; refreshSkyUniforms(false, P.cloudCover, 0);
+  const hazeNoon = SKY_U.uHaze.value;
+  P.sunElev = 3; refreshSkyUniforms(false, P.cloudCover, 0);
+  const hazeTwilight = SKY_U.uHaze.value;
+  P.sunElev = 17; refreshSkyUniforms(false, P.cloudCover, 0);
+  check('marine haze is present in daylight', hazeNoon > 8e-5 && hazeNoon < 1e-4,
+        'got ' + hazeNoon.toExponential(2));
+  check('marine haze strengthens through twilight', hazeTwilight > hazeNoon*1.5,
+        `noon=${hazeNoon.toExponential(2)} twilight=${hazeTwilight.toExponential(2)}`);
 }
 
 console.log('── P: yacht scale, offshore route and preview terrain clearance');

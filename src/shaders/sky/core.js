@@ -178,6 +178,20 @@ vec3 skyAmbientC(vec3 dir, float cloudOn){
   return cloudOn < 0.5 ? res : applyClouds(res, dir);
 }
 vec3 skyAmbient(vec3 dir){ return skyAmbientC(dir, 1.0); }
+/* ── aerial perspective: shared spectral transmittance ─────────────────
+   T(d) = exp(-(β_R(λ) + β_M + marineHaze)·d) built from the SAME Rayleigh
+   and Mie coefficients the sky uses, plus a near-surface marine-haze term
+   (sea-salt aerosol + humidity) that is densest toward the waterline and
+   scaled by uHaze on the CPU (boosted through twilight).  The single-scatter
+   aerial-perspective blend of an object toward the sky radiance in its view
+   direction is col*T + skyDir*(1-T) — the same structure Bruneton's model
+   applies to distant geometry, but without a second full sky integration.
+   Height grading uses the view direction: horizontal (horizon) paths stay
+   inside the haze, steeply down/up paths leave it. */
+vec3 aerialT(vec3 dir, float d){
+  float h = 1.0 - sat((dir.y - 0.001)/0.06);   // 1 at/below the horizon → 0 above ~60 m
+  return exp(-(uBetaR + uBetaM + vec3(uHaze*h))*max(d, 0.0));
+}
 /* full sky = base + stars/planets/Milky Way/moon compositor */
 vec3 skyRadiance(vec3 dir){
   return nightSky(skyAmbient(dir), dir);

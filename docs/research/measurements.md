@@ -278,6 +278,36 @@ uniforms). The canonical `golden-hour` day capture is bit-identical after
 guard the behaviour: haze collapses <0.10 at `sunElev −25`, restores >0.70
 in daylight, and the beam strength stays 3.0 at night.
 
+### Physical aerial perspective + marine haze — 2026-08-31
+
+The horizon fog on water and terrain was a flat, scalar
+`1 - exp(-d²·ρ²)` with a fixed `uFogDensity = 8.5e-5` — no wavelength
+dependence and inconsistent with the sky's own extinction. It is replaced by
+a shared spectral transmittance built from the SAME Rayleigh/Mie coefficients
+the sky uses, plus a near-surface marine-haze term (sea-salt aerosol +
+humidity) that is height-graded and driven per frame:
+
+```glsl
+vec3 aerialT(vec3 dir, float d){
+  float h = 1.0 - sat((dir.y - 0.001)/0.06);   // densest at the waterline
+  return exp(-(uBetaR + uBetaM + vec3(uHaze*h))*max(d, 0.0));
+}
+```
+
+with the single-scatter blend `col*T + skyH*(1 - T)` toward the sky radiance
+in the view direction — the same structure Bruneton's model applies to
+distant geometry. `uHaze` is computed per frame in `refreshSkyUniforms`:
+clear-day base 9e-5 m⁻¹ (~25–40 km visibility), tripling through twilight
+so dawn/dusk get their low golden/grey haze.
+
+Measured on `golden-hour` (640×360, SwiftShader), the change is confined to
+the distant water/island band (rows ~130–150, ~35% of pixels, mean Δ4 luma):
+the island now picks up the warm sunset haze (e.g. island pixel 108,89,73 →
+125,101,84). Near water and the sky itself are unchanged; the horizon still
+dissolves seamlessly because at the 24 km grid edge the transmittance falls
+below ~3%. The wavelength dependence also means distant water/island stays
+blue-hazed at noon and reddens toward sunset instead of a uniform grey veil.
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.
