@@ -207,15 +207,28 @@ const W10 = 3.84e-6 * Math.pow(10, 3.41);
 check('monahan W(10) in [5e-3, 2e-2]', W10 > 5e-3 && W10 < 2e-2, `W(10)=${W10}`);
 
 /* ── foam production calibration (src/ocean/foam.js) ───────────────────
-   The foam injection scales with the spray flux NORMALIZED to a
-   reference wind (MONAHAN_REF_U10) so the look is unchanged at the
-   tuned default. Mirror that normalization and lock its constants. */
+   Whitecaps follow Tessendorf–Reinhard–Gao 2023: the λmin breaking test
+   *recharges* the foam (binary) and it decays with half-life τ; the
+   breaking threshold λT is wind-dependent so the whitecap fraction
+   W = ⟨O⟩ tracks the Monahan law W = 3.84e-6·U10^3.41. */
 const foamSrc = readFileSync(new URL('../src/ocean/foam.js', import.meta.url), 'utf8');
 for (const [name, frag] of [
   ['MONAHAN_K = 3.84e-6', 'MONAHAN_K = 3.84e-6'],
   ['MONAHAN_P = 3.41', 'MONAHAN_P = 3.41'],
-  ['injection scales by uMonahan', 'uStrength*uMonahan'],
+  ['binary whitecap recharge Θ(λT − λmin)', 'max(p, recharge)'],
+  ['λmin criterion replaces the Jacobian determinant', 'lambdaMin'],
+  ['persistent accumulator τ ≈ 3.9·√(L/Lref)', 'FOAM_TAU_REF'],
+  ['decay rate = 1/τ per cascade', 'CASC_L[c] / CASC_L[0]'],
+  ['wind-dependent λT slope', 'FOAM_LAMBDA_T_SLOPE'],
+  ['λT anchors at the reference wind', 'FOAM_LAMBDA_T_REF'],
 ]) check(`foam.js: ${name}`, foamSrc.includes(frag));
+/* λmin is written by all three water backends (FFT / Gerstner / WebGPU) */
+const fftSrc = readFileSync(new URL('../src/ocean/fft.js', import.meta.url), 'utf8');
+const gerSrc = readFileSync(new URL('../src/ocean/gerstner.js', import.meta.url), 'utf8');
+const wgslSrc = readFileSync(new URL('../src/webgpu/wgsl.js', import.meta.url), 'utf8');
+for (const [name, src] of [['fft', fftSrc], ['gerstner', gerSrc], ['webgpu', wgslSrc]])
+  check(`λmin emitted by the ${name} backend`,
+        src.includes('lambdaMin') && !/(1\.0 ?\+ ?[a-z]+) ?\* ?\(1\.0 ?\+ ?[a-z]+\) ?- ?[a-z]+ ?\* ?[a-z]+/.test(src));
 /* the mirror of foam.js monahanFactor() */
 const MONAHAN_K = 3.84e-6, MONAHAN_P = 3.41, MONAHAN_REF = 11.0;
 const mFactor = u => Math.pow(Math.max(0, u) / MONAHAN_REF, MONAHAN_P);

@@ -62,8 +62,13 @@ void main(){
   vec4 B = texelFetch(uSrc1, id, 0)*inv;   // B = (dDy/dx, dDy/dz, dDx/dx, dDz/dz)
   float lam  = uChop;
   float dxdx = B.z*lam, dzdz = B.w*lam, dxdz = A.w*lam;
-  float J    = (1.0 + dxdx)*(1.0 + dzdz) - dxdz*dxdz;   // < 0 ⇒ surface folds ⇒ breaking
-  oDisp  = vec4(A.x*lam, A.z, A.y*lam, J);
+  /* Min eigenvalue of the symmetric horizontal-displacement Jacobian
+     [[1+dxdx, dxdz],[dxdz, 1+dzdz]].  λmin < 0 ⇒ the surface folds along
+     some axis.  The determinant alone misses a one-sided (single-axis)
+     fold, so λmin is the correct breaking criterion. */
+  float a = 1.0 + dxdx, c = 1.0 + dzdz, b = dxdz;
+  float lambdaMin = 0.5*(a + c) - sqrt(max(0.25*(a - c)*(a - c) + b*b, 0.0));
+  oDisp  = vec4(A.x*lam, A.z, A.y*lam, lambdaMin);
   oDeriv = vec4(B.x, B.y, dxdx, dzdz);
 }`, { uSrc0:{value:null}, uSrc1:{value:null}, uN:{value:N}, uChop:{value:1} });
 

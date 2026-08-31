@@ -112,12 +112,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let dxdx = B2*lam;
   let dzdz = B3*lam;
   let dxdz = A3*lam;
-  let J = (1.0+dxdx)*(1.0+dzdz) - dxdz*dxdz;
+  let a = 1.0+dxdx;
+  let c = 1.0+dzdz;
+  let b = dxdz;
+  let lambdaMin = 0.5*(a+c) - sqrt(max(0.25*(a-c)*(a-c) + b*b, 0.0));
   let o = i*8u;
   out[o+0u] = A0*lam;   // Dx
   out[o+1u] = A2;       // height (Dz)
   out[o+2u] = A1*lam;   // Dy
-  out[o+3u] = J;        // Jacobian
+  out[o+3u] = lambdaMin; // min eigenvalue of the displacement Jacobian
   out[o+4u] = B0;       // dDy/dx
   out[o+5u] = B1;       // dDy/dz
   out[o+6u] = dxdx;     // dDx/dx

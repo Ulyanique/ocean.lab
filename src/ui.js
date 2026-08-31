@@ -220,7 +220,7 @@ export function buildUI(hooks){
   group('Пена', b => {
     slider(b, P, 'foamThreshold', 'Порог обрушения', -0.5, 1.5, 0.01, '');
     slider(b, P, 'foamStrength', 'Инъекция', 0, 4, 0.01, '');
-    slider(b, P, 'foamDecay', 'Затухание', 0.02, 2, 0.01, '');
+    slider(b, P, 'foamDecay', 'Затухание', 0.02, 2, 0.01, '×');
     slider(b, P, 'foamAmount', 'Покрытие', 0, 2, 0.01, '');
     slider(b, P, 'foamDrift', 'Дрейф ветром', 0, 3, 0.05, '×');
     slider(b, P, 'shoreWidth', 'Прибойная полоса', 0.2, 12, 0.1, ' м', { dig: 1 });

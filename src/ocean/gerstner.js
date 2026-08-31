@@ -40,8 +40,11 @@ void main(){
     dxx -= a*kn.x*k.x*c;  dzz -= a*kn.y*k.y*c;  dxz -= a*kn.x*k.y*c;
   }
   float lam = uChop;
-  float J = (1.0 + dxx*lam)*(1.0 + dzz*lam) - dxz*lam*dxz*lam;
-  oDisp  = vec4(Dx*lam, Dy, Dz*lam, J);
+  /* Min eigenvalue of the symmetric horizontal-displacement Jacobian —
+     the correct breaking criterion (determinant misses one-sided folds). */
+  float a = 1.0 + dxx*lam, c = 1.0 + dzz*lam, b = dxz*lam;
+  float lambdaMin = 0.5*(a + c) - sqrt(max(0.25*(a - c)*(a - c) + b*b, 0.0));
+  oDisp  = vec4(Dx*lam, Dy, Dz*lam, lambdaMin);
   oDeriv = vec4(dyx, dyz, dxx*lam, dzz*lam);
 }`, { uWv:{ value: null }, uN:{ value: N }, uL:{ value: 1 },
       uTime:{ value: 0 }, uDepth:{ value: 1 }, uChop:{ value: 1 } });

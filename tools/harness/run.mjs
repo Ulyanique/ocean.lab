@@ -315,33 +315,59 @@ check('environment refresh is amortized to one face every other frame',
 check('IBL frames clean', frameErrors.length === 0,
   frameErrors[0] && String(frameErrors[0].message));
 
-console.log('── L: foam production calibrated to Monahan spray law');
+console.log('── L: foam — λmin breaking recharge + Monahan-calibrated λT');
 const {
-  foamPass, monahanFactor, MONAHAN_REF_U10, MONAHAN_P,
+  foamPass, monahanFactor, MONAHAN_REF_U10, MONAHAN_P, FOAM_TAU_REF,
+  FOAM_LAMBDA_T_REF, FOAM_LAMBDA_T_SLOPE, MONAHAN_W_REF,
 } = await import('../../src/ocean/foam.js');
-const uMon = () => foamPass.u.uMonahan.value;
-/* normalization anchor: the reference wind maps to 1.0 (default look kept) */
+const { stepFoam } = await import('../../src/ocean/foam.js');
+const { resRT } = await import('../../src/ocean/sim.js');
+const dummyTex = resRT[0].textures[0];
+/* Monahan law anchors the calibration (W = 3.84e-6·U10^3.41) */
 check('monahanFactor(ref U10=11) = 1.0', Math.abs(monahanFactor(MONAHAN_REF_U10) - 1.0) < 1e-12,
   `f(11)=${monahanFactor(MONAHAN_REF_U10)}`);
 check('exponent matches the law (3.41)', MONAHAN_P === 3.41);
-check('production follows W(U10)/W(ref): f(20)≈7.68',
-  Math.abs(monahanFactor(20) - Math.pow(20 / MONAHAN_REF_U10, 3.41)) < 1e-9 &&
-  Math.abs(monahanFactor(20) - 7.681) < 0.02, `f(20)=${monahanFactor(20).toFixed(3)}`);
-check('onset gate: f(5) < 0.1, f(6) > 0.1',
-  monahanFactor(5) < 0.1 && monahanFactor(6) > 0.1,
-  `f(5)=${monahanFactor(5).toFixed(3)} f(6)=${monahanFactor(6).toFixed(3)}`);
-/* live uniform tracks the wind through the sim (stepFoam) */
-check('live uMonahan ≈ 1.0 at default U10=11', Math.abs(uMon() - 1.0) < 1e-6, 'uMon=' + uMon());
-P.windSpeed = 20.0; frames(12);
-check('uMonahan rises with wind (U10=20 → ≈7.68)',
-  Math.abs(uMon() - monahanFactor(20)) < 1e-6, `uMon=${uMon().toFixed(3)}`);
-P.windSpeed = 5.0; frames(12);
-check('uMonahan near-off in light wind (U10=5 → <0.1)', uMon() < 0.1, `uMon=${uMon().toFixed(3)}`);
+check('W(ref U10=11) ≈ 1.37%', Math.abs(MONAHAN_W_REF - 0.01366) < 1e-4,
+  `W(11)=${(MONAHAN_W_REF*100).toFixed(2)}%`);
+/* binary recharge + decay (paper model), not unbounded amplitude injection */
+check('foam FS recharges Θ(λT−λmin) then decays',
+  foamPass.mat.fragmentShader.includes('max(p, recharge)') &&
+  foamPass.mat.fragmentShader.includes('lambdaMin < uThresh'));
+/* λT is wind-dependent: the λmin CDF shifts with U10 (calibrated slope) */
+check('λT slope ≈ 0.0034 per m/s', FOAM_LAMBDA_T_SLOPE > 0.0025 && FOAM_LAMBDA_T_SLOPE < 0.0045,
+  `slope=${FOAM_LAMBDA_T_SLOPE}`);
+check('λT anchors at 0.71 at the reference wind', Math.abs(FOAM_LAMBDA_T_REF - 0.71) < 1e-9);
+/* live uThresh tracks the wind through stepFoam */
+const threshAt = (wind) => { P.windSpeed = wind; stepFoam(0, dummyTex, 1/60); return foamPass.u.uThresh.value; };
+check('uThresh ≈ λT(ref) at U10=11', Math.abs(threshAt(11.0) - FOAM_LAMBDA_T_REF) < 1e-6,
+  `t=${threshAt(11.0).toFixed(4)}`);
+check('uThresh rises at U10=24 (λT + slope·13)',
+  Math.abs(threshAt(24.0) - (FOAM_LAMBDA_T_REF + FOAM_LAMBDA_T_SLOPE*13)) < 1e-6,
+  `t24=${threshAt(24.0).toFixed(4)}`);
+check('uThresh falls at U10=8 (λT − slope·3)',
+  Math.abs(threshAt(8.0) - (FOAM_LAMBDA_T_REF - FOAM_LAMBDA_T_SLOPE*3)) < 1e-6,
+  `t8=${threshAt(8.0).toFixed(4)}`);
 P.windSpeed = 11.0;
+
+/* λmin breaking criterion + persistent cascade-dependent decay */
+{
+  const { CASC_L } = await import('../../src/config.js');
+  const decay = (c) => { stepFoam(c, dummyTex, 1/60); return foamPass.u.uDecay.value; };
+  const d0 = decay(0), d1 = decay(1), d2 = decay(2);
+  /* τ ≈ 3.9·√(L/Lref): longer cascade (larger tile) ⇒ smaller decay rate */
+  check('foam decay τ follows √(L/Lref): cascade 0 slowest', d0 < d1 && d1 < d2,
+        `d0=${d0.toFixed(3)} d1=${d1.toFixed(3)} d2=${d2.toFixed(3)}`);
+  const tau0 = 1/d0;
+  check('foam τ at reference length ≈ 3.9 s',
+        Math.abs(tau0 - FOAM_TAU_REF) < 1e-6, `τ0=${tau0.toFixed(3)}`);
+  /* ratio follows the tile-size square root exactly */
+  check('decay ratio matches √(Lc/L0)',
+        Math.abs(d1/d0 - Math.sqrt(CASC_L[0]/CASC_L[1])) < 1e-6 &&
+        Math.abs(d2/d0 - Math.sqrt(CASC_L[0]/CASC_L[2])) < 1e-6);
+}
 clearFrameErrors();
 frames(5);
-check('restored to 1.0, frames clean', Math.abs(uMon() - 1.0) < 1e-6 && frameErrors.length === 0,
-  `uMon=${uMon().toFixed(3)} ${frameErrors[0] && String(frameErrors[0].message)}`);
+check('foam frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
 
 console.log('── M: WebGPU water backend (lazy init + compute + handoff)');
 {

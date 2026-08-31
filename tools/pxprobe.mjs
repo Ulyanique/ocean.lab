@@ -115,6 +115,8 @@ try{
     if(args.tonemap) url.searchParams.set('tonemap',args.tonemap);
     if(args.fov) url.searchParams.set('fov',args.fov);
     if(args.fog !== undefined) url.searchParams.set('fog',String(args.fog));
+    if(args.foamThresh !== undefined) url.searchParams.set('foamThresh',String(args.foamThresh));
+    if(args.foamStrength !== undefined) url.searchParams.set('foamStrength',String(args.foamStrength));
     console.log(`── ${id}: ${REPRO_SCENES[id].label}`);
     await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:90_000});
     await page.waitForFunction(()=>{

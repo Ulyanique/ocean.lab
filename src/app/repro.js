@@ -25,7 +25,7 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const requestedScene = QS.get('scene') || DEFAULT_REPRO_SCENE;
 const sceneId = REPRO_SCENES[requestedScene] ? requestedScene : DEFAULT_REPRO_SCENE;
 const scene = REPRO_SCENES[sceneId];
-const captureFrame = clamp(parseInt(QS.get('frame') || DEFAULT_REPRO_FRAME, 10) || DEFAULT_REPRO_FRAME, 12, 240);
+const captureFrame = clamp(parseInt(QS.get('frame') || DEFAULT_REPRO_FRAME, 10) || DEFAULT_REPRO_FRAME, 12, 960);
 const seed = (parseInt(QS.get('seed') || '1337', 10) >>> 0) || 1337;
 
 let initialized = false;
@@ -165,6 +165,15 @@ export function initRepro(){
      atmospheric pass, ?fog=1.2 stress-tests it. Same shape as ?fov/tonemap. */
   const fogQ = QS.get('fog');
   if (fogQ !== null) P.fog = clamp(parseFloat(fogQ) || 0, 0, 4);
+  /* A/B the foam production (Monahan calibration): ?foamThresh=?foamStrength=? */
+  const ftQ = QS.get('foamThresh');
+  if (ftQ !== null) P.foamThreshold = clamp(parseFloat(ftQ) || 0, -0.5, 1.5);
+  const fsQ = QS.get('foamStrength');
+  if (fsQ !== null) P.foamStrength = clamp(parseFloat(fsQ) || 0, 0, 8);
+  /* ?wind= dials U10 on an open-ocean scene so the foam coverage can be
+     swept against the Monahan law without a bespoke scene per wind. */
+  const windQ = QS.get('wind');
+  if (windQ !== null) P.windSpeed = clamp(parseFloat(windQ) || 0, 3, 30);
   Object.assign(B, { water:'fft', clouds:'raymarch', tonemap:'neutral' });
   /* A/B the tone mapper deterministically: ?tonemap=agx rebuilds the final
      composite shader the same way the UI switch does. setBackend assigns
@@ -347,15 +356,19 @@ function summarize(name){
     regions
   };
   if (name === 'normalFoam'){
-    let foam05 = 0, foam25 = 0, lenErr = 0, n = 0;
+    let foam05 = 0, foam25 = 0, foamSum = 0, lenErr = 0, n = 0;
     for (let i = 0; i < data.length; i += 4){
       const nx=data[i]*2-1, ny=data[i+1]*2-1, nz=data[i+2]*2-1, f=data[i+3];
       if (nx === -1 && ny === -1 && nz === -1) continue;
       foam05 += f > 0.05 ? 1 : 0; foam25 += f > 0.25 ? 1 : 0;
-      lenErr += Math.abs(Math.hypot(nx, ny, nz) - 1); n++;
+      foamSum += f; lenErr += Math.abs(Math.hypot(nx, ny, nz) - 1); n++;
     }
+    /* Monahan whitecap fraction W is the *mean* foam field value (the paper
+       calibrates λT so mean(O) matches W = 3.84e-6·U10^3.41), not a binary
+       threshold count — coverage05/25 stay as secondary diagnostics. */
     result.normalFoam = {
       validPixels:n,
+      meanFoam:foamSum/Math.max(1,n),
       foamCoverage05:foam05/Math.max(1,n), foamCoverage25:foam25/Math.max(1,n),
       meanNormalLengthError:lenErr/Math.max(1,n)
     };

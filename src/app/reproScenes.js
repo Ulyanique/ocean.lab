@@ -67,7 +67,7 @@ export const REPRO_SCENES = Object.freeze({
          swellHs: 2.6, swellPeriod: 14, swellDir: 250, choppiness: 1.75,
          amplitude: 1.15, sunElev: 26, turbidity: 7.5, rayleigh: 1.1,
          clarity: 0.55, cloudCover: 0.82, foamAmount: 1.5,
-         foamStrength: 2, foamDecay: 0.28, exposure: 0.74, bloom: 0.16,
+         foamThreshold: 0.65, foamStrength: 1.0, foamDecay: 0.67, exposure: 0.74, bloom: 0.16,
          rain: 55 },
     F: { island: false, boat: false, buoys: false, birds: false }
   },

@@ -135,7 +135,7 @@ export const P = {
   // independent secondary swell (crossed sea)
   swellHs: 0.9, swellPeriod: 11.5, swellDir: 305.0, swellSpread: 0.16,
   // foam
-  foamThreshold: 0.62, foamStrength: 1.05, foamDecay: 0.42, foamAmount: 0.90,
+  foamThreshold: 0.71, foamStrength: 1.05, foamDecay: 1.0, foamAmount: 0.90,
   foamDrift: 1.0, shoreWidth: 2.6, surf: 1.0, sprayAmount: 1.0, marineSnow: 0.6,
   boatSpeed: 7.0, wakeAmp: 1.0,
   // interaction (ripple physics)
@@ -179,7 +179,7 @@ export const PRESETS = {
   'Open storm': { windSpeed: 24, fetch: 700, depth: 1500, swell: 0.35, spread: 0.85,
     swellHs: 2.6, swellPeriod: 14, swellDir: 250, choppiness: 1.75, amplitude: 1.15,
     sunElev: 26, turbidity: 7.5, rayleigh: 1.1, clarity: 0.55, cloudCover: 0.8, foamAmount: 1.5,
-    foamStrength: 2.0, foamDecay: 0.28, scatter: '#124049', exposure: 0.74, bloom: 0.16 },
+    foamThreshold: 0.65, foamStrength: 1.0, foamDecay: 0.67, scatter: '#124049', exposure: 0.74, bloom: 0.16 },
   'Glass morning': { windSpeed: 3.2, fetch: 60, swell: 0.95, choppiness: 0.8, amplitude: 0.9,
     swellHs: 0.35, swellPeriod: 15, sunElev: 11, sunAzim: 96, turbidity: 2.0, rayleigh: 2.6,
     cloudCover: 0.08, clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 0.86, bloom: 0.20 },
