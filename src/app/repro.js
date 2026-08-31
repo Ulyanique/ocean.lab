@@ -19,6 +19,7 @@ import {
   REPRO_SCENES, DEFAULT_REPRO_SCENE, DEFAULT_REPRO_FRAME, REPRO_FIXED_DT
 } from './reproScenes.js';
 import { updateSun, SUN, SKY_U } from '../sky.js';
+import { setBackend } from './backends.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const requestedScene = QS.get('scene') || DEFAULT_REPRO_SCENE;
@@ -160,11 +161,16 @@ export function initRepro(){
     starsProcGain: 0
   }, scene.P || {});
   Object.assign(B, { water:'fft', clouds:'raymarch', tonemap:'neutral' });
+  /* A/B the tone mapper deterministically: ?tonemap=agx rebuilds the final
+     composite shader the same way the UI switch does. setBackend assigns
+     B.tonemap itself (its no-op guard compares B[comp] === id), so do not
+     pre-assign B.tonemap here. */
+  if (QS.get('tonemap')) setBackend('tonemap', QS.get('tonemap'));
   Object.assign(ASTRO, {
     enabled: false, dateISO: '2026-08-30', timeH: 12, speed: 0,
     lat: 35.23, lon: -80.84
   });
-  Object.assign(C, { mode:'fly', fov:scene.camera.fov, inertia:0, collide:false });
+  Object.assign(C, { mode:'fly', fov:clamp(parseFloat(QS.get('fov') || '') || scene.camera.fov, 4, 100), inertia:0, collide:false });
   setRandomSeed(seed);
 
   camera.fov = C.fov;

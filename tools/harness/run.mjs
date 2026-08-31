@@ -158,7 +158,7 @@ check('raymarch frames clean', frameErrors.length === 0, frameErrors[0] && Strin
 console.log('── E: tonemap → agx');
 const { finalPass } = await import('../../src/post.js');
 setBackend('tonemap', 'agx');
-check('composite shader has agx1()', (finalPass.mat.fragmentShader || '').includes('agx1'));
+check('composite shader uses the reference AgX (agxContrast)', (finalPass.mat.fragmentShader || '').includes('agxContrast'));
 clearFrameErrors();
 frames(10);
 check('agx frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));

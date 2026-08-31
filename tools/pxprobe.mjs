@@ -111,6 +111,8 @@ try{
     const url=new URL(base);
     url.searchParams.set('repro','1');url.searchParams.set('scene',id);
     url.searchParams.set('frame',String(frame));url.searchParams.set('seed',String(seed));
+    if(args.tonemap) url.searchParams.set('tonemap',args.tonemap);
+    if(args.fov) url.searchParams.set('fov',args.fov);
     console.log(`── ${id}: ${REPRO_SCENES[id].label}`);
     await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:90_000});
     await page.waitForFunction(()=>{

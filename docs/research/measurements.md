@@ -183,6 +183,43 @@ The `X4000: use of potentially uninitialized variable (f_skyAmbientC)`
 warning from ANGLE's HLSL lowering was silenced by converting
 `skyAmbientC` to a single return point with an initialized result.
 
+### AgX black-sun regression — 2026-08-31
+
+User report: under AgX the solar disc renders black (under Neutral a dark
+halo was reported; see below). Root cause isolated to the AgX backend in
+`src/shaders/tonemap.js`: a "luma-preserving" port fed the rational AgX
+curve raw linear HDR. That curve is only meaningful on log2-encoded,
+[0,1]-normalized exposure; applied to unbounded linear radiance it peaks at
+x≈1.45 (value 0.053) and then decays ~1/x³, so the solar disc
+(HDR ≈ 30–50×) maps to ~0.0005.
+
+Canonical `sun-gaze`, 640×360, frame 48, seed 1337 (SwiftShader):
+
+| Tonemap | Solar disc core (LDR luma) | RGB |
+|---|---:|---|
+| Neutral | 235 | 254,233,204 |
+| AgX (broken) | **64** | 72,64,47 |
+| AgX (reference) | **238** | 244,238,227 |
+
+Fix: replaced the backend with the reference AgX (three.js / Filament /
+Blender, rec.2020 primaries) — inset matrix → log2 encode → normalize to a
+bounded EV range → `agxContrast` sigmoid → outset matrix → linearize →
+back to sRGB. Bright sources now roll off toward white. The harness check
+was updated to assert the reference sigmoid (`agxContrast`).
+
+To make this class of bug A/B-testable, `?repro=1` now honours
+`?tonemap=agx|aces|reinhard|neutral` (rebuilds the final composite the same
+way the UI switch does) and `?fov=` (4..100). These are capture-only knobs
+and do not affect interactive defaults.
+
+Neutral halo: not reproducible. The `sun-gaze` scene was captured at FOV
+48/24/10 and `golden-hour` + `daylight` were re-measured; the radial
+luminance profile around the disc is monotonic in every case (no local
+minimum). The Neutral curve is monotonic per-pixel and bloom is purely
+additive, so a literal dark ring cannot originate in the tonemapper — a
+persisting halo would be scene-specific (clouds/haze near the disc) and
+needs the exact preset/camera to reproduce.
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.
