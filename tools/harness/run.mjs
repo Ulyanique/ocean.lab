@@ -438,7 +438,7 @@ console.log('── O: calibrated celestial sources + gaze adaptation');
   check('moon phase uses a rough-regolith Lommel-Seeliger response',
         fs.includes('float lommel =') && fs.includes('phaseCos = clamp(2.0*uMoonPhase'));
   check('solar photosphere and atmospheric aureole have separate HDR budgets',
-        fs.includes('uSolarColor*(64.0*sunLimb') && fs.includes('res += solarDisc(dir, ct)'));
+        fs.includes('uSolarColor*(64.0*sunLimb') && fs.includes('res += solarDisc(dir, dot(dir, uSunTrue))'));
   check('sky removed non-linear low-sun energy boosts',
         !fs.includes('pow(E*((bR+bM)/tot)*(1.0 - Fex), vec3(1.5))')
         && !fs.includes('pow(E*((bR+bM)/tot)*Fex, vec3(0.5))'));

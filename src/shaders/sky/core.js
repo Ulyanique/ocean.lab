@@ -77,7 +77,10 @@ float hgPhase(float c, float g){
      so the disc physically sets INTO the water instead of shining
      through fog or the Snell window */
 float sunDiscVis(vec3 dir){
-  float up = sat((uSunDir.y + 0.010)/0.045);
+  /* Keyed to the TRUE sun (uSunTrue): below the horizon uSunDir is
+     crossfaded toward the moon, so the disc must vanish with the real
+     sun, not follow the moon across the twilight sky. */
+  float up = sat((uSunTrue.y + 0.010)/0.045);
   up = up*up*(3.0 - 2.0*up);
   float horizon = smoothstep(-0.0015, 0.0025, dir.y);
   /* at night the shading light IS the moon — suppress the solar disc,
@@ -118,7 +121,7 @@ vec3 skySimpleBaseC(vec3 dir, float cloudOn){
   c *= (1.0 - uNight*0.96);      // gradient sky dims to near-black at night
   c = c*uSkyGain*sat(uSunDir.y*3.0 + 0.25);
   /* Add the photosphere after scaling the atmospheric gradient. */
-  c += solarDisc(dir, dot(dir, uSunDir));
+  c += solarDisc(dir, dot(dir, uSunTrue));
   return cloudOn < 0.5 ? c : applyClouds(c, dir);
 }
 vec3 skySimpleBase(vec3 dir){ return skySimpleBaseC(dir, 1.0); }
@@ -164,12 +167,30 @@ vec3 skyAmbientC(vec3 dir, float cloudOn){
        order; at sunset it multiplied the whole Mie lobe into a 20° lamp-like
        patch and partially neutralised the spectral extinction in Fex. */
     vec3 L0 = 0.1*Fex;
+    /* Civil-twilight afterglow.  Once the disc sets, uE0 collapses to zero and
+       with it the whole in-scatter — yet the sky is still fed by tangent
+       sunlight that has traversed a very long, deeply reddened path.  Model it
+       as a warm Mie forward lobe hugging the horizon at the sun's AZIMUTH (the
+       true direction points below the horizon and would bury the lobe), tinted
+       by the extincted spectrum uTwilightColor and weighted by the slant
+       transmittance (1 - Fex) so it peaks at the waterline and fades with
+       altitude.  The energy uTwilightE is zero above +2°, so the daylight and
+       golden-hour skies are untouched. */
+    vec3 Ltw = vec3(0.0);
+    if (uTwilightE > 0.0){
+      /* uSunTrue (real sun, pre moon-crossfade): once the disc sets,
+         uSunDir is crossfaded toward the moon, so the afterglow must be
+         keyed to the TRUE azimuth or it points at the anti-solar sky. */
+      vec3  sunTw = normalize(vec3(uSunTrue.x, 0.0, uSunTrue.z));
+      float ctTw  = dot(dir, sunTw);
+      Ltw = uTwilightE*uTwilightColor*hgPhase(ctTw, uMieG)*(vec3(1.0) - Fex);
+    }
     /* Keep atmospheric forward scatter and the geometric photosphere on
        separate HDR budgets.  Preetham's analytic Mie lobe is singular enough
        to make a many-degree white plateau when aimed at the Sun.  Compress
        only that circumsolar lobe, colour-preservingly; the rest of the sky is
        untouched and the 0.533° source is added afterwards. */
-    res = ((Lin + L0 + Lms)*0.045 + vec3(0.0, 0.0003, 0.00075))*uSkyGain;
+    res = ((Lin + L0 + Lms + Ltw)*0.045 + vec3(0.0, 0.0003, 0.00075))*uSkyGain;
     float aureole = 1.0 - smoothstep(0.0014, 0.090, max(1.0 - ct, 0.0));
     float peak = max(res.r, max(res.g, res.b));
     float start = mix(10.0, 3.0, aureole);
@@ -179,7 +200,7 @@ vec3 skyAmbientC(vec3 dir, float cloudOn){
       float newPeak = start + d/(1.0 + d/roll);
       res *= newPeak/max(peak, 1e-6);
     }
-    res += solarDisc(dir, ct);
+    res += solarDisc(dir, dot(dir, uSunTrue));
     /* moonlit ambient floor so the night ocean is not pure black */
     res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
     res = applyRainbow(applyTwilight(res, dir), dir);

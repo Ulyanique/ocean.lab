@@ -15,6 +15,7 @@ import { fogPass, finalPass } from '../post.js';
 import { T } from './targets.js';
 
 const _amb = new THREE.Vector3();
+const _fogSun = new THREE.Vector3();
 
 export function renderFog(under, simTime){
   /* underwater has its own depth fog; the marine bank lives above water */
@@ -34,8 +35,17 @@ export function renderFog(under, simTime){
   fogPass.u.uCamPos.value.copy(camera.position);
   fogPass.u.uProjInv.value.copy(camera.projectionMatrixInverse);
   fogPass.u.uViewInv.value.copy(camera.matrixWorld);
-  fogPass.u.uSunDir.value.copy(SUN.dir);
-  fogPass.u.uSunColor.value.copy(SUN.color);
+  /* The fog's direct-light direction: the real sun through civil twilight
+     (the afterglow comes from the set sun's azimuth), the moon once night
+     rules.  SUN.dir is crossfaded toward the moon below the horizon, which
+     would point the warm bank at the anti-solar sky. */
+  const sunLit = SUN.E0 > 0.02 || SUN.twilightI > 0.05;
+  fogPass.u.uSunDir.value.copy(sunLit ? SUN.trueDir : SUN.moonDir);
+  /* Direct sun when the disc is up; once it sets (SUN.color → 0) blend to
+     the warm tangent-twilight source so the bank keeps its low sun-lit glow
+     instead of dropping to a cold ambient-only wall. */
+  _fogSun.copy(SUN.color).addScaledVector(SUN.twilightColor, SUN.twilightI);
+  fogPass.u.uSunColor.value.copy(_fogSun);
   /* ambient: the sky light the bank reflects — blue-grey by day, warm
      toward the horizon at twilight, faint moonlit blue at night.  Sized to
      the horizon-sky radiance so the bank reads as mist, not a dark wall. */

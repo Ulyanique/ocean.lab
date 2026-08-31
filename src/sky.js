@@ -18,6 +18,18 @@ export const SUN = {
      in-scatter, so sun position and the «Сила солнца» slider move all
      components in lockstep. */
   E0: 1,
+  /* Civil-twilight in-scatter energy: the sky is still fed by tangent
+     sunlight after the disc sets (peak just below the horizon, gone by
+     -8°). Carried separately because E0 collapses to zero with the disc. */
+  twilightE: 0,
+  /* Chromaticity of the tangent twilight light (orange at the horizon,
+     deepening toward red as the sun sinks).  A sun below the horizon has
+     zero direct colour, so the afterglow sky band and the marine fog bank
+     borrow this spectrum instead. */
+  twilightColor: new THREE.Vector3(1.0, 0.34, 0.14),
+  /* Scalar intensity of that twilight source, in SUN.color radiance units
+     (dimmed relative to the noon disc). */
+  twilightI: 0,
   /* Spectral source terms retained separately from the active directional
      light. `solarColor` drives the photosphere; `cloudColor` is direct
      sunlight after the slightly shorter path to the cloud layer. */
@@ -79,6 +91,28 @@ export function updateSun(){
   SUN.cloudColor.set(cfx[0], cfx[1], cfx[2])
                 .multiplyScalar(P.sunPower * vis / SUN_POWER_REF);
   SUN.E0 = (P.sunPower * vis) / SUN_POWER_REF;   // unified E0 (1.0 at default)
+
+  /* Civil-twilight afterglow energy.  Once the disc visibility collapses
+     below the horizon the single-scatter term loses its source, leaving only
+     the neutral L0 floor — the sky goes grey exactly at the moment it should
+     turn warmest.  Feed the in-scatter a decaying tangent-sunlight energy:
+     ramping up from +2°, peaking just under the horizon, gone by -8°. */
+  {
+    const el = P.sunElev;
+    const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    const twUp   = 1.0 - ss(-1.0, 2.0, el);   // 0 at +2° → 1 at -1°
+    const twDown = ss(-8.0, -1.0, el);        // 0 at -8° → 1 at -1°
+    SUN.twilightE = 4.0 * twUp * twDown * (P.sunPower / SUN_POWER_REF);
+    /* Chromaticity of the tangent light: warm orange at the horizon,
+       deepening toward red as the sun sinks deeper below it. */
+    const depth = Math.min(1, Math.max(0, -el / 8.0));  // 0 at 0° → 1 at -8°
+    const tg = 0.34 - 0.20 * depth;
+    const tb = 0.15 - 0.10 * depth;
+    SUN.twilightColor.set(1.0, tg, tb);
+    /* Intensity in SUN.color units: the afterglow is a few tenths of the
+       direct-disc radiance, falling to zero through civil twilight. */
+    SUN.twilightI = 0.35 * twUp * twDown * P.sunPower;
+  }
 
   /* ── night factor: fades in as the sun sinks through twilight ─────── */
   const tw = Math.min(1, Math.max(0, (-P.sunElev - 0.5) / 8.0));   // 0 at -0.5°, 1 at -8.5°
@@ -153,7 +187,7 @@ const _moonHeightMap = moonTexture(_moonHeightUrl, false,
 export const SKY_U = {
   uSunDir:{ value: SUN.dir }, uSolarColor:{ value: SUN.solarColor },
   uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
-  uSunE:{ value: SUN.E }, uE0:{ value: SUN.E0 }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
+  uSunE:{ value: SUN.E }, uE0:{ value: SUN.E0 }, uTwilightE:{ value: 0 }, uTwilightColor:{ value: SUN.twilightColor }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
   uHaze:{ value: 0.0 },
   uMultiScatter:{ value: 0.13 }, uMSColor:{ value: new THREE.Vector3(1, 1, 1) },
   uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
@@ -176,6 +210,8 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
   updateSun();
   SKY_U.uSunE.value = SUN.E;
   SKY_U.uE0.value = SUN.E0;
+  SKY_U.uTwilightE.value = SUN.twilightE;
+  SKY_U.uTwilightColor.value.copy(SUN.twilightColor);
   SKY_U.uMieG.value = P.mieG;
   SKY_U.uSkyGain.value = P.skyGain;
   /* Marine haze (sea-salt aerosol + humidity, m^-1): the clear-day base is

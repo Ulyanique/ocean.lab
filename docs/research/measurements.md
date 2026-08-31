@@ -372,6 +372,41 @@ the night frame adds nothing (in-scatter ≈ 0.002–0.007, mean LDR luma 16.3,
 no moon-glow artifact). A/B image: `docs/research/fog-comparison.png`
 (2×2: golden-hour fog off/on, daylight, night).
 
+### Sunset / sunrise presets + civil-twilight afterglow — 2026-08-31
+
+Two new reference scenes (`sunset`, `sunrise`) and their presets («Закат»,
+«Рассвет») drove the first *below-horizon* sun exercise.  A sun below the
+horizon collapses the whole warm pipeline: `vis` (and with it `SUN.color`,
+`uE0`, the fog sun colour) goes to zero, and `SUN.dir` is crossfaded toward
+the moon — so `skyAmbientC`'s single/multiple scatter fell back to the
+neutral `L0` floor and the sky rendered as a dark grey slab exactly when it
+should turn warmest.  Fixed with a dedicated civil-twilight source:
+
+- `uTwilightE`/`uTwilightColor`: tangent-sunlight energy (peak just below
+  the horizon, gone by −8°) with a warm orange → red chromaticity.  A new
+  `Ltw` term adds a Mie forward lobe hugging the horizon at the sun's
+  **azimuth** (`uSunTrue`, not `uSunDir` — the moon crossfade would point it
+  at the anti-solar sky), weighted by `1 − Fex`.
+- The solar disc (`sunDiscVis`/`solarDisc`) is now keyed to `uSunTrue` so it
+  sets with the real sun instead of following the moon through twilight.
+- The fog bank's direct light uses `SUN.color + uTwilightColor·uTwilightI`
+  (warm after the disc sets) and `uSunTrue` for its direction until night
+  hands over to the moon.
+
+Measured on the two scenes (640×360, SwiftShader), HDR:
+
+| Scene | Point | HDR RGB | note |
+|---|---|---|---:|---|
+| sunset | sky warm band (320,155) | 0.37, 0.18, 0.11 | R/B 3.4 at sun azimuth |
+| sunset | fog in-scatter (horizon) | 2.14, 0.83, 0.43 | warm, A 0.22 |
+| sunset | upper sky | 0.05, 0.03, 0.02 | dark warm |
+| sunrise | sun disc (319,179) | 8.34, 1.58, 0.63 | +2.8° disc above horizon |
+| sunrise | sky low band | 1.90, 1.07, 0.66 | R/B 2.5 |
+| sunrise | fog in-scatter (water) | 1.55, 0.48, 0.25 | warm |
+
+Both scenes are clean: 0 NaN in HDR, 0.00% clipped pixels, no banding step
+> 0.07 luma.  `sunset` LDR Y50 = 0.70, `sunrise` LDR Y50 = 0.27.
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.

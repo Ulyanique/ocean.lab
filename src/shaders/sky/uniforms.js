@@ -13,6 +13,14 @@ uniform float uSunE;
    /SUN_POWER_REF): scales the in-scatter so «Сила солнца» and sunset move
    sky, water tint, clouds and shadows in lockstep. 1.0 at default. */
 uniform float uE0;
+/* Civil-twilight in-scatter energy.  uE0 collapses below the horizon (the
+   disc is gone), but the sky keeps scattering sunlight until the sun is
+   ~8° down — this is the warm post-sunset / pre-dawn band. 0 above +2°,
+   peaking at the horizon, 0 by -8°. */
+uniform float uTwilightE;
+/* Chromaticity of that tangent twilight light: warm orange at the horizon,
+   deepening toward red as the sun sinks through civil twilight. */
+uniform vec3  uTwilightColor;
 uniform float uMieG;
 uniform float uSkyGain;
 /* Marine-haze extinction (m^-1): near-surface sea-salt aerosol + humidity,
