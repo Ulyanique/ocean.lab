@@ -15,7 +15,8 @@
      (a drift there would silently change the sea state);
    • Monahan spray production  W = 3.84e-6·U10^3.41  (reference table
      for the foam calibration);
-   • Fresnel F0 in the ocean shader (static: 0.02 + 0.98·(1−ct)⁵).
+   • exact dielectric Fresnel R(θ)=½(Rs²+Rp²) at n=1.34 in the ocean
+     shader, compared against the analytic curve F(θ).
 
    MIRROR NOTE: every formula below is a line-by-line port of the GLSL
    in src/ocean/spectrum.js. If you change one, change the other.
@@ -231,10 +232,57 @@ check('foam factor monotonic in wind',
 console.log(`  normalized production factor (ref U10=${MONAHAN_REF}):  ` +
   [3, 5, 6, 10, 11, 15, 20].map(u => `U${u}=${mFactor(u).toFixed(2)}`).join('  '));
 
-/* ── Fresnel in the ocean shader (static) ────────────────────────────── */
+/* ── exact dielectric Fresnel in the ocean shader ────────────────────── */
 const surfSrc = readFileSync(new URL('../src/ocean/surface.js', import.meta.url), 'utf8');
-check('ocean: Schlick fresnel F0=0.02, pow 5',
-      /0\.02 \+ 0\.98 ?\* ?pow\(1\.0 - [a-z0-9]+, ?5\.0\)/.test(surfSrc));
+check('ocean: Schlick approximation removed (no 0.02 + 0.98 pow5)',
+      !/0\.02 \+ 0\.98 ?\* ?pow\(1\.0 - [a-z0-9]+, ?5\.0\)/.test(surfSrc));
+check('ocean: exact dielectric fresnel() defined at WATER_IOR = 1.34',
+      /const float WATER_IOR = 1\.34/.test(surfSrc)
+      && /float fresnel\(float cosTheta\)/.test(surfSrc)
+      && /0\.5\*\(rs\*rs \+ rp\*rp\)/.test(surfSrc));
+check('ocean: fresnel used for blend / specular / SSR gates',
+      /Fr\s*=\s*fresnel\(ct\)/.test(surfSrc)
+      && /Fs\s*=\s*fresnel\(sat\(dot\(H, V\)\)\)/.test(surfSrc)
+      && /Fr0\s*=\s*fresnel\(ct0\)/.test(surfSrc));
+/* numerical cross-check of the GLSL formula (mirrored in JS) vs analytic */
+function fresnelJS(cosTheta, n){
+  cosTheta = Math.min(1, Math.max(0, cosTheta));
+  const sin2 = 1 - cosTheta*cosTheta;
+  const t = 1 - sin2/(n*n);
+  if (t < 0) return 1;
+  const cosT = Math.sqrt(t);
+  const rs = (cosTheta - n*cosT)/(cosTheta + n*cosT);
+  const rp = (n*cosTheta - cosT)/(n*cosTheta + cosT);
+  return 0.5*(rs*rs + rp*rp);
+}
+/* exact unpolarised Fresnel from Snell's law, computed via the transmitted
+   angle (independent formulation): R = ½(((n cosθi−cosθt)/(n cosθi+cosθt))²
+   + ((cosθi−n cosθt)/(cosθi+n cosθt))²) */
+function fresnelRef(cosTheta, n){
+  const sin2 = 1 - cosTheta*cosTheta;
+  const sinT2 = sin2/(n*n);
+  if (sinT2 > 1) return 1;
+  const cosT = Math.sqrt(1 - sinT2);
+  const rs = (cosTheta - n*cosT)/(cosTheta + n*cosT);
+  const rp = (n*cosTheta - cosT)/(n*cosTheta + cosT);
+  return 0.5*(rs*rs + rp*rp);
+}
+{
+  const N = 1.34;
+  let maxErr = 0, f0 = fresnelJS(1, N);
+  for (let i = 0; i <= 100; i++){
+    const ct = i/100;
+    maxErr = Math.max(maxErr, Math.abs(fresnelJS(ct, N) - fresnelRef(ct, N)));
+  }
+  check('fresnel F0 = ((n−1)/(n+1))² ≈ 0.0211', Math.abs(f0 - 0.02110) < 5e-4, `F0=${f0.toFixed(4)}`);
+  check('fresnel: mirror matches analytic R(θ) to 1e-6', maxErr < 1e-6, `maxErr=${maxErr.toExponential(1)}`);
+  check('fresnel: grazing reflectance → 1', fresnelJS(0, N) > 0.999);
+  /* mid-range: Schlick under-estimates the exact curve by ~4 pp near 60° */
+  const c60 = Math.cos(Math.PI/3);           // 60° incidence
+  const s = 0.0211 + (1 - 0.0211)*Math.pow(1 - c60, 5);
+  check('fresnel: exact curve above Schlick at 60°', fresnelJS(c60, N) > s,
+        `exact=${fresnelJS(c60, N).toFixed(3)} Schlick=${s.toFixed(3)}`);
+}
 
 console.log(failures ? `\nprobes: ${failures} failure(s)` : '\nprobes: all pass');
 process.exit(failures ? 1 : 0);

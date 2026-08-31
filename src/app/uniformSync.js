@@ -82,7 +82,8 @@ export function syncUniforms(t){
   const inv = 1.0 / Math.max(0.15, P.clarity);
   oceanU.uAbsorb.value.set(P.absorbR * inv, P.absorbG * inv, P.absorbB * inv);
   _c.set(P.scatter);   oceanU.uScatter.value.set(_c.r, _c.g, _c.b);
-  _c.set(P.sss);       oceanU.uSSSColor.value.set(_c.r, _c.g, _c.b);
+  /* SSS is now spectral (sun spectrum × exp(−uAbsorb·d)); the flat
+     uSSSColor is gone, only the strength and feature toggle remain. */
   oceanU.uSSSStrength.value = F.sss ? P.sssStrength : 0.0;
   oceanU.uFoamAmount.value  = F.foam ? P.foamAmount : 0.0;
   oceanU.uShoreWidth.value  = P.shoreWidth;

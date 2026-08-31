@@ -509,6 +509,28 @@ console.log('── O: calibrated celestial sources + gaze adaptation');
           finalPass.mat.fragmentShader.includes('col*fg.a + fg.rgb') ||
           finalPass.mat.fragmentShader.includes('col*fg.a+fg.rgb'));
   }
+
+  /* Phase 1 water optics: exact dielectric Fresnel + spectral crest SSS. */
+  {
+    const fs = oceanMat.fragmentShader;
+    check('water: exact dielectric fresnel replaces Schlick',
+          fs.includes('WATER_IOR = 1.34') &&
+          fs.includes('float fresnel(float cosTheta)') &&
+          !fs.includes('0.02 + 0.98*pow(1.0'));
+    check('water: fresnel drives blend, specular and SSR early-out',
+          /Fr\s*=\s*fresnel\(ct\)/.test(fs) &&
+          /Fs\s*=\s*fresnel\(sat\(dot\(H, V\)\)\)/.test(fs) &&
+          /Fr0\s*=\s*fresnel\(ct0\)/.test(fs));
+    check('water: SSS is spectral (sun spectrum × exp(−uAbsorb·d)), no flat tint',
+          fs.includes('exp(-uAbsorb*path)') &&
+          fs.includes('sssCol = sunC*T*hg') &&
+          !fs.includes('uSSSColor*'));
+    check('water: SSS uses a Henyey–Greenstein forward lobe (no pow4)',
+          fs.includes('1.0 + g*g - 2.0*g*mu') &&
+          !fs.includes('pow(sat(dot(V, -rd)), 4.0)'));
+    check('water: flat uSSSColor uniform removed',
+          !('uSSSColor' in oceanU));
+  }
 }
 
 console.log('── P: yacht scale, offshore route and preview terrain clearance');

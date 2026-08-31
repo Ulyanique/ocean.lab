@@ -60,7 +60,6 @@ export const oceanU = mix2(SKY_U, {
   uTime:{ value: 0 },
   uAbsorb:{ value: new THREE.Vector3(0.34, 0.085, 0.048) },
   uScatter:{ value: new THREE.Vector3(0.06, 0.37, 0.42) },
-  uSSSColor:{ value: new THREE.Vector3(0.18, 0.75, 0.63) },
   uFoamColor:{ value: new THREE.Vector3(0.92, 0.96, 0.98) },
   uSSSStrength:{ value: 1.5 }, uFoamAmount:{ value: 0.9 }, uShoreWidth:{ value: 2.6 },
   uRefract:{ value: 0.55 }, uUseRefract:{ value: 1.0 },
@@ -137,7 +136,7 @@ void main(){
 in vec3 vW; in vec3 vDisp; in float vDist; in float vShoal; in float vViewZ;
 in vec3 vSurf; in float vBed;
 uniform mat4 viewMatrix, projectionMatrix;
-uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uSSSColor, uFoamColor;
+uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uFoamColor;
 uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
               uSSSStrength,uRefract,uUseRefract,uSSR,uUnderwater,uGlitter,uUseRip,uSurf,
@@ -146,6 +145,25 @@ uniform vec4 uMicro[4];    /* (dirx, dirz, k 1/m, slope) — sub-grid capillary 
 uniform int uCasc, uSSRSteps;
 uniform vec2 uResolution;
 layout(location=0) out vec4 oC;
+
+/* ── exact dielectric Fresnel (air→water, n = 1.34) ───────────────────
+   R(θ) = ½(Rs² + Rp²) for unpolarised light.  Replaces Schlick
+   (0.02 + 0.98·(1−ct)⁵), which underestimates reflectance by up to ~4
+   percentage points near the Brewster/mid range and is wrong beyond it.
+   F0 = ((n−1)/(n+1))² = 0.0211 at normal incidence, → 1 at grazing.
+   One shared constant so the fresnel/refraction/Snell path use the same
+   sea-water index. */
+const float WATER_IOR = 1.34;
+float fresnel(float cosTheta){
+  cosTheta = clamp(cosTheta, 0.0, 1.0);
+  float sin2 = 1.0 - cosTheta*cosTheta;
+  float t = 1.0 - sin2/(WATER_IOR*WATER_IOR);   // cos² of the transmitted angle
+  if (t < 0.0) return 1.0;                       // total internal reflection
+  float cosT = sqrt(t);
+  float rs = (cosTheta - WATER_IOR*cosT)/(cosTheta + WATER_IOR*cosT);
+  float rp = (WATER_IOR*cosTheta - cosT)/(WATER_IOR*cosTheta + cosT);
+  return 0.5*(rs*rs + rp*rp);
+}
 
 void main(){
   vec3  toEye = uCamPos - vW;
@@ -270,14 +288,32 @@ void main(){
     refracted = inScat*(vec3(1.0) - T);
   }
 
-  /* ---- subsurface scattering through wave crests --------------------- */
+  /* ---- subsurface scattering through wave crests (Poseidon-style) ---- */
   vec3 sssCol = vec3(0.0);
   if (uSSSStrength > 0.001){
-    vec3 rd = refract(-uSunDir, N, 1.0/1.333);
-    float sss = pow(sat(dot(V, -rd)), 4.0);
-    sss *= sat(vDisp.y*0.5 + 0.30);
-    sss *= sat(1.0 - dot(N, uSunDir))*sat(uSunDir.y*4.0);
-    sssCol = uSSSColor*sunC*sss*uSSSStrength;
+    /* Sunlight refracts into the crest and is forward-scattered (HG,
+       g≈0.55) while crossing a short translucent path.  A single spectral
+       exponential exp(-uAbsorb·d) carries the colour — thin crest tips
+       stay sun-gold (short path), thicker water turns jade (red absorbed)
+       — so the flat uSSSColor is gone and the tint now follows the sun
+       spectrum and the water's own absorption.  The far-face (water→air)
+       exit transmittance is applied by the main composite's (1 − Fr)
+       mix, so it is not double-counted here. */
+    vec3  L  = normalize(-uSunDir);               // light travel direction
+    vec3  rd = refract(L, N, 1.0/WATER_IOR);      // transmitted in-water beam
+    float crest = sat(vDisp.y*0.5 + 0.30);
+    /* path through the crest: grows with crest height and when the sun is
+       edge-on (low sun → light crosses the crest at a shallow angle) */
+    float path = (0.25 + 1.4*crest)*(1.0 + 0.6*(1.0 - sat(dot(N, uSunDir))));
+    /* Henyey–Greenstein forward lobe replacing the old pow4 */
+    float mu = sat(dot(V, -rd));
+    float g  = 0.55;
+    float hg = (1.0 - g*g)/pow(1.0 + g*g - 2.0*g*mu, 1.5);
+    vec3  T  = exp(-uAbsorb*path);                // spectral transmittance
+    /* back-lit gate: only the far (sun-shadowed) side of the crest glows */
+    float back  = sat(1.0 - dot(N, uSunDir));
+    float sunUp = sat(uSunDir.y*4.0);
+    sssCol = sunC*T*hg*crest*back*sunUp*uSSSStrength;
   }
 
   /* ---- reflection: sky + screen-space ray march ---------------------- */
@@ -291,7 +327,7 @@ void main(){
        rest — for most pixels the potential SSR contribution is under
        0.5% and the 40-step march is wasted. Skip those pixels. */
     float ct0  = sat(max(dot(N, V), 1e-3));
-    float Fr0  = 0.02 + 0.98*pow(1.0 - ct0, 5.0);
+    float Fr0  = fresnel(ct0);
     float wPot = Fr0*(1.0 - sat(rough*3.0));
     if (wPot > 0.005){
     vec3 pos = vW + N*0.06;
@@ -340,14 +376,14 @@ void main(){
     float D  = a*a/(PI*pow(nh*nh*(a*a - 1.0) + 1.0, 2.0));
     float kk = a*0.5;
     float G  = (nv/(nv*(1.0-kk)+kk))*(nl/(nl*(1.0-kk)+kk));
-    float Fs = 0.02 + 0.98*pow(1.0 - sat(dot(H, V)), 5.0);
+    float Fs = fresnel(sat(dot(H, V)));
     spec = min(sunC*(D*G*Fs)/(4.0*nv)*uGlitter,
                vec3(600.0)*mix(1.0, 0.02, uNight));
   }
 
   /* ---- composite ----------------------------------------------------- */
   float ct = sat(max(dot(N, V), 1e-3));
-  float Fr = 0.02 + 0.98*pow(1.0 - ct, 5.0);
+  float Fr = fresnel(ct);
   Fr *= (1.0 - foam*0.85);
   vec3 col = mix(refracted + sssCol, refl, Fr) + spec*(1.0 - foam*0.7);
 
@@ -358,7 +394,7 @@ void main(){
   /* ---- seen from below: Snell's window + total internal reflection --- */
   if (facing < 0.0){
     vec3 Nb = -N;
-    vec3 rr = refract(-V, Nb, 1.333);
+    vec3 rr = refract(-V, Nb, WATER_IOR);
     vec3 uc;
     if (dot(rr, rr) < 1e-6){
       /* total internal reflection: mirror of the dark water body,

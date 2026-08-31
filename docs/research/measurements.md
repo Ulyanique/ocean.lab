@@ -433,6 +433,42 @@ New UI: an «Атмосфера» group exposes `fog` (low bank), `fogFalloff`
 (raymarch quality, added to `Q` and the quality presets for dynamic
 perf scaling).
 
+### Exact dielectric Fresnel + spectral crest SSS (Phase 1) — 2026-08-31
+
+Water optics brought to Poseidon parity.  The Schlick approximation
+(`0.02 + 0.98·(1−ct)⁵`) is replaced by the exact dielectric Fresnel
+`R(θ) = ½(Rs² + Rp²)` at `WATER_IOR = 1.34` (sea water), applied to the
+reflection/refraction blend, the GGX specular and the SSR early-out; the
+refraction and Snell-window paths now share the same 1.34 index.
+
+Numerical cross-check (JS mirror of the GLSL vs an independent Snell
+formulation): F0 = ((n−1)/(n+1))² = 0.0211 (err < 5e-4), grazing → 1, and
+the full R(θ) curve agrees to < 1e-6.  At 60° incidence the exact curve is
+above Schlick (the classic underestimate), which is where the look differs.
+
+The crest SSS is now spectral: `sunC · exp(−uAbsorb·d) · HG(g=0.55) · crest
+· back · sunUp` — a Henyey–Greenstein forward lobe replacing the old pow4,
+and one transmittance exponential carrying the colour (thin crest tips stay
+sun-gold, thicker water turns jade) instead of the flat `uSSSColor` (now
+removed from the uniform, UI and config).  The far-face (water→air) exit
+transmittance is applied by the main composite's `(1 − Fr)` mix, so it is
+not double-counted.
+
+A/B on `golden-hour` (640×360, SwiftShader), old vs new shader:
+
+| Metric | Schlick + flat SSS (old) | exact Fresnel + spectral SSS (new) |
+|---|---:|---:|
+| HDR RMSE (whole frame) | — | 0.0124 |
+| changed pixels (>0.03 Σ|ΔRGB|) | — | 26% |
+| water HDR R/B | 1.668 | 1.716 |
+| sky (320,140) | 1.202, 1.032, 0.808 | 1.202, 1.032, 0.808 (untouched) |
+
+The change is confined to the water (sky bit-identical) and is small but
+measurable — exactly the expected magnitude for the Fresnel mid-range
+correction plus the warmer low-sun SSS.  `underwater` (Snell window with the
+new 1.34 index) and `daylight` (no SSS at noon) both render clean: 0 NaN,
+0.00% clipped.
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.

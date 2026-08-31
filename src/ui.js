@@ -289,7 +289,6 @@ export function buildUI(hooks){
     slider(b, P, 'absorbG', 'Поглощение G', 0, 1.2, 0.005, '', { dig: 3 });
     slider(b, P, 'absorbB', 'Поглощение B', 0, 1.2, 0.005, '', { dig: 3 });
     colorRow(b, P, 'scatter', 'Цвет рассеяния');
-    colorRow(b, P, 'sss', 'Цвет SSS');
     slider(b, P, 'sssStrength', 'Сила SSS', 0, 5, 0.01, '');
     slider(b, P, 'refract', 'Рефракция', 0, 2, 0.01, '');
   }, true);
