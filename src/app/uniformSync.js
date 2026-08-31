@@ -27,7 +27,12 @@ const smoothstep = (a, b, x) => {
 export function eyeAdaptation(dt){
   if (!P.eyeAdapt){ adaptGain = adaptTarget = 1.0; glare = 0.0; return; }
 
-  const day = smoothstep(-5, 12, P.sunElev);
+  /* Photopic→scotopic transition tracks real twilight: the eye is still
+     substantially light-adapted through civil (−6°) and nautical (−12°)
+     twilight, only reaching full dark adaptation near astronomical (−15°).
+     The old −5° cutoff treated a just-set sun as "night" and blew out the
+     bright post-sunset fog/afterglow band. */
+  const day = smoothstep(-15, 12, P.sunElev);
   const overcast = smoothstep(0.58, 0.98, P.cloudCover);
   const daylightTransmission = 1.0 - 0.72*overcast;
   const moonUp = Math.max(0, Math.min(1, SUN.moonDir.y*4.0));

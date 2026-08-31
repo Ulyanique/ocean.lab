@@ -147,7 +147,7 @@ export function initRepro(){
   Object.assign(Q, {
     scale: clamp(parseFloat(QS.get('refScale') || '1') || 1, 0.5, 2),
     auto: false, simRate: 0, fftInterleave: false, gerstner: false,
-    cascades: 3, ssrSteps: 40, cloudSteps: 48, bloomLevels: 5,
+    cascades: 3, ssrSteps: 40, cloudSteps: 48, fogSteps: 48, bloomLevels: 5,
     meshRings: 480, meshSegs: 720
   });
   Object.assign(F, {

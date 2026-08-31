@@ -96,6 +96,7 @@ export const Q = {
   cascades:   3,                      // active cascades 1..3 (3 = full detail)
   ssrSteps:   40,                     // SSR ray-march steps 8..64
   cloudSteps: IS_PHONE ? 32 : 48,     // temporal volumetric ray-march steps
+  fogSteps:   IS_PHONE ? 32 : 48,     // low-fog screen-space ray-march steps
   bloomLevels:5,                      // bloom mip chain depth 1..5
   meshRings:  IS_PHONE ? 320 : 480,   // ocean grid rings
   meshSegs:   IS_PHONE ? 480 : 720,   // ocean grid segments
@@ -143,7 +144,8 @@ export const P = {
   // sky / sun
   sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
   mie: 0.0075, mieG: 0.80, sunPower: 2.2, skyGain: 1.0, cloudCover: 0.28,
-  fog: 0.45, nightAmount: 1.0, moonPhase: 1.0, starsCatGain: 1.0, starsProcGain: 1.0,
+  fog: 0.45, fogFalloff: 6.0, haze: 1.0,
+  nightAmount: 1.0, moonPhase: 1.0, starsCatGain: 1.0, starsProcGain: 1.0,
   eyeAdapt: true, purkinje: 0.7,
   // water optics
   clarity: 1.0, absorbR: 0.34, absorbG: 0.085, absorbB: 0.048,
@@ -168,8 +170,8 @@ export const PRESETS = {
     cloudCover: 0.42, clarity: 1.0, foamAmount: 0.85, scatter: '#0d5560', exposure: 0.90, bloom: 0.24 },
   'Закат': { windSpeed: 7.5, fetch: 190, swell: 0.65, choppiness: 1.2, amplitude: 1.0,
     swellHs: 0.9, swellPeriod: 12, sunElev: -1.5, sunAzim: 270, turbidity: 4.2, rayleigh: 2.7,
-    cloudCover: 0.38, clarity: 0.95, fog: 1.1, foamAmount: 0.7, scatter: '#0c4a55',
-    exposure: 0.95, bloom: 0.26 },
+    cloudCover: 0.38, clarity: 0.95, fog: 0.85, foamAmount: 0.7, scatter: '#0c4a55',
+    exposure: 0.78, bloom: 0.26 },
   'Рассвет': { windSpeed: 5.5, fetch: 150, swell: 0.8, choppiness: 1.05, amplitude: 0.95,
     swellHs: 0.55, swellPeriod: 14, sunElev: 2.8, sunAzim: 92, turbidity: 3.6, rayleigh: 2.5,
     cloudCover: 0.26, clarity: 1.25, fog: 0.85, foamAmount: 0.45, scatter: '#0e6270',
@@ -197,15 +199,15 @@ export const PRESETS = {
 /* quality presets: one click → coherent set of F/Q switches */
 export const QUALITY_PRESETS = {
   'Минимум': {
-    Q: { scale: 0.6, simRate: 30, cascades: 2, ssrSteps: 12, cloudSteps: 24, bloomLevels: 2, meshRings: 200, meshSegs: 320, gerstner: true },
+    Q: { scale: 0.6, simRate: 30, cascades: 2, ssrSteps: 12, cloudSteps: 24, fogSteps: 24, bloomLevels: 2, meshRings: 200, meshSegs: 320, gerstner: true },
     F: { ssr: false, godRays: false, bloom: false, vignette: false, sss: false, caustics: false }
   },
   'Баланс': {
-    Q: { scale: 1.0, simRate: 0, cascades: 3, ssrSteps: 24, cloudSteps: 36, bloomLevels: 4, meshRings: 360, meshSegs: 540, gerstner: false },
+    Q: { scale: 1.0, simRate: 0, cascades: 3, ssrSteps: 24, cloudSteps: 36, fogSteps: 40, bloomLevels: 4, meshRings: 360, meshSegs: 540, gerstner: false },
     F: { ssr: !IS_PHONE, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
   },
   'Максимум': {
-    Q: { scale: 1.5, simRate: 0, cascades: 3, ssrSteps: 56, cloudSteps: 56, bloomLevels: 5, meshRings: 560, meshSegs: 840, gerstner: false },
+    Q: { scale: 1.5, simRate: 0, cascades: 3, ssrSteps: 56, cloudSteps: 56, fogSteps: 64, bloomLevels: 5, meshRings: 560, meshSegs: 840, gerstner: false },
     F: { ssr: true, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
   }
 };

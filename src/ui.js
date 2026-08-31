@@ -266,12 +266,21 @@ export function buildUI(hooks){
     slider(b, P, 'sunPower', 'Яркость солнца', 0, 8, 0.05, '');
     slider(b, P, 'skyGain', 'Яркость неба', 0.1, 3, 0.01, '');
     slider(b, P, 'cloudCover', 'Облачность', 0, 1, 0.01, '');
-    slider(b, P, 'fog', 'Низкий туман', 0, 2, 0.01, '×');
     backendRow(b, 'clouds', 'Облака (реализация)');
     slider(b, P, 'moonPhase', 'Фаза луны', 0, 1, 0.01, '');
     slider(b, P, 'nightAmount', 'Глубина ночи', 0, 1, 0.01, '');
     check(b, P, 'eyeAdapt', 'Адаптация глаза');
     slider(b, P, 'purkinje', 'Эффект Пуркинье', 0, 1, 0.05, '');
+  }, true);
+
+  group('Атмосфера', b => {
+    slider(b, P, 'fog', 'Низкий туман', 0, 2, 0.01, '×');
+    slider(b, P, 'fogFalloff', 'Высота тумана', 2, 20, 0.1, ' м', { dig: 1 });
+    slider(b, P, 'haze', 'Дымка', 0, 4, 0.01, '×');
+    slider(b, Q, 'fogSteps', 'Шаги тумана', 16, 96, 4, '', { dig: 0 });
+    const n = document.createElement('div'); n.className = 'note';
+    n.textContent = 'туман — низкая банка у воды; дымка — морская аэрозоль до горизонта';
+    b.appendChild(n);
   }, true);
 
   group('Оптика воды', b => {

@@ -111,7 +111,7 @@ export function updateSun(){
     SUN.twilightColor.set(1.0, tg, tb);
     /* Intensity in SUN.color units: the afterglow is a few tenths of the
        direct-disc radiance, falling to zero through civil twilight. */
-    SUN.twilightI = 0.35 * twUp * twDown * P.sunPower;
+    SUN.twilightI = 0.20 * twUp * twDown * P.sunPower;
   }
 
   /* ── night factor: fades in as the sun sinks through twilight ─────── */
@@ -217,11 +217,12 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
   /* Marine haze (sea-salt aerosol + humidity, m^-1): the clear-day base is
      ~9e-5 (~25-40 km visibility, the characteristic hazy marine horizon);
      it triples through twilight as the air cools and fog forms, giving dawn
-     and dusk their low golden/grey haze. */
+     and dusk their low golden/grey haze.  P.haze scales the whole profile
+     (1 = clear-day reference, 0 = crystal air, up to ~4 = thick haze). */
   {
     const s = P.sunElev;
     const tw = Math.min(1, Math.max(0, 1.0 - Math.abs(s)/8.0));
-    SKY_U.uHaze.value = 9.0e-5*(1.0 + 2.2*tw*tw*(3.0 - 2.0*tw));
+    SKY_U.uHaze.value = 9.0e-5*P.haze*(1.0 + 2.2*tw*tw*(3.0 - 2.0*tw));
   }
   /* Multiple scattering grows with the slant path (longer at low sun); its
      colour is the chromaticity of the extincted solar spectrum — white at

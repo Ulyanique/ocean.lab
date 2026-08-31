@@ -407,6 +407,32 @@ Measured on the two scenes (640×360, SwiftShader), HDR:
 Both scenes are clean: 0 NaN in HDR, 0.00% clipped pixels, no banding step
 > 0.07 luma.  `sunset` LDR Y50 = 0.70, `sunrise` LDR Y50 = 0.27.
 
+### Fog jitter lattice + atmosphere controls — 2026-08-31
+
+The denser sunset bank exposed a periodic *grid* in the fog pass: the old
+interleaved-gradient-noise offset `fract(52.9829·fract(dot(px,(0.067,0.0058))))`
+is periodic in x (~15 px), and at high `σ0` that lattice surfaced as a
+visible mesh over the frame. Replaced it with an aperiodic 3D hash
+(`h3 = fract(h3·0.1031); h3 += dot(h3, h3.zyx+31.32); jit = fract((h3.x+h3.y)·h3.z)`),
+which keeps the banding-breaking jitter without the lattice.  Verified by
+autocorrelation: the old buffer peaked at lag ~17 (0.88), the new one decays
+monotonically (lag 1 = 0.91 → lag 17 ≈ 0.5) across `sunset`, `golden-hour`
+and `daylight`.
+
+The fog bank was also ~3× the sky radiance at the sun azimuth (in-scatter
+2.14 vs sky 0.6) because `SUN.color` is zero below the horizon while the
+tangent-twilight source kept the bank lit — washing out the post-sunset
+frame once the eye's dark adaptation (then keyed to a −5° cutoff) kicked in.
+Fixes: `uTwilightI` 0.35 → 0.20, sunset preset `fog` 1.1 → 0.85 / `exposure`
+0.95 → 0.78, and the photopic→scotopic transition now spans the real
+twilight range (`smoothstep(−15°, 12°)` instead of `(−5°, 12°)`).  Night is
+unchanged (mean LDR luma 16.2 vs 16.3).
+
+New UI: an «Атмосфера» group exposes `fog` (low bank), `fogFalloff`
+(bank height, m), `haze` (marine aerosol ×, feeds `uHaze`) and `fogSteps`
+(raymarch quality, added to `Q` and the quality presets for dynamic
+perf scaling).
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.

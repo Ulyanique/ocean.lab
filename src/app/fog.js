@@ -8,7 +8,7 @@
    faintly moonlit at night.  sceneTex is not needed: the pass reads the
    mainRT depth and integrates to the nearest surface.                     */
 import * as THREE from 'three';
-import { P } from '../config.js';
+import { P, Q } from '../config.js';
 import { camera } from '../gfx.js';
 import { SUN } from '../sky.js';
 import { fogPass, finalPass } from '../post.js';
@@ -58,9 +58,9 @@ export function renderFog(under, simTime){
     0.58*day + 0.28*warm + 0.05*ngt);
   fogPass.u.uAmbient.value.copy(_amb);
   fogPass.u.uDensity.value = sigma0;
-  fogPass.u.uFalloff.value = 6.0;
+  fogPass.u.uFalloff.value = P.fogFalloff;
   fogPass.u.uMaxDist.value = 1200.0;
-  fogPass.u.uSteps.value = 32.0;
+  fogPass.u.uSteps.value = Math.max(16, Math.min(96, Q.fogSteps | 0));
   fogPass.u.uG.value = 0.4;
   fogPass.u.uSunShadow.value = 10.0;
   fogPass.u.uTime.value = simTime;

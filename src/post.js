@@ -156,14 +156,20 @@ void main(){
   vec3 rd = worldRay(vUv);
   float sceneD = linearZ(texture(uDepth, vUv).r);
   float end = min(sceneD, uMaxDist);
-  /* interleaved gradient noise breaks marching banding without sparkle */
-  float ign = fract(52.9829189*fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  /* Aperiodic hash jitter breaks marching banding.  The old interleaved
+     gradient noise is periodic in x (~15 px) and, at high fog density,
+     that lattice surfaced as a visible grid over the whole frame; a 3D
+     hash has no such period. */
+  vec3 h3 = vec3(gl_FragCoord.xy, 0.0);
+  h3 = fract(h3*0.1031);
+  h3 += dot(h3, h3.zyx + 31.32);
+  float jit = fract((h3.x + h3.y)*h3.z);
   float dt = uMaxDist/uSteps;
   vec3 acc = vec3(0.0);
   float T = 1.0;
-  float t = ign*dt;
-  for (int i = 0; i < 32; i++){
-    if (t > end || T < 0.01) break;
+  float t = jit*dt;
+  for (int i = 0; i < 96; i++){
+    if (float(i) >= uSteps || t > end || T < 0.01) break;
     vec3 p = uCamPos + rd*t;
     float dens = fogDensity(p);
     if (dens > 1e-5){
