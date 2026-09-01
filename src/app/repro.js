@@ -211,6 +211,10 @@ export function initRepro(){
      default rim, ?disp=1.0 stress-test. */
   const dispQ = QS.get('disp');
   if (dispQ !== null) P.dispersion = clamp(parseFloat(dispQ) || 0, 0, 2);
+  /* A/B the spectral sky aureole (G6): ?spectral=0 achromatic aerosol lobe,
+     ?spectral=1 full red-core/blue-rim separation. */
+  const specQ = QS.get('spectral');
+  if (specQ !== null) P.spectralSky = clamp(parseFloat(specQ) || 0, 0, 1);
   Object.assign(B, { water:'fft', clouds:'raymarch', tonemap:'neutral' });
   /* A/B the tone mapper deterministically: ?tonemap=agx rebuilds the final
      composite shader the same way the UI switch does. setBackend assigns
@@ -612,6 +616,72 @@ function waveAsymmetry(){
   };
 }
 
+/* ── spectral sky metric (G6 validation) ────────────────────────────────
+   Sky R/B ratio as a function of angular distance from the sun, sampled from
+   the pre-tonemap HDR buffer (sky pixels only, water masked by the height
+   buffer's alpha).  The Ångström-wavelength-dependent aerosol lobe (uSpectral)
+   makes the circumsolar aureole red at the core and blue at the rim, so
+   `aureoleToFarSkyRB` > 1 is the signature: redder near the sun, bluer away.
+   At noon the same physics holds but the aureole is tiny and the R/B spread
+   is small; at sunset the long aerosol path amplifies it. */
+function skySpectral(){
+  const hdr = snapshotBuffers.get('hdr');
+  const hgt = snapshotBuffers.get('height');
+  if (!hdr || !hgt) throw new Error('hdr/height buffers are not ready');
+  const { width:w, height:h } = hdr;
+  const hd = hdr.data, ht = hgt.data;
+  const ip = camera.projectionMatrix.clone().invert().elements;
+  const m = camera.matrixWorld.elements;
+  const sx = SUN.trueDir.x, sy = SUN.trueDir.y, sz = SUN.trueDir.z;
+  /* bins: angular distance from the sun in degrees */
+  const bins = [[0,3],[3,8],[8,20],[20,45],[45,100],[100,180]];
+  const sum = bins.map(() => 0), cnt = bins.map(() => 0);
+  for (let y = 0; y < h; y++){
+    const u = (y + 0.5)/h, ndcY = u*2 - 1;
+    for (let x = 0; x < w; x++){
+      const i = (y*w + x)*4;
+      if (ht[i + 3] >= 0.5) continue;          // water (mask = 1)
+      const ndcX = ((x + 0.5)/w)*2 - 1;
+      /* view-space far-plane point → world direction */
+      const vx = ip[0]*ndcX + ip[4]*ndcY + ip[8] + ip[12];
+      const vy = ip[1]*ndcX + ip[5]*ndcY + ip[9] + ip[13];
+      const vz = ip[2]*ndcX + ip[6]*ndcY + ip[10] + ip[14];
+      const vw = ip[3]*ndcX + ip[7]*ndcY + ip[11] + ip[15];
+      const dx = vx/vw, dy = vy/vw, dz = vz/vw;
+      const wx = m[0]*dx + m[4]*dy + m[8]*dz;
+      const wy = m[1]*dx + m[5]*dy + m[9]*dz;
+      const wz = m[2]*dx + m[6]*dy + m[10]*dz;
+      const il = 1/Math.max(1e-6, Math.hypot(wx, wy, wz));
+      const ct = Math.min(1, Math.max(-1, (wx*sx + wy*sy + wz*sz)*il));
+      const deg = Math.acos(ct)*180/Math.PI;
+      const r = finite(hd[i]), b = finite(hd[i + 2]);
+      const rb = r/Math.max(b, 1e-6);
+      for (let k = 0; k < bins.length; k++){
+        if (deg >= bins[k][0] && deg < bins[k][1]){ sum[k] += rb; cnt[k]++; break; }
+      }
+    }
+  }
+  const out = bins.map(([lo, hi], k) => ({ degLo:lo, degHi:hi, pixels:cnt[k],
+    rOverB: cnt[k] ? sum[k]/cnt[k] : 0 }));
+  const inner = (cnt[0] + cnt[1]) ? (sum[0] + sum[1])/(cnt[0] + cnt[1]) : 0;
+  const far = (cnt[4] + cnt[5]) ? (sum[4] + sum[5])/(cnt[4] + cnt[5]) : 0;
+  const core = cnt[0] ? sum[0]/cnt[0] : 0;                       // 0–3°
+  const rim = (cnt[2] + cnt[3]) ? (sum[2] + sum[3])/(cnt[2] + cnt[3]) : 0;  // 8–45°
+  return {
+    source:'sky R/B vs angular distance from the sun (pre-tonemap HDR)',
+    bins:out,
+    aureoleRB:inner,
+    farSkyRB:far,
+    /* classic sunset chromaticity: reddening toward the sun */
+    aureoleToFarSkyRB: far > 1e-6 ? inner/far : 0,
+    /* the spectral aureole structure (G6): red core vs blue rim */
+    coreRB:core, rimRB:rim,
+    aureoleCoreRimRB: rim > 1e-6 ? core/rim : 0,
+    spectralSky:P.spectralSky,
+    sunElevDeg:P.sunElev
+  };
+}
+
 function installApi(){
   window.__OCEAN_REPRO__ = Object.freeze({
     status,
@@ -619,6 +689,7 @@ function installApi(){
     capture,
     metrics:summarize,
     skyDirectionAgreement,
+    skySpectral,
     waveAsymmetry,
     pixel
   });

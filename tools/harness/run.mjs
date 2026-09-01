@@ -630,5 +630,30 @@ console.log('── Q: second-order Stokes nonlinearity (H2, G12)');
         frameErrors[0] && String(frameErrors[0].message));
 }
 
+console.log('── R: spectral sky aureole (G6)');
+{
+  const { P } = await import('../../src/config.js');
+  const coreSrc = readFileSync(new URL('../../src/shaders/sky/core.js', import.meta.url), 'utf8');
+  const uniSrc  = readFileSync(new URL('../../src/shaders/sky/uniforms.js', import.meta.url), 'utf8');
+  check('spectralSky shipped on (Ångström aureole, default 0.6)',
+        Math.abs(P.spectralSky - 0.6) < 1e-9, 'spectral=' + P.spectralSky);
+  check('sky core: per-channel HG lobe for the aureole',
+        coreSrc.includes('hgPhase3') && coreSrc.includes('uSpectral'));
+  check('aureole asymmetry λ-ordered (red g > blue g)',
+        coreSrc.includes('uMieG + 0.05*uSpectral') && coreSrc.includes('uMieG - 0.05*uSpectral'));
+  check('uSpectral declared in the shared sky uniforms',
+        uniSrc.includes('uniform float uSpectral'));
+  /* toggling is crash-free on the live pipeline */
+  P.spectralSky = 0.0; clearFrameErrors(); frames(5);
+  check('spectral=0 frames clean (achromatic lobe)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  P.spectralSky = 1.0; clearFrameErrors(); frames(5);
+  check('spectral=1 frames clean (stress)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  P.spectralSky = 0.6; clearFrameErrors(); frames(5);
+  check('spectral=0.6 frames clean (restored)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);

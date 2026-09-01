@@ -235,6 +235,19 @@ check('gerstner adds per-wave η2 = (k·a²/2)·cos 2θ',
       gerSrc.includes('uH2') && gerSrc.includes('cos(2.0*ph)'));
 check('wgsl spec adds the same h2 harmonic',
       wgslSrc.includes('h2: f32') && wgslSrc.includes('2.0*hh.x*hh.y'));
+/* spectral sky (G6): per-channel Ångström aerosol asymmetry — red forward-
+   scatters sharpest (higher g), blue widest — feeding a chromatic aureole. */
+const skyCoreSrc = readFileSync(new URL('../src/shaders/sky/core.js', import.meta.url), 'utf8');
+const skyUniSrc  = readFileSync(new URL('../src/shaders/sky/uniforms.js', import.meta.url), 'utf8');
+check('sky core emits a per-channel HG lobe (hgPhase3)',
+      skyCoreSrc.includes('hgPhase3') && skyCoreSrc.includes('vec3(1.5)'));
+check('sky aureole asymmetry is λ-ordered: red g > blue g',
+      /uMieG\s*\+\s*0\.05\s*\*\s*uSpectral/.test(skyCoreSrc) &&
+      /uMieG\s*-\s*0\.05\s*\*\s*uSpectral/.test(skyCoreSrc));
+check('uSpectral declared in the shared sky uniforms',
+      skyUniSrc.includes('uniform float uSpectral'));
+check('skySpectral metric exposed for pxprobe',
+      readFileSync(new URL('../src/app/repro.js', import.meta.url), 'utf8').includes('skySpectral'));
 for (const [name, src] of [['fft', fftSrc], ['gerstner', gerSrc], ['webgpu', wgslSrc]])
   check(`λmin emitted by the ${name} backend`,
         src.includes('lambdaMin') && !/(1\.0 ?\+ ?[a-z]+) ?\* ?\(1\.0 ?\+ ?[a-z]+\) ?- ?[a-z]+ ?\* ?[a-z]+/.test(src));

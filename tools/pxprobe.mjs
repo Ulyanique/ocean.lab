@@ -120,6 +120,7 @@ try{
     if(args.h2 !== undefined) url.searchParams.set('h2',String(args.h2));
     if(args.chop !== undefined) url.searchParams.set('chop',String(args.chop));
     if(args.disp !== undefined) url.searchParams.set('disp',String(args.disp));
+    if(args.spectral !== undefined) url.searchParams.set('spectral',String(args.spectral));
     console.log(`── ${id}: ${REPRO_SCENES[id].label}`);
     await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:90_000});
     await page.waitForFunction(()=>{
@@ -134,6 +135,7 @@ try{
     const metrics={
       status,buffers:{},consoleErrors:errors,
       skyDirectionAgreement:await page.evaluate(()=>window.__OCEAN_REPRO__.skyDirectionAgreement()),
+      skySpectral:await page.evaluate(()=>window.__OCEAN_REPRO__.skySpectral()),
       waveAsymmetry:await page.evaluate(()=>window.__OCEAN_REPRO__.waveAsymmetry())
     };
     for(const kind of ['ldr','hdr','depth','height','normalFoam','cloud','fog']){
@@ -155,6 +157,8 @@ try{
     console.log(`   sky registration ${sa.bestOffsetPixels.x},${sa.bestOffsetPixels.y} px (${sa.angularOffsetDeg.toFixed(4)}°), detail r=${sa.bestDetailCorrelation.toFixed(3)}`);
     const wa=metrics.waveAsymmetry;
     console.log(`   wave nonlinearity: skewness ${wa.skewness.toFixed(3)}, crest/trough slope ratio ${wa.crestTroughSlopeRatio.toFixed(3)} (${wa.validPixels} px)`);
+    const sp=metrics.skySpectral;
+    console.log(`   sky spectral: core R/B ${sp.coreRB.toFixed(3)} vs rim ${sp.rimRB.toFixed(3)} (core/rim ${sp.aureoleCoreRimRB.toFixed(3)}, aureole/far ${sp.aureoleToFarSkyRB.toFixed(3)}, spectral=${sp.spectralSky})`);
     if(errors.length){failed=true;console.error('   browser errors:',errors.slice(0,5));}
     await page.close();
   }

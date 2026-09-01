@@ -264,6 +264,7 @@ export function buildUI(hooks){
     slider(b, P, 'rayleigh', 'Рэлей', 0, 4, 0.01, '');
     slider(b, P, 'mie', 'Ми', 0, 0.05, 0.0005, '', { dig: 4 });
     slider(b, P, 'mieG', 'Ми G', 0, 0.99, 0.005, '', { dig: 3 });
+    slider(b, P, 'spectralSky', 'Спектр неба', 0, 1, 0.01, '');
     slider(b, P, 'sunPower', 'Яркость солнца', 0, 8, 0.05, '');
     slider(b, P, 'skyGain', 'Яркость неба', 0.1, 3, 0.01, '');
     slider(b, P, 'cloudCover', 'Облачность', 0, 1, 0.01, '');

@@ -469,6 +469,52 @@ correction plus the warmer low-sun SSS.  `underwater` (Snell window with the
 new 1.34 index) and `daylight` (no SSS at noon) both render clean: 0 NaN,
 0.00% clipped.
 
+### 2nd-order Stokes free surface (H2, G12) — 2026-09-01
+
+The free surface gains the quadratic Stokes harmonic `h2(k) = (k/2)·h(k/2)²`
+(deep water `η2 = (k·a²/2)·cos 2θ`) in all three backends (FFT specPass,
+Gerstner, WGSL).  It feeds the height and its slope derivatives so the
+surface normal sharpens crests and flattens troughs, while the foam λmin
+Jacobian stays on the linear field.
+
+Validation (CPU mirror `tools/h2-numeric.mjs` — a JS port of spectrum.js +
+specPass, including the `(-1)^(x+y)` fftshift sign): a single deep-water wave
+`a·cos(k0·x)` gives skewness **0.0485** at h2=1 vs the analytic Stokes value
+`1.0607·k0·a = 0.0486`.  Ensemble skewness (20 seeds) rises +0.0012 per unit
+h2 on `sun-gaze` and +0.008 on a 24 m/s storm — the shipped seas are
+low-steepness, so the effect is small but correct and grows with steepness.
+
+Correction to the original plan: the Stokes **vertical** term does not change
+the upwind/downwind *slope* ratio — `cos 2θ` vanishes exactly at the linear
+slope's inflection points, so the steepest faces stay symmetric.  That ratio
+is the signature of the *horizontal* displacement (choppiness, `x→x+D(x)`),
+not H2.  The right measures are elevation skewness and crest/trough amplitude
+ratio; pxprobe `waveAsymmetry()` now reports both alongside the (choppiness)
+slope ratio.
+
+### Spectral sky aureole (G6) — 2026-09-01
+
+The aerosol (Mie) forward lobe gains its Ångström wavelength dependence: a
+per-channel asymmetry `g` (red forward-scatters sharpest, blue widest) so the
+circumsolar aureole is red at the core and blue at the rim.  `P.spectralSky`
+(0..1, default 0.6) scales it — the sky-side counterpart of the water's
+chromatic refraction (`P.dispersion`).
+
+A/B (640×360, SwiftShader) — `skySpectral()` bins sky HDR R/B by angular
+distance from the sun:
+
+| scene | spectral | core R/B | rim R/B | core/rim |
+|---|---:|---:|---:|---:|
+| sun-gaze (clear, sun 17°) | 0 | 0.975 | 0.739 | 1.319 |
+| sun-gaze (clear, sun 17°) | 0.6 | 1.380 | 0.736 | 1.875 |
+| golden-hour (clouds, sun 5.5°) | 0 | 1.987 | 1.327 | 1.497 |
+| golden-hour (clouds, sun 5.5°) | 0.6 | 2.309 | 1.322 | 1.746 |
+
+The core reddens **+41%** (clear) / **+16%** (cloudy) in R/B while the
+Rayleigh blue rim is unchanged (±0.3%) and the frame luminance is bit-stable
+(Y p50 0.411→0.411) — a pure chromatic, energy-preserving shift: 0 browser
+errors, 0.00% clipped.
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.
@@ -476,7 +522,9 @@ new 1.34 index) and `daylight` (no SSS at noon) both render clean: 0 NaN,
 - Reflected/cloud directional registration: ≤1 environment angular texel
   (current canonical result: 0.274).
 - Exact dielectric Fresnel: numerical error <1e-4 against the analytic curve.
-- H2 crest/trough slope asymmetry: >1.3 in the dedicated wave profile.
+- H2 elevation skewness: >0 and growing with h2 (ensemble, CPU mirror);
+  crest/trough amplitude ratio >1.  (Not the slope ratio — that is
+  choppiness, see the H2 section.)
 - Atmospheric transmittance: compare RGB against the shared Rayleigh/Mie LUT,
   not a hand-tuned horizon colour.
 - Golden regression defaults: RMSE ≤0.02, p95 ΔE2000 ≤2, SSIM ≥0.99; tighter

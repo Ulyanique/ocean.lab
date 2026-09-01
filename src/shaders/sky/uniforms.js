@@ -22,6 +22,10 @@ uniform float uTwilightE;
    deepening toward red as the sun sinks through civil twilight. */
 uniform vec3  uTwilightColor;
 uniform float uMieG;
+/* Spectral sky (G6): scales the Ångström wavelength dependence of the aerosol
+   forward lobe — the aureole is red at the core, blue at the rim.  The sky-side
+   counterpart of the water's chromatic refraction (uDispersion). */
+uniform float uSpectral;
 uniform float uSkyGain;
 /* Marine-haze extinction (m^-1): near-surface sea-salt aerosol + humidity,
    graded with view height and boosted through twilight.  Feeds the shared

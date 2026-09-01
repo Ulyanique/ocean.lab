@@ -144,6 +144,10 @@ export const P = {
   // sky / sun
   sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
   mie: 0.0075, mieG: 0.80, sunPower: 2.2, skyGain: 1.0, cloudCover: 0.28,
+  // spectral sky (G6): Ångström wavelength dependence of the aerosol forward
+  // lobe → red core / blue rim on the circumsolar aureole.  The sky-side
+  // counterpart of the water's chromatic refraction (`dispersion`, below).
+  spectralSky: 0.6,
   fog: 0.45, fogFalloff: 6.0, haze: 1.0,
   nightAmount: 1.0, moonPhase: 1.0, starsCatGain: 1.0, starsProcGain: 1.0,
   eyeAdapt: true, purkinje: 0.7,

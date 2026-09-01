@@ -71,6 +71,14 @@ float hgPhase(float c, float g){
   float g2 = g*g;
   return (1.0/(4.0*PI))*((1.0-g2)/pow(max(1.0 - 2.0*g*c + g2, 1e-4), 1.5));
 }
+/* per-channel Henyey–Greenstein for the spectral aureole (G6).  Aerosol has a
+   weak Ångström wavelength dependence: shorter λ forward-scatters a little
+   less sharply (lower g), so the blue lobe is wider than the red one — the
+   circumsolar aureole is red at the core and blue at the rim. */
+vec3 hgPhase3(float c, vec3 g){
+  vec3 g2 = g*g;
+  return (1.0/(4.0*PI))*((vec3(1.0) - g2)/pow(max(vec3(1.0) - 2.0*g*c + g2, vec3(1e-4)), vec3(1.5)));
+}
 /* direct solar disc visibility:
    - dips with the sun through the refraction band (gone below ~-0.6°)
    - clipped by the sea horizon: directions below dir.y≈0 are ocean,
@@ -145,7 +153,12 @@ vec3 skyAmbientC(vec3 dir, float cloudOn){
     vec3 Fex = exp(-(uBetaR*(RAY_ZENITH*inv) + uBetaM*(MIE_ZENITH*inv)));
     float ct = dot(dir, uSunDir);
     vec3 bR = uBetaR * rayleighPhase(ct*0.5 + 0.5);
-    vec3 bM = uBetaM * hgPhase(ct, uMieG);
+    /* Spectral aureole (G6): per-channel aerosol asymmetry g — red forward-
+       scatters sharpest, blue widest — so single scatter carries a real
+       red-core/blue-rim chromaticity around the sun.  uSpectral=0 falls back
+       to the shared scalar uMieG exactly. */
+    vec3 gS = clamp(vec3(uMieG + 0.05*uSpectral, uMieG, uMieG - 0.05*uSpectral), vec3(0.0), vec3(0.96));
+    vec3 bM = uBetaM * hgPhase3(ct, gS);
     vec3 tot = max(uBetaR + uBetaM, vec3(1e-9));
     /* in-scatter ∝ direct solar irradiance → scale by the unified E0
        (uE0, uSunE are scalar factors — the product is a float scale) */

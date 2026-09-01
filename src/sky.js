@@ -187,7 +187,7 @@ const _moonHeightMap = moonTexture(_moonHeightUrl, false,
 export const SKY_U = {
   uSunDir:{ value: SUN.dir }, uSolarColor:{ value: SUN.solarColor },
   uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
-  uSunE:{ value: SUN.E }, uE0:{ value: SUN.E0 }, uTwilightE:{ value: 0 }, uTwilightColor:{ value: SUN.twilightColor }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
+  uSunE:{ value: SUN.E }, uE0:{ value: SUN.E0 }, uTwilightE:{ value: 0 }, uTwilightColor:{ value: SUN.twilightColor }, uMieG:{ value: P.mieG }, uSpectral:{ value: P.spectralSky }, uSkyGain:{ value: P.skyGain },
   uHaze:{ value: 0.0 },
   uMultiScatter:{ value: 0.13 }, uMSColor:{ value: new THREE.Vector3(1, 1, 1) },
   uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
@@ -213,6 +213,7 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
   SKY_U.uTwilightE.value = SUN.twilightE;
   SKY_U.uTwilightColor.value.copy(SUN.twilightColor);
   SKY_U.uMieG.value = P.mieG;
+  SKY_U.uSpectral.value = P.spectralSky;
   SKY_U.uSkyGain.value = P.skyGain;
   /* Marine haze (sea-salt aerosol + humidity, m^-1): the clear-day base is
      ~9e-5 (~25-40 km visibility, the characteristic hazy marine horizon);
