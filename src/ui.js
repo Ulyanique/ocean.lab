@@ -180,6 +180,7 @@ export function buildUI(hooks){
     slider(b, P, 'shortWaves', 'Срез коротких', 0, 0.05, 0.0005, '', { dirty: true, dig: 4 });
     slider(b, P, 'amplitude', 'Амплитуда', 0, 3, 0.01, '', { dirty: true });
     slider(b, P, 'choppiness', 'Острота', 0, 2.5, 0.01, '');
+    slider(b, P, 'h2Strength', 'Нелинейность (H2)', 0, 2, 0.05, '×');
     slider(b, P, 'timeScale', 'Скорость времени', 0, 3, 0.01, '×');
   }, true);
 

@@ -131,7 +131,7 @@ export const P = {
   // spectrum (JONSWAP + TMA + Donelan-Banner spreading, gravity-capillary dispersion)
   windSpeed: 11.0, windDir: 38.0, fetch: 210.0 /*km*/, depth: 420.0,
   swell: 0.72, spread: 0.62, shortWaves: 0.0075, amplitude: 1.0, choppiness: 1.30,
-  timeScale: 1.0,
+  h2Strength: 1.0, timeScale: 1.0,
   // independent secondary swell (crossed sea)
   swellHs: 0.9, swellPeriod: 11.5, swellDir: 305.0, swellSpread: 0.16,
   // foam

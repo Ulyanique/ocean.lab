@@ -16,6 +16,7 @@
 
    Usage:  node tools/harness/run.mjs
    ══════════════════════════════════════════════════════════════════════ */
+import { readFileSync } from 'node:fs';
 import { makeGL } from './gl2.js';
 import { installGlobals, W, H } from './dom.js';
 
@@ -594,6 +595,39 @@ console.log('── P: yacht scale, offshore route and preview terrain clearance
   check('preview camera is clamped above generated terrain',
         pos.y >= terrainHeightAt(pos.x, pos.z) + 3.99 &&
         look.y >= terrainHeightAt(look.x, look.z) + 1.79);
+}
+
+console.log('── Q: second-order Stokes nonlinearity (H2, G12)');
+{
+  const { P } = await import('../../src/config.js');
+  const { WGSL_SPEC } = await import('../../src/webgpu/wgsl.js');
+  check('h2Strength shipped at 1.0 (physical 2nd harmonic)',
+        Math.abs(P.h2Strength - 1.0) < 1e-9, 'h2=' + P.h2Strength);
+  /* same physics in all three backends */
+  const fftSrc = readFileSync(new URL('../../src/ocean/fft.js', import.meta.url), 'utf8');
+  const gerSrc = readFileSync(new URL('../../src/ocean/gerstner.js', import.meta.url), 'utf8');
+  check('fft specPass: h2(k) = (k/2)·h(k/2)² with the deep-water fade',
+        fftSrc.includes('uH2*(kl*0.5)') && fftSrc.includes('int(uN)/4') &&
+        fftSrc.includes('smoothstep(0.5, 2.0, kl*0.5*uDepth)'));
+  check('gerstner: per-wave η2 = (k·a²/2)·cos 2θ',
+        gerSrc.includes('uH2*(0.5*kl*a*a)') && gerSrc.includes('cos(2.0*ph)'));
+  check('wgsl spec: same h2 harmonic',
+        WGSL_SPEC.includes('h2: f32') && WGSL_SPEC.includes('2.0*hh.x*hh.y'));
+  /* the harmonic is added to the height (and its derivatives) but NOT to
+     the horizontal displacement that feeds the λmin foam criterion */
+  check('fft keeps the Jacobian on the linear field (h, not ht)',
+        fftSrc.includes('cmul(h,  vec2(kn.y, -kn.x))') &&
+        fftSrc.includes('cmul(h,  vec2(k.x*k.x/kl, k.y*k.y/kl))'));
+  /* toggling the strength is crash-free on the live pipeline */
+  P.h2Strength = 0.0; clearFrameErrors(); frames(5);
+  check('h2=0 frames clean (linear ocean)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  P.h2Strength = 2.0; clearFrameErrors(); frames(5);
+  check('h2=2 frames clean (stress)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  P.h2Strength = 1.0; clearFrameErrors(); frames(5);
+  check('h2=1 frames clean (restored)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
 }
 
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));

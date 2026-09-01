@@ -224,7 +224,7 @@ async function _boot(){
       R.bufs.ppB.push(mkBuf(n8 * 4, U_STORAGE));
       R.bufs.out.push(mkBuf(n8 * 4, U_STORAGE));
       R.bufs.stage.push(mkBuf(n8 * 4, U_STORAGE | U_MAP_READ));
-      R.bufs.uSpec.push(mkBuf(16, U_UNIFORM));
+      R.bufs.uSpec.push(mkBuf(32, U_UNIFORM));   // n, l, time, depth, h2 (padded)
       R.bufs.uBF.push(mkBuf(16, U_UNIFORM));
       R.bufs.uAsm.push(mkBuf(8, U_UNIFORM));
     }
@@ -296,7 +296,7 @@ export function stepWaterWgpu(t){
   const encoder = dev.createCommandEncoder();
   const wg = Math.max(1, N / 8);
   for (let c = 0; c < CASC; c++){
-    const uSpec = new Float32Array([ N, CASC_L[c], t, P.depth ]);
+    const uSpec = new Float32Array([ N, CASC_L[c], t, P.depth, P.h2Strength ]);
     dev.queue.writeBuffer(R.bufs.uSpec[c], 0, uSpec);
     let p = encoder.beginComputePass();
     p.setPipeline(R.pipes.spec); p.setBindGroup(0, R.bg.spec[c]);

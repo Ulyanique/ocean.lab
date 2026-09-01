@@ -10,7 +10,7 @@ const ppA = rtRaw(N, N, 2), ppB = rtRaw(N, N, 2);
 /* PASS: time evolution → 4 packed complex spectra */
 const specPass = makePass(`${GL_HEAD}${GL_DISPERSION}
 uniform sampler2D uH0;
-uniform float uN, uL, uTime, uDepth;
+uniform float uN, uL, uTime, uDepth, uH2;
 layout(location=0) out vec4 o0;
 layout(location=1) out vec4 o1;
 void main(){
@@ -22,11 +22,30 @@ void main(){
   float w  = dispW(kl, uDepth);
   float c  = cos(w*uTime), s = sin(w*uTime);
   vec2  h  = cmul(h0.xy, vec2(c, s)) + cmul(h0.zw, vec2(c, -s));
+  /* Second-order (Stokes) height harmonic: the bound wave a fundamental at
+     k/2 generates at k is h2(k) = (k/2)·h1(k/2)² (deep water; the exact
+     self-interaction of the quadratic free-surface term).  It sharpens
+     crests and flattens troughs — the signature of a real nonlinear sea —
+     and it scales with amplitude², as the Stokes expansion requires.  Only
+     the height (and its derivatives) receive h2: the horizontal-displacement
+     Jacobian that drives whitecaps stays on the linear field. */
+  vec2 h2 = vec2(0.0);
+  if (uH2 > 0.0){
+    ivec2 hid = id/2 + ivec2(int(uN)/4);            // texel at wavenumber k/2
+    vec4 hh0  = texelFetch(uH0, hid, 0);
+    float wh  = dispW(kl*0.5, uDepth);
+    vec2  eph = vec2(cos(wh*uTime), sin(wh*uTime));
+    vec2  hh  = cmul(hh0.xy, eph) + cmul(hh0.zw, vec2(eph.x, -eph.y));
+    float fade = smoothstep(0.5, 2.0, kl*0.5*uDepth);   // deep-water expansion guard
+    h2 = uH2*(kl*0.5)*vec2(hh.x*hh.x - hh.y*hh.y, 2.0*hh.x*hh.y)*fade;
+  }
+  vec2  ht = h + h2;                 // height with the 2nd harmonic
   vec2  kn = k/kl;
   // Pack1 = Dx + i·Dz | Pack2 = Dy + i·dDx/dz | Pack3 = dDy/dx + i·dDy/dz | Pack4 = dDx/dx + i·dDz/dz
-  o0 = vec4( cmul(h, vec2(kn.y, -kn.x)),        cmul(h, vec2(1.0, k.x*k.y/kl)) );
-  o1 = vec4( cmul(h, vec2(-k.y, k.x)),          cmul(h, vec2(k.x*k.x/kl, k.y*k.y/kl)) );
-}`, { uH0:{value:null}, uN:{value:N}, uL:{value:1}, uTime:{value:0}, uDepth:{value:1} });
+  o0 = vec4( cmul(h,  vec2(kn.y, -kn.x)), cmul(ht, vec2(1.0, k.x*k.y/kl)) );
+  o1 = vec4( cmul(ht, vec2(-k.y, k.x)),   cmul(h,  vec2(k.x*k.x/kl, k.y*k.y/kl)) );
+}`, { uH0:{value:null}, uN:{value:N}, uL:{value:1}, uTime:{value:0}, uDepth:{value:1},
+      uH2:{value:1} });
 
 /* PASS: Cooley-Tukey butterfly (2 MRT slots at once) */
 const bfPass = makePass(`${GL_HEAD}
@@ -78,6 +97,7 @@ export function runIFFT(h0Tex, L, t, resTarget){
   specPass.u.uL.value = L;
   specPass.u.uTime.value = t;
   specPass.u.uDepth.value = P.depth;
+  specPass.u.uH2.value = P.h2Strength;
   specPass.to(ppA);
 
   let src = ppA, dst = ppB;

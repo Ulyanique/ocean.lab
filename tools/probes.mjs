@@ -226,6 +226,15 @@ for (const [name, frag] of [
 const fftSrc = readFileSync(new URL('../src/ocean/fft.js', import.meta.url), 'utf8');
 const gerSrc = readFileSync(new URL('../src/ocean/gerstner.js', import.meta.url), 'utf8');
 const wgslSrc = readFileSync(new URL('../src/webgpu/wgsl.js', import.meta.url), 'utf8');
+/* 2nd-order Stokes nonlinearity (H2) in all three backends with the same
+   physics: h2(k) = (k/2)·h(k/2)² spectrally, η2 = (k·a²/2)·cos 2θ per wave. */
+check('fft specPass emits the Stokes h2 = (k/2)·h(k/2)² harmonic',
+      fftSrc.includes('uH2') && fftSrc.includes('int(uN)/4') &&
+      fftSrc.includes('hh.x*hh.x - hh.y*hh.y'));
+check('gerstner adds per-wave η2 = (k·a²/2)·cos 2θ',
+      gerSrc.includes('uH2') && gerSrc.includes('cos(2.0*ph)'));
+check('wgsl spec adds the same h2 harmonic',
+      wgslSrc.includes('h2: f32') && wgslSrc.includes('2.0*hh.x*hh.y'));
 for (const [name, src] of [['fft', fftSrc], ['gerstner', gerSrc], ['webgpu', wgslSrc]])
   check(`λmin emitted by the ${name} backend`,
         src.includes('lambdaMin') && !/(1\.0 ?\+ ?[a-z]+) ?\* ?\(1\.0 ?\+ ?[a-z]+\) ?- ?[a-z]+ ?\* ?[a-z]+/.test(src));

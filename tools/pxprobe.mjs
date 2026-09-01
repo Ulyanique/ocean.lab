@@ -117,6 +117,8 @@ try{
     if(args.fog !== undefined) url.searchParams.set('fog',String(args.fog));
     if(args.foamThresh !== undefined) url.searchParams.set('foamThresh',String(args.foamThresh));
     if(args.foamStrength !== undefined) url.searchParams.set('foamStrength',String(args.foamStrength));
+    if(args.h2 !== undefined) url.searchParams.set('h2',String(args.h2));
+    if(args.chop !== undefined) url.searchParams.set('chop',String(args.chop));
     if(args.disp !== undefined) url.searchParams.set('disp',String(args.disp));
     console.log(`── ${id}: ${REPRO_SCENES[id].label}`);
     await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:90_000});
@@ -131,9 +133,10 @@ try{
     }
     const metrics={
       status,buffers:{},consoleErrors:errors,
-      skyDirectionAgreement:await page.evaluate(()=>window.__OCEAN_REPRO__.skyDirectionAgreement())
+      skyDirectionAgreement:await page.evaluate(()=>window.__OCEAN_REPRO__.skyDirectionAgreement()),
+      waveAsymmetry:await page.evaluate(()=>window.__OCEAN_REPRO__.waveAsymmetry())
     };
-    for(const kind of ['ldr','hdr','depth','normalFoam','cloud','fog']){
+    for(const kind of ['ldr','hdr','depth','height','normalFoam','cloud','fog']){
       metrics.buffers[kind]=await page.evaluate(k=>window.__OCEAN_REPRO__.metrics(k),kind);
       const cap=await page.evaluate(k=>window.__OCEAN_REPRO__.capture(k),kind);
       const bytes=Buffer.from(cap.data,'base64');
@@ -150,6 +153,8 @@ try{
     const sa=metrics.skyDirectionAgreement;
     console.log(`   ${status.width}×${status.height}, CPU p50 ${status.cpu.medianMs.toFixed(2)} ms, LDR Y50 ${m.luminance.p50.toFixed(3)}, clipped ${(m.clippedFraction*100).toFixed(2)}%`);
     console.log(`   sky registration ${sa.bestOffsetPixels.x},${sa.bestOffsetPixels.y} px (${sa.angularOffsetDeg.toFixed(4)}°), detail r=${sa.bestDetailCorrelation.toFixed(3)}`);
+    const wa=metrics.waveAsymmetry;
+    console.log(`   wave nonlinearity: skewness ${wa.skewness.toFixed(3)}, crest/trough slope ratio ${wa.crestTroughSlopeRatio.toFixed(3)} (${wa.validPixels} px)`);
     if(errors.length){failed=true;console.error('   browser errors:',errors.slice(0,5));}
     await page.close();
   }

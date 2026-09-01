@@ -18,7 +18,7 @@ fn dispW(k: f32, depth: f32) -> f32 {
 
 /* spec: h0(k) → 4 packed complex fields after time evolution (specPass) */
 export const WGSL_SPEC = PROLOGUE + `
-struct U { n: f32, l: f32, time: f32, depth: f32 };
+struct U { n: f32, l: f32, time: f32, depth: f32, h2: f32 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> h0: array<f32>;
 @group(0) @binding(2) var<storage, read_write> out: array<f32>;
@@ -42,11 +42,25 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let c  = cos(w*u.time);
   let s  = sin(w*u.time);
   let h  = cmul(h0c.xy, vec2<f32>(c, s)) + cmul(h0c.zw, vec2<f32>(c, -s));
+  /* Second-order (Stokes) height harmonic h2(k) = (k/2)·h1(k/2)² — line-by-line
+     port of the WebGL2 specPass. Only the height + derivatives get it. */
+  var h2 = vec2<f32>(0.0);
+  if (u.h2 > 0.0) {
+    let hid = vec2<i32>(nx/2 + N/4, nz/2 + N/4);
+    let hi = (u32(hid.x) * u32(N) + u32(hid.y)) * 4u;
+    let hh0 = vec4<f32>(h0[hi+0u], h0[hi+1u], h0[hi+2u], h0[hi+3u]);
+    let wh  = dispW(kl*0.5, u.depth);
+    let eph = vec2<f32>(cos(wh*u.time), sin(wh*u.time));
+    let hh  = cmul(hh0.xy, eph) + cmul(hh0.zw, vec2<f32>(eph.x, -eph.y));
+    let fade = smoothstep(0.5, 2.0, kl*0.5*u.depth);
+    h2 = u.h2*(kl*0.5)*vec2<f32>(hh.x*hh.x - hh.y*hh.y, 2.0*hh.x*hh.y)*fade;
+  }
+  let ht = h + h2;
   let kn = k/kl;
-  let c0 = cmul(h, vec2<f32>(kn.y, -kn.x));
-  let c1 = cmul(h, vec2<f32>(1.0, k.x*k.y/kl));
-  let c2 = cmul(h, vec2<f32>(-k.y, k.x));
-  let c3 = cmul(h, vec2<f32>(k.x*k.x/kl, k.y*k.y/kl));
+  let c0 = cmul(h,  vec2<f32>(kn.y, -kn.x));
+  let c1 = cmul(ht, vec2<f32>(1.0, k.x*k.y/kl));
+  let c2 = cmul(ht, vec2<f32>(-k.y, k.x));
+  let c3 = cmul(h,  vec2<f32>(k.x*k.x/kl, k.y*k.y/kl));
   out[o+0u]=c0.x; out[o+1u]=c0.y;
   out[o+2u]=c1.x; out[o+3u]=c1.y;
   out[o+4u]=c2.x; out[o+5u]=c2.y;

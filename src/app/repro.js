@@ -86,6 +86,31 @@ void main(){
   uDepth:{ value:null }, uNear:{ value:camera.near }, uFar:{ value:camera.far }
 }) : null;
 
+/* World-space water height: reconstruct the surface point from the depth
+   buffer and output its Y (the mesh base sits at y=0, so Y is the spectral
+   elevation including the H2 nonlinearity).  Channel 3 flags water pixels
+   (0 = sky / far plane).  Feeds waveAsymmetry() — the Stokes crest/trough
+   skewness measurement for the G12 validation. */
+const heightPass = REPRO_MODE ? makePass(`${GL_HEAD}${GL_DEPTH}
+in vec2 vUv;
+uniform sampler2D uDepth;
+uniform mat4 uInvProj, uInvView;
+layout(location=0) out vec4 oC;
+void main(){
+  float raw = texture(uDepth, vUv).r;
+  /* exact world position from the NDC depth (no far-plane/direction
+     approximation — off-axis pixels stay on the water surface) */
+  vec4 v = uInvProj*vec4(vUv*2.0 - 1.0, raw*2.0 - 1.0, 1.0);
+  v /= v.w;
+  vec3 wpos = (uInvView*vec4(v.xyz, 1.0)).xyz;
+  oC = vec4(wpos.y, -v.z, 0.0, (raw > 0.0 && raw < 0.9995) ? 1.0 : 0.0);
+}
+`, {
+  uDepth:{ value:null }, uInvProj:{ value:new THREE.Matrix4() },
+  uInvView:{ value:new THREE.Matrix4() },
+  uNear:{ value:camera.near }, uFar:{ value:camera.far }
+}) : null;
+
 function floatRT(w, h){
   const rt = new THREE.WebGLRenderTarget(w, h, {
     type: THREE.FloatType, format: THREE.RGBAFormat,
@@ -119,6 +144,7 @@ function ensureTargets(){
     ldr: byteRT(T.RW, T.RH),
     hdr: floatRT(T.RW, T.RH),
     depth: floatRT(T.RW, T.RH),
+    height: floatRT(T.RW, T.RH),
     normalFoam: floatRT(T.RW, T.RH),
     cloud: floatRT(T.RW, T.RH),
     fog: floatRT(T.RW, T.RH),
@@ -174,6 +200,13 @@ export function initRepro(){
      swept against the Monahan law without a bespoke scene per wind. */
   const windQ = QS.get('wind');
   if (windQ !== null) P.windSpeed = clamp(parseFloat(windQ) || 0, 3, 30);
+  /* A/B the second-order (Stokes H2) nonlinearity: ?h2=0 linear ocean,
+     ?h2=1 shipped, ?h2=2 stress-test. */
+  const h2Q = QS.get('h2');
+  if (h2Q !== null) P.h2Strength = clamp(parseFloat(h2Q) || 0, 0, 3);
+  /* ?chop= isolates the H2 metric from the choppiness remap (x+D(x)) */
+  const chopQ = QS.get('chop');
+  if (chopQ !== null) P.choppiness = clamp(parseFloat(chopQ) || 0, 0, 3);
   /* A/B the chromatic refraction (G2): ?disp=0 monochromatic, ?disp=0.3
      default rim, ?disp=1.0 stress-test. */
   const dispQ = QS.get('disp');
@@ -241,6 +274,12 @@ function takeSnapshot({ sceneTexture, finalPass, renderNormalFoam }){
   depthPass.u.uNear.value = camera.near;
   depthPass.u.uFar.value = camera.far;
   depthPass.to(snapshotTargets.depth);
+  heightPass.u.uDepth.value = T.mainRT.depthTexture;
+  heightPass.u.uInvProj.value.copy(camera.projectionMatrix).invert();
+  heightPass.u.uInvView.value.copy(camera.matrixWorld);
+  heightPass.u.uNear.value = camera.near;
+  heightPass.u.uFar.value = camera.far;
+  heightPass.to(snapshotTargets.height);
   if (renderNormalFoam) renderNormalFoam(snapshotTargets.normalFoam);
   else {
     renderer.setRenderTarget(snapshotTargets.normalFoam);
@@ -507,6 +546,72 @@ function skyDirectionAgreement(){
     environmentTexelOffset:angularOffsetDeg/(90/128)
   };
 }
+/* ── wave nonlinearity metric (G12 validation) ─────────────────────────
+   The Stokes 2nd-order (H2) correction η2 = (k/2)·|η1|² sharpens crests and
+   flattens troughs.  Its signatures on the *height* field are:
+     • elevation skewness > 0  (a linear Gaussian sea is symmetric, skew 0),
+     • crest/trough amplitude ratio > 1 (p99.9 crest deeper than the p0.1
+       trough, because η2 raises the crest by +(k/2)a² and fills the trough).
+   NOTE: H2 does NOT change the upwind/downwind *slope* ratio — cos2θ's slope
+   vanishes exactly at the linear slope's inflection points, so the steepest
+   faces stay symmetric.  The upwind/downwind slope asymmetry is produced by
+   the horizontal displacement (choppiness, x → x + D(x)), which leans the
+   crests forward.  `crestTroughSlopeRatio` below therefore measures
+   choppiness, not H2; it is kept as a diagnostic but is not the G12 gate.
+   Both single-frame readings are noise-dominated (a 768 m tile holds only
+   ~(L/λ)² independent patches), so G12 is validated against the ensemble
+   CPU mirror tools/h2-numeric.mjs, with pxprobe as a monotonicity smoke
+   check across h2 = 0 / 1 / 2. */
+function waveAsymmetry(){
+  const h = snapshotBuffers.get('height');
+  const nf = snapshotBuffers.get('normalFoam');
+  if (!h || !nf) throw new Error('wave buffers are not ready');
+  const { data } = h;
+  const ys = [];
+  for (let i = 0; i < data.length; i += 4){
+    if (data[i + 3] < 0.5) continue;          // sky / far plane
+    ys.push(finite(data[i]));
+  }
+  const n = ys.length;
+  let sum = 0, sum2 = 0, sum3 = 0;
+  for (const y of ys){ sum += y; sum2 += y*y; sum3 += y*y*y; }
+  const mean = n ? sum/n : 0;
+  const variance = n ? Math.max(1e-12, sum2/n - mean*mean) : 1;
+  const sd = Math.sqrt(variance);
+  const skewness = n ? (sum3/n - 3*mean*variance - mean*mean*mean)/(sd*sd*sd) : 0;
+  /* crest/trough amplitude ratio: H2 raises crests, fills troughs */
+  const sorted = ys.slice().sort((a, b) => a - b);
+  const crest = sorted[Math.min(n - 1, Math.floor((n - 1)*0.999))];
+  const trough = sorted[Math.floor((n - 1)*0.001)];
+  const crestTroughAmpRatio = (n && trough < 0) ? crest/(-trough) : 1;
+  /* slope asymmetry along the wind direction, from the encoded normal */
+  const ang = P.windDir*Math.PI/180, wx = Math.cos(ang), wz = Math.sin(ang);
+  const nd = nf.data;
+  let posSum = 0, posN = 0, negSum = 0, negN = 0;
+  for (let i = 0; i < nd.length; i += 4){
+    const nx = nd[i]*2 - 1, ny = nd[i+1]*2 - 1, nz = nd[i+2]*2 - 1;
+    if (nx === -1 && ny === -1 && nz === -1) continue;
+    if (Math.abs(ny) < 1e-4) continue;
+    const sx = -nx/ny, sz = -nz/ny;           // world slope (−N.x/N.y, −N.z/N.y)
+    const sw = sx*wx + sz*wz;                  // slope along the wind
+    if (sw > 0){ posSum += sw; posN++; }
+    else { negSum -= sw; negN++; }
+  }
+  const posMean = posN ? posSum/posN : 0, negMean = negN ? negSum/negN : 0;
+  const lo = Math.min(posMean, negMean), hi = Math.max(posMean, negMean);
+  const crestTroughSlopeRatio = lo > 1e-6 ? hi/lo : 1;
+  return {
+    source:'water height (depth reconstruction) + encoded surface normal',
+    validPixels:n,
+    meanElevation:mean, rmsElevation:sd,
+    skewness,
+    crestTroughAmpRatio,
+    windDirectionDeg:P.windDir,
+    upwindFaceSlope:posMean, downwindFaceSlope:negMean,
+    crestTroughSlopeRatio
+  };
+}
+
 function installApi(){
   window.__OCEAN_REPRO__ = Object.freeze({
     status,
@@ -514,6 +619,7 @@ function installApi(){
     capture,
     metrics:summarize,
     skyDirectionAgreement,
+    waveAsymmetry,
     pixel
   });
 }
