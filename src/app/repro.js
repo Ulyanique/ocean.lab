@@ -104,7 +104,7 @@ void main(){
   vec4 v = uInvProj*vec4(vUv*2.0 - 1.0, raw*2.0 - 1.0, 1.0);
   v /= v.w;
   vec3 wpos = (uInvView*vec4(v.xyz, 1.0)).xyz;
-  oC = vec4(wpos.y, -v.z, 0.0, (raw > 0.0 && raw < 0.9995) ? 1.0 : 0.0);
+  oC = vec4(wpos.y, -v.z, 0.0, (raw > 0.0 && raw < 1.0) ? 1.0 : 0.0);
 }
 `, {
   uDepth:{ value:null }, uInvProj:{ value:new THREE.Matrix4() },
@@ -702,44 +702,54 @@ function skySpectral(){
    measurable against the open-water whitecap baseline. */
 function shorePersistence(){
   const nf = snapshotBuffers.get('normalFoam');
-  if (!nf) throw new Error('normalFoam buffer is not ready');
+  const dep = snapshotBuffers.get('depth');
+  if (!nf || !dep) throw new Error('normalFoam/depth buffers are not ready');
   const { width:w, height:h, data } = nf;
-  /* island centre is the world origin in every island scene */
-  const cx = camera.position.x, cz = camera.position.z;
+  const ddata = dep.data;                  // depth snapshot: [0]=metres, [1]=raw device z
+  /* Island centre is the world origin in every island scene (terrain is
+     always centred on it), so the distance bins must radiate from (0,0),
+     NOT from the camera.  Binning by camera position made "shoreline" mean
+     "near the lens" — e.g. the storm scene reported 74% "shore" foam over
+     open water. */
+  const ip = camera.projectionMatrix.clone().invert().elements;
+  const m  = camera.matrixWorld.elements;
   let inner = 0, innerN = 0, mid = 0, midN = 0, far = 0, farN = 0;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
     const i = (y*w + x)*4;
     const nx = data[i]*2 - 1, ny = data[i+1]*2 - 1, nz = data[i+2]*2 - 1;
     if (nx === -1 && ny === -1 && nz === -1) continue;   // non-water
-    /* reconstruct world xz from NDC (same unprojection as skySpectral) */
+    /* Exact world position of the water-surface pixel from the device depth
+       (the previous ground-plane intersection used the unnormalized view
+       direction with no camera position/height, so "distance from the
+       island" was a unit-less quantity that never matched the terrain). */
+    const raw = ddata[i + 1];
+    /* Only the exact far plane (raw == 1.0) marks "no water here" — the
+       depth texture quantizes the distant-but-finite water (e.g. the open-
+       ocean horizon) to raw ≈ 0.9999, and the old `raw < 0.9995` gate
+       silently discarded every water pixel farther than ~500 m, so the
+       open-water bin was always empty (farN = 0). */
+    if (!(raw > 0.0 && raw < 1.0)) continue;
     const u = (x + 0.5)/w, v = (y + 0.5)/h;
-    const ndcX = u*2 - 1, ndcY = v*2 - 1;
-    const ip = camera.projectionMatrix.clone().invert().elements;
-    const m = camera.matrixWorld.elements;
-    const vx = ip[0]*ndcX + ip[4]*ndcY + ip[8] + ip[12];
-    const vy = ip[1]*ndcX + ip[5]*ndcY + ip[9] + ip[13];
-    const vz = ip[2]*ndcX + ip[6]*ndcY + ip[10] + ip[14];
-    const vw = ip[3]*ndcX + ip[7]*ndcY + ip[11] + ip[15];
-    const dx = vx/vw, dy = vy/vw, dz = vz/vw;
-    const wx = m[0]*dx + m[4]*dy + m[8]*dz;
-    const wy = m[1]*dx + m[5]*dy + m[9]*dz;
-    const wz = m[2]*dx + m[6]*dy + m[10]*dz;
-    const il = 1/Math.max(1e-6, Math.hypot(wx, wy, wz));
-    /* horizontal distance from the island (water pixel: |dir| to waterline
-       approximated by the ground-plane intersection along the ray) */
-    const t = wy >= -1e-4 ? 1e6 : -wy*il;   // fallback if looking up
-    const hitDist = Math.hypot((wx*il)*t, (wz*il)*t);
+    const ndcX = u*2 - 1, ndcY = v*2 - 1, ndcZ = raw*2 - 1;
+    const cvx = ip[0]*ndcX + ip[4]*ndcY + ip[8]*ndcZ  + ip[12];
+    const cvy = ip[1]*ndcX + ip[5]*ndcY + ip[9]*ndcZ  + ip[13];
+    const cvz = ip[2]*ndcX + ip[6]*ndcY + ip[10]*ndcZ + ip[14];
+    const cvw = ip[3]*ndcX + ip[7]*ndcY + ip[11]*ndcZ + ip[15];
+    const vx = cvx/cvw, vy = cvy/cvw, vz = cvz/cvw;
+    const wx = m[0]*vx + m[4]*vy + m[8]*vz  + m[12];
+    const wz = m[2]*vx + m[6]*vy + m[10]*vz + m[14];
+    const hitDist = Math.hypot(wx, wz);
     const foam = data[i + 3];
     if (hitDist < 260){ inner += foam; innerN++; }
     else if (hitDist < 700){ mid += foam; midN++; }
     else { far += foam; farN++; }
   }
   return {
-    source:'encoded normal+foam alpha, binned by distance from the island',
+    source:'encoded normal+foam alpha, world xz from device depth, binned by distance from the island',
     shorelineMeanFoam: innerN ? inner/innerN : 0,
     midWaterMeanFoam: midN ? mid/midN : 0,
     openWaterMeanFoam: farN ? far/farN : 0,
-    shorelineToOpenWater: (farN && far) ? (inner/innerN)/(far/farN) : 0,
+    shorelineToOpenWater: (innerN && farN && far > 0) ? (inner/innerN)/(far/farN) : 0,
     validPixels: innerN + midN + farN,
     shoreFoam:P.shoreFoam, shoreDecay:P.shoreDecay
   };
