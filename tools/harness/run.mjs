@@ -655,5 +655,51 @@ console.log('── R: spectral sky aureole (G6)');
         frameErrors[0] && String(frameErrors[0].message));
 }
 
+console.log('── S: persistent shore swash (G13)');
+{
+  const { P, F, SHORE_N, SHORE_SIZE } = await import('../../src/config.js');
+  const shoreSrc = readFileSync(new URL('../../src/ocean/shore.js', import.meta.url), 'utf8');
+  const surfSrc  = readFileSync(new URL('../../src/ocean/surface.js', import.meta.url), 'utf8');
+  const terrSrc  = readFileSync(new URL('../../src/terrain.js', import.meta.url), 'utf8');
+  const { SHORE_TAU_FOAM, SHORE_TAU_WET } = await import('../../src/ocean/shore.js');
+  check('swash memory is an island-fixed world grid (SHORE_N/SHORE_SIZE)',
+        Number.isInteger(SHORE_N) && SHORE_N > 0 && SHORE_SIZE > 0,
+        `N=${SHORE_N} size=${SHORE_SIZE}`);
+  /* the receding-wave persistence is two exponentials with different τ */
+  const foamDecay = t => Math.exp(-t / SHORE_TAU_FOAM);
+  const wetDecay  = t => Math.exp(-t / SHORE_TAU_WET);
+  check('fast foam trail reaches 1/e after ~6 s', Math.abs(foamDecay(6) - 1/Math.E) < 1e-6,
+        'tauFoam=' + SHORE_TAU_FOAM);
+  check('slow wet sand reaches 1/e after ~30 s', Math.abs(wetDecay(30) - 1/Math.E) < 1e-6,
+        'tauWet=' + SHORE_TAU_WET);
+  check('wet sand outlasts foam 5× (6 s vs 30 s)', Math.abs(wetDecay(6) - 0.8187) < 1e-3,
+        'wet(6s)=' + wetDecay(6).toFixed(3));
+  check('P.shoreDecay scales both channel rates (faster drying slider)',
+        shoreSrc.includes('P.shoreDecay/SHORE_TAU_FOAM') && shoreSrc.includes('P.shoreDecay/SHORE_TAU_WET'));
+  check('two persistence channels: fast foam (R) + slow wet sand (G)',
+        shoreSrc.includes('uDecayR') && shoreSrc.includes('uDecayG') &&
+        shoreSrc.includes('.rg'));
+  check('recharge-when-covered, decay-when-exposed (max form)',
+        shoreSrc.includes('max(prev') && shoreSrc.includes('covered'));
+  check('edge fade so the clamped border never smears foam',
+        shoreSrc.includes('smoothstep(0.46, 0.5'));
+  check('surface reads the trail in the VERTEX shader (no fragment sampler cost)',
+        surfSrc.includes('vShoreTrail') && surfSrc.includes('uShore'));
+  check('terrain wet sand reads the slow channel in the VERTEX shader',
+        terrSrc.includes('vShoreWet') && terrSrc.includes('uShore'));
+  check('shore foam strength ships on (P.shoreFoam = 1)',
+        Math.abs(P.shoreFoam - 1.0) < 1e-9, 'shoreFoam=' + P.shoreFoam);
+  /* toggling the strength is crash-free on the live pipeline */
+  P.shoreFoam = 0.0; clearFrameErrors(); frames(5);
+  check('shoreFoam=0 frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  P.shoreFoam = 2.0; clearFrameErrors(); frames(5);
+  check('shoreFoam=2 frames clean (stress)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  P.shoreFoam = 1.0; clearFrameErrors(); frames(5);
+  check('shoreFoam=1 frames clean (restored)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);

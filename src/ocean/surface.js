@@ -5,7 +5,7 @@
    via uniforms (no shader recompilation, no quality loss when off).
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { OCEAN_RMIN, OCEAN_RMAX, CASC_L, TERRAIN_SIZE, RIP_SIZE, Q, P, REPRO_MODE } from '../config.js';
+import { OCEAN_RMIN, OCEAN_RMAX, CASC_L, TERRAIN_SIZE, RIP_SIZE, SHORE_SIZE, Q, P, REPRO_MODE } from '../config.js';
 import { camera, step } from '../gfx.js';
 import { SKY_U, SUN, mix2 } from '../sky.js';
 import { terrainTex } from '../terrain.js';
@@ -73,6 +73,10 @@ export const oceanU = mix2(SKY_U, {
   /* interactive ripple field */
   uRip:{ value: null }, uRipCenter:{ value: new THREE.Vector2() },
   uRipSize:{ value: RIP_SIZE }, uRippleAmp:{ value: 1.0 }, uUseRip:{ value: 1.0 },
+  /* persistent shore swash memory (G13) — sampled in the VERTEX shader so it
+     costs no fragment texture unit (the fragment shader sits at 15 of 16) */
+  uShore:{ value: null },
+  uShoreSize:{ value: SHORE_SIZE }, uShoreFoam:{ value: 1.0 },
   /* 1×1 per-frame zenith ambient cache (see app/zenith.js) */
   uZenith:{ value: null },
   /* parametric shoaling breaker on the island shelf (0 = off) */
@@ -91,11 +95,14 @@ in vec3 position;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos;
 uniform sampler2D uD0, uD1, uD2, uTerrain;
+uniform sampler2D uShore;            // island-fixed swash memory (G13)
+uniform float uShoreSize;
 uniform float uL0, uL1, uL2, uTerrainSize, uIsland, uUseRip, uSurf, uTime;
 uniform int uCasc;
 out vec3 vW; out vec3 vDisp; out float vDist; out float vShoal; out float vViewZ;
 out vec3 vSurf;                       // (breaker phase, amplitude, breaking)
 out float vBed;                       // seabed height under this vertex (m, -400 = open water)
+out float vShoreTrail;                // receding-swash foam memory (0..1)
 float bedAt(vec2 p){
   vec2 uv = p/uTerrainSize + 0.5;
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return -400.0;
@@ -127,6 +134,16 @@ void main(){
   /* Kelvin wake of the circling boat */
   if (uWakeAmp > 0.001) disp.y += wakeH(p.xz);
   p += disp;
+  /* persistent swash foam trail (G13): the receding-wave memory shows foam
+     where the water has JUST pulled back (not covered now, but the buffer
+     still holds a recent coverage). */
+  float shoreTrail = 0.0;
+  if (uIsland > 0.5 && vBed > -3.0){
+    float coveredNow = step(0.0, p.y - vBed);
+    vec2 suv = p.xz/uShoreSize + 0.5;
+    shoreTrail = textureLod(uShore, suv, 0.0).r*(1.0 - coveredNow);
+  }
+  vShoreTrail = shoreTrail;
   vW = p; vDisp = disp; vShoal = shoal; vDist = d;
   vec4 mv = viewMatrix*vec4(p, 1.0);
   vViewZ = -mv.z;
@@ -134,13 +151,13 @@ void main(){
 }`,
   fragmentShader: `${GL_HEAD}${GL_SKY}${GL_NOISE}${GL_DEPTH}${GL_RIPPLE}${GL_WAKE}
 in vec3 vW; in vec3 vDisp; in float vDist; in float vShoal; in float vViewZ;
-in vec3 vSurf; in float vBed;
+in vec3 vSurf; in float vBed; in float vShoreTrail;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uFoamColor;
 uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
               uSSSStrength,uRefract,uUseRefract,uDispersion,uSSR,uUnderwater,uGlitter,uUseRip,uSurf,
-              uWindSpeed${REPRO_MODE ? ',uReproOutput' : ''};
+              uShoreFoam,uWindSpeed${REPRO_MODE ? ',uReproOutput' : ''};
 uniform vec4 uMicro[4];    /* (dirx, dirz, k 1/m, slope) — sub-grid capillary ripples */
 uniform int uCasc, uSSRSteps;
 uniform vec2 uResolution;
@@ -258,6 +275,9 @@ void main(){
         float stk  = 0.55 + 0.75*fbm(vW.xz*0.9 + vec2(uTime*0.10, -uTime*0.07), 3);
         foam = sat(foam + vSurf.z*(face*1.6 + wash)*stk);
       }
+      /* persistent swash trail (G13): the receding-water foam memory — shows
+         where the wave JUST pulled back, fading over ~6 s */
+      foam = sat(foam + vShoreTrail*uShoreFoam);
     }
     /* splash rings whiten slightly */
     foam = sat(foam + abs(rip.x)*rw*4.5);

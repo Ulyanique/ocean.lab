@@ -23,6 +23,15 @@ export const OCEAN_RMIN = 1.5, OCEAN_RMAX = 24000;
 export const RIP_N    = IS_PHONE ? 256 : 512;   // ripple grid resolution
 export const RIP_SIZE = 170.0;                  // ripple domain extent (m), follows the camera
 
+/* persistent shore-swash memory (G13): a camera-following world-space grid
+   that records how recently each patch of the swash zone was covered by
+   water.  It recharges to 1 where the surface currently covers the beach and
+   decays — channel R (fast) leaves the foam trail, channel G (slow) dries
+   the sand.  Sampled in the VERTEX shaders (surface.js + terrain.js) so it
+   costs no fragment texture unit. */
+export const SHORE_N    = IS_PHONE ? 256 : 512; // swash memory resolution
+export const SHORE_SIZE = 900.0;                // swash memory extent (m), fixed around the island
+
 /* ── F : feature toggles — every component can be switched off at runtime.
         Disabling a feature skips its GPU passes entirely (not just hides it). */
 export const F = {
@@ -137,6 +146,9 @@ export const P = {
   // foam
   foamThreshold: 0.71, foamStrength: 1.05, foamDecay: 1.0, foamAmount: 0.90,
   foamDrift: 1.0, shoreWidth: 2.6, surf: 1.0, sprayAmount: 1.0, marineSnow: 0.6,
+  // persistent shoreline (G13): foam trail left by the receding swash + the
+  // wet sand that dries over time (see ocean/shore.js for the time constants)
+  shoreFoam: 1.0, shoreDecay: 1.0,
   boatSpeed: 7.0, wakeAmp: 1.0,
   // interaction (ripple physics)
   rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0, rainbowGain: 1.0, wetLens: 1.0,

@@ -121,6 +121,7 @@ try{
     if(args.chop !== undefined) url.searchParams.set('chop',String(args.chop));
     if(args.disp !== undefined) url.searchParams.set('disp',String(args.disp));
     if(args.spectral !== undefined) url.searchParams.set('spectral',String(args.spectral));
+    if(args.shore !== undefined) url.searchParams.set('shore',String(args.shore));
     console.log(`── ${id}: ${REPRO_SCENES[id].label}`);
     await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:90_000});
     await page.waitForFunction(()=>{
@@ -136,6 +137,8 @@ try{
       status,buffers:{},consoleErrors:errors,
       skyDirectionAgreement:await page.evaluate(()=>window.__OCEAN_REPRO__.skyDirectionAgreement()),
       skySpectral:await page.evaluate(()=>window.__OCEAN_REPRO__.skySpectral()),
+      shorePersistence:await page.evaluate(()=>window.__OCEAN_REPRO__.shorePersistence()),
+      shoreMemory:await page.evaluate(()=>window.__OCEAN_REPRO__.shoreMemory()),
       waveAsymmetry:await page.evaluate(()=>window.__OCEAN_REPRO__.waveAsymmetry())
     };
     for(const kind of ['ldr','hdr','depth','height','normalFoam','cloud','fog']){
@@ -159,6 +162,10 @@ try{
     console.log(`   wave nonlinearity: skewness ${wa.skewness.toFixed(3)}, crest/trough slope ratio ${wa.crestTroughSlopeRatio.toFixed(3)} (${wa.validPixels} px)`);
     const sp=metrics.skySpectral;
     console.log(`   sky spectral: core R/B ${sp.coreRB.toFixed(3)} vs rim ${sp.rimRB.toFixed(3)} (core/rim ${sp.aureoleCoreRimRB.toFixed(3)}, aureole/far ${sp.aureoleToFarSkyRB.toFixed(3)}, spectral=${sp.spectralSky})`);
+    const sh=metrics.shorePersistence;
+    console.log(`   shore: foam ${sh.shorelineMeanFoam.toFixed(3)} / mid ${sh.midWaterMeanFoam.toFixed(3)} / open ${sh.openWaterMeanFoam.toFixed(3)} (shore/open ${sh.shorelineToOpenWater.toFixed(3)}, ${sh.validPixels} px)`);
+    const sm=metrics.shoreMemory;
+    console.log(`   swash memory: foam cover ${(sm.foamCoverage*100).toFixed(2)}% (max ${sm.maxFoam.toFixed(3)}), wet cover ${(sm.wetCoverage*100).toFixed(2)}% (max ${sm.maxWet.toFixed(3)})`);
     if(errors.length){failed=true;console.error('   browser errors:',errors.slice(0,5));}
     await page.close();
   }

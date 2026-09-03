@@ -87,6 +87,9 @@ export function syncUniforms(t){
   oceanU.uSSSStrength.value = F.sss ? P.sssStrength : 0.0;
   oceanU.uFoamAmount.value  = F.foam ? P.foamAmount : 0.0;
   oceanU.uShoreWidth.value  = P.shoreWidth;
+  /* persistent shore foam trail (G13): strength follows P.shoreFoam and is
+     gated by the foam toggle like the rest of the whitecap shading */
+  oceanU.uShoreFoam.value   = F.foam ? P.shoreFoam : 0.0;
   oceanU.uSurf.value        = F.island ? P.surf : 0.0;
   oceanU.uRefract.value     = P.refract;
   oceanU.uDispersion.value  = P.dispersion;

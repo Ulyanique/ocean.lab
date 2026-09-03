@@ -28,6 +28,7 @@ import { probePass } from './ocean/probe.js';
 import { webDisp, webDeriv, wgpuActive, initWater } from './webgpu/fftWater.js';
 import { initWebGPU, webgpuSupported } from './webgpu/device.js';
 import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './ocean/ripples.js';
+import { stepShore, shoreTexture, clearShore } from './ocean/shore.js';
 import { oceanU, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
 import { sprayMesh, sprayU } from './app/spray.js';
 import { rainMesh, rainU } from './app/rain.js';
@@ -217,6 +218,7 @@ if (B.water === 'webgpu')
   initWater().then(ok => { if (ok){ wireWater(); SIM.markDirty(); } });
 clearFoam();
 clearRipples();
+clearShore();
 
 /* ── main loop ───────────────────────────────────────────────────────── */
 let simTime = reproStartTime(), last = performance.now();
@@ -285,6 +287,12 @@ function loop(now){
     }
   }
   if (F.ripples && !ctl.paused) stepRipples(dt * P.timeScale, camera.position.x, camera.position.z);
+  /* persistent shore swash (G13): the grid is fixed around the island, so it
+     runs whenever the island exists (open-water scenes skip the empty pass) */
+  if (F.island && !ctl.paused)
+    stepShore(dt * P.timeScale, simTime, waterDispTex(0), waterDispTex(1));
+  oceanU.uShore.value = shoreTexture();
+  terrainMat.uniforms.uShore.value = shoreTexture();
   for (let c = 0; c < CASC; c++) oceanU['uF' + c].value = foamRT[c][SIM.foamIdx].texture;
   oceanU.uRip.value = rippleTexture();
   oceanU.uRipCenter.value.copy(ripCenter);

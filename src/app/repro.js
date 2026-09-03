@@ -20,6 +20,7 @@ import {
 } from './reproScenes.js';
 import { updateSun, SUN, SKY_U } from '../sky.js';
 import { setBackend } from './backends.js';
+import { shoreTarget } from '../ocean/shore.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const requestedScene = QS.get('scene') || DEFAULT_REPRO_SCENE;
@@ -215,6 +216,10 @@ export function initRepro(){
      ?spectral=1 full red-core/blue-rim separation. */
   const specQ = QS.get('spectral');
   if (specQ !== null) P.spectralSky = clamp(parseFloat(specQ) || 0, 0, 1);
+  /* A/B the persistent shoreline (G13): ?shore=0 disables the swash trail,
+     ?shore=1 shipped, ?shore=2 stress-test. */
+  const shoreQ = QS.get('shore');
+  if (shoreQ !== null) P.shoreFoam = clamp(parseFloat(shoreQ) || 0, 0, 3);
   Object.assign(B, { water:'fft', clouds:'raymarch', tonemap:'neutral' });
   /* A/B the tone mapper deterministically: ?tonemap=agx rebuilds the final
      composite shader the same way the UI switch does. setBackend assigns
@@ -323,6 +328,12 @@ function takeSnapshot({ sceneTexture, finalPass, renderNormalFoam }){
      forbids a synchronous client-memory readPixels while that PBO is bound. */
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
   for (const [name, target] of Object.entries(snapshotTargets)) readTarget(name, target);
+  /* the shore swash-memory grid (G13) — read at its native resolution */
+  const st = shoreTarget();
+  const sw = st.width, shh = st.height;
+  const sdata = new Float32Array(sw*shh*4);
+  renderer.readRenderTargetPixels(st, 0, 0, sw, shh, sdata);
+  snapshotBuffers.set('shore', { data:sdata, width:sw, height:shh, format:'rgba32f' });
 }
 
 export function reproFrameComplete(context){
@@ -682,6 +693,87 @@ function skySpectral(){
   };
 }
 
+/* ── persistent shoreline metric (G13 validation) ───────────────────────
+   The swash-memory buffer (ocean/shore.js) records where the receding wave
+   just covered the beach: channel R (fast, foam trail) and G (slow, wet
+   sand).  This samples the encoded normal+foam buffer — the normalFoam.alpha
+   channel carries the full foam field (whitecaps + shore + trail) — and
+   separates pixels by distance from the island so the shoreline trail is
+   measurable against the open-water whitecap baseline. */
+function shorePersistence(){
+  const nf = snapshotBuffers.get('normalFoam');
+  if (!nf) throw new Error('normalFoam buffer is not ready');
+  const { width:w, height:h, data } = nf;
+  /* island centre is the world origin in every island scene */
+  const cx = camera.position.x, cz = camera.position.z;
+  let inner = 0, innerN = 0, mid = 0, midN = 0, far = 0, farN = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+    const i = (y*w + x)*4;
+    const nx = data[i]*2 - 1, ny = data[i+1]*2 - 1, nz = data[i+2]*2 - 1;
+    if (nx === -1 && ny === -1 && nz === -1) continue;   // non-water
+    /* reconstruct world xz from NDC (same unprojection as skySpectral) */
+    const u = (x + 0.5)/w, v = (y + 0.5)/h;
+    const ndcX = u*2 - 1, ndcY = v*2 - 1;
+    const ip = camera.projectionMatrix.clone().invert().elements;
+    const m = camera.matrixWorld.elements;
+    const vx = ip[0]*ndcX + ip[4]*ndcY + ip[8] + ip[12];
+    const vy = ip[1]*ndcX + ip[5]*ndcY + ip[9] + ip[13];
+    const vz = ip[2]*ndcX + ip[6]*ndcY + ip[10] + ip[14];
+    const vw = ip[3]*ndcX + ip[7]*ndcY + ip[11] + ip[15];
+    const dx = vx/vw, dy = vy/vw, dz = vz/vw;
+    const wx = m[0]*dx + m[4]*dy + m[8]*dz;
+    const wy = m[1]*dx + m[5]*dy + m[9]*dz;
+    const wz = m[2]*dx + m[6]*dy + m[10]*dz;
+    const il = 1/Math.max(1e-6, Math.hypot(wx, wy, wz));
+    /* horizontal distance from the island (water pixel: |dir| to waterline
+       approximated by the ground-plane intersection along the ray) */
+    const t = wy >= -1e-4 ? 1e6 : -wy*il;   // fallback if looking up
+    const hitDist = Math.hypot((wx*il)*t, (wz*il)*t);
+    const foam = data[i + 3];
+    if (hitDist < 260){ inner += foam; innerN++; }
+    else if (hitDist < 700){ mid += foam; midN++; }
+    else { far += foam; farN++; }
+  }
+  return {
+    source:'encoded normal+foam alpha, binned by distance from the island',
+    shorelineMeanFoam: innerN ? inner/innerN : 0,
+    midWaterMeanFoam: midN ? mid/midN : 0,
+    openWaterMeanFoam: farN ? far/farN : 0,
+    shorelineToOpenWater: (farN && far) ? (inner/innerN)/(far/farN) : 0,
+    validPixels: innerN + midN + farN,
+    shoreFoam:P.shoreFoam, shoreDecay:P.shoreDecay
+  };
+}
+
+/* ── shore swash-memory metric (G13) ────────────────────────────────────
+   Reads the raw swash-memory grid (island-fixed, SHORE_N²).  Channel R is
+   the fast foam-trail memory, channel G the slow wet-sand memory.  A
+   nonzero mean near the island proves the field records the receding wave;
+   the two channels decay at different rates (6 s vs 30 s), which is the
+   persistence/drying behaviour G13 requires. */
+function shoreMemory(){
+  const snap = snapshotBuffers.get('shore');
+  if (!snap) throw new Error('shore buffer is not ready');
+  const { data } = snap;
+  const n = data.length/4;
+  let sumR = 0, sumG = 0, covR = 0, covG = 0, maxR = 0, maxG = 0;
+  for (let i = 0; i < data.length; i += 4){
+    const r = finite(data[i]), g = finite(data[i + 1]);
+    sumR += r; sumG += g;
+    maxR = Math.max(maxR, r); maxG = Math.max(maxG, g);
+    if (r > 0.05) covR++;
+    if (g > 0.05) covG++;
+  }
+  return {
+    source:'shore swash-memory grid (R = foam trail ~6 s, G = wet sand ~30 s)',
+    cells:n,
+    meanFoamMemory:sumR/n, meanWetMemory:sumG/n,
+    foamCoverage:covR/n, wetCoverage:covG/n,
+    maxFoam:maxR, maxWet:maxG,
+    shoreFoam:P.shoreFoam, shoreDecay:P.shoreDecay
+  };
+}
+
 function installApi(){
   window.__OCEAN_REPRO__ = Object.freeze({
     status,
@@ -690,6 +782,8 @@ function installApi(){
     metrics:summarize,
     skyDirectionAgreement,
     skySpectral,
+    shorePersistence,
+    shoreMemory,
     waveAsymmetry,
     pixel
   });

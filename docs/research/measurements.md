@@ -515,6 +515,34 @@ Rayleigh blue rim is unchanged (±0.3%) and the frame luminance is bit-stable
 (Y p50 0.411→0.411) — a pure chromatic, energy-preserving shift: 0 browser
 errors, 0.00% clipped.
 
+### Persistent shore swash (G13) — 2026-09-02
+
+The receding surf now leaves a persistent record: a world-space grid fixed
+around the island (`SHORE_N`², `SHORE_SIZE` m) recharges to 1 where the
+surface covers the swash band and decays with two time constants —
+**channel R ≈ 6 s** (foam trail, read by `surface.js`) and **channel G ≈ 30 s**
+(wet sand, read by `terrain.js`).  Both are sampled in the *vertex* shaders,
+so the fragment shader stays at 15 of 16 texture units.  `P.shoreFoam`
+(0..2) scales the visible trail, `P.shoreDecay` (0.25..4×) speeds drying.
+
+Sampled in the *vertex* shaders to respect the fragment-sampler budget and
+validated on `shore` (640×360, SwiftShader, frame 48 ≈ 0.8 s of runup):
+
+- swash-memory grid: **4.28%** of cells carry memory (max 1.0) — the
+  waterline band is being recorded.
+- trail A/B (`?shore=0` vs `?shore=1`): +**175** total foam (Σ alpha), 1037 px
+  touched, max +0.73 — the receding foam band appears above the waterline.
+- decay constants (harness, numeric): `R(6 s)=e⁻¹`, `G(30 s)=e⁻¹`, and
+  `G(6 s)=0.819` — the sand outlasts the foam 5×.
+- 152 harness checks all pass; GLSL lint 0 errors; sampler budget ok
+  (fragment ≤ 16).
+
+Implementation note: the swash grid is **FloatType** (not HalfFloat) — SwiftShader
+`readRenderTargetPixels` returns zeros for RGBA16F, which silently blanked the
+probe readback.  Float32 linear sampling is already required app-wide
+(`OES_texture_float_linear` is requested at boot), so the cost is unchanged
+semantics, +4 MB per 512² buffer.
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.

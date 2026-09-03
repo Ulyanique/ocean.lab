@@ -5,7 +5,7 @@
    Wave-derived caustics and aerial fog in the material.
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { TERRAIN_SIZE, TERRAIN_RES, CASC_L, ISL } from './config.js';
+import { TERRAIN_SIZE, TERRAIN_RES, CASC_L, SHORE_SIZE, ISL } from './config.js';
 import { step } from './gfx.js';
 import { SKY_U, SUN, mix2 } from './sky.js';
 import { GL_HEAD, GL_SKY, GL_NOISE } from './shaders/chunks.js';
@@ -236,6 +236,10 @@ export const terrainMat = new THREE.RawShaderMaterial({
     uDeriv1:{ value: null }, uDeriv2:{ value: null },
     uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] },
     uCaustics:{ value: 1.0 }, uTime:{ value: 0 },
+    /* persistent shore swash memory (G13) — wet sand that dries over time.
+       Sampled in the VERTEX shader (terrain fragment keeps 9 of 16 units). */
+    uShore:{ value: null },
+    uShoreSize:{ value: SHORE_SIZE },
     /* IBL (app/ibl.js): normal-dependent sky irradiance + env reflection */
     uIrrad:{ value: irradRT.texture }, uIrradSpec:{ value: specRT.texture },
     uIrradK:{ value: IBL_GAIN }
@@ -243,14 +247,19 @@ export const terrainMat = new THREE.RawShaderMaterial({
   vertexShader: `${GL_HEAD}
 in vec3 position; in vec3 normal;
 uniform mat4 modelViewMatrix, projectionMatrix, modelMatrix;
-out vec3 vW; out vec3 vN;
+uniform sampler2D uShore;           // island-fixed swash memory (G13)
+uniform float uShoreSize;
+out vec3 vW; out vec3 vN; out float vShoreWet;
 void main(){
   vW = (modelMatrix*vec4(position,1.0)).xyz;
   vN = normalize(mat3(modelMatrix)*normal);
+  /* slow channel (G) = recently covered → wet sand, drying over ~30 s */
+  vec2 suv = vW.xz/uShoreSize + 0.5;
+  vShoreWet = textureLod(uShore, suv, 0.0).g;
   gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);
 }`,
   fragmentShader: `${GL_HEAD}${GL_SKY}${GL_NOISE}
-in vec3 vW; in vec3 vN;
+in vec3 vW; in vec3 vN; in float vShoreWet;
 uniform vec3  uCamPos, uSunColor, uIrradK;
 uniform sampler2D uDeriv1, uDeriv2;
 uniform samplerCube uIrrad, uIrradSpec;
@@ -294,7 +303,9 @@ void main(){
   N = normalize(N + vec3(dn, 0.0, -dn)*0.28);
 
   float slope = 1.0 - sat(N.y);
-  float wet   = 1.0 - smoothstep(-0.4, 2.2, vW.y);
+  /* static waterline wetness + the persistent swash memory (G13): the sand
+     stays dark where the receding wave just covered it, then dries. */
+  float wet   = max(1.0 - smoothstep(-0.4, 2.2, vW.y), vShoreWet);
 
   vec3 sand    = vec3(0.78, 0.70, 0.55)*(0.85 + 0.30*fbm(vW.xz*0.11, 4));
   vec3 wetSand = vec3(0.40, 0.35, 0.28);
@@ -320,7 +331,9 @@ void main(){
   if (vW.y > -0.15 && vW.y < 0.95 && N.y > 0.93){
     float band = smoothstep(0.95, 0.45, vW.y)*smoothstep(-0.15, 0.05, vW.y);
     float cycle = 0.5 + 0.5*sin(uTime*0.62 + fbm(vW.xz*0.05, 2)*4.0);
-    float film = band*smoothstep(0.93, 0.985, N.y)*cycle;
+    /* the glassy swash film only lives on recently-wet sand (G13): it is
+       strongest right after the wave recedes and dries out with the buffer */
+    float film = band*smoothstep(0.93, 0.985, N.y)*cycle*(0.30 + 0.70*vShoreWet);
     if (film > 0.01){
       vec3 V2 = normalize(uCamPos - vW);
       vec3 R2 = reflect(-V2, N);
