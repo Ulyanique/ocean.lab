@@ -242,7 +242,16 @@ uniform float uUWAbsorb;       // mean water absorption for depth grading
 uniform float uSnow;           // marine-snow particle density
 uniform float uWet;            // wet-lens factor: droplets after surfacing
 uniform vec3 uUWColor;
+uniform mat4 uProjInv, uViewInv;   // world-ray reconstruction (underwater grading)
 layout(location=0) out vec4 oC;
+
+/* World-space view ray through this pixel (matches fogPass.worldRay). */
+vec3 worldRayDir(vec2 uv){
+  vec4 ndc = vec4(uv*2.0 - 1.0, 1.0, 1.0);
+  vec4 v = uProjInv*ndc;
+  v.xyz /= v.w;
+  return normalize((uViewInv*vec4(v.xyz, 0.0)).xyz);
+}
 
 /* ── wet lens: refracting droplets sliding down after surfacing ──────
    Two hash-cell layers; each cell may hold one droplet that refracts
@@ -287,8 +296,13 @@ void main(){
     float d = linearZ(texture(uDepth, vUv).r);
     float f = 1.0 - exp(-d*uUWDensity);
     /* depth-graded water colour: looking down is darker and bluer than
-       looking up toward the bright surface (light comes from above) */
-    float up = vUv.y;                                  // cheap vertical proxy
+       looking up toward the bright surface (light comes from above).
+       Grade by the WORLD-space view ray's vertical component, not by the
+       screen Y: pitching the camera down while diving must darken toward
+       the nadir, and looking up at the Snell window must brighten —
+       the old vUv.y proxy locked the gradient to the display and broke
+       as soon as the camera rolled or pitched. */
+    float up = sat(worldRayDir(vUv).y);
     vec3 fog = uUWColor*(0.45 + 1.05*up);
     fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.55);   // deeper = darker overall
     col = mix(col, fog, sat(f));
@@ -344,6 +358,7 @@ export const finalPass = makePass(finalPassFS(B.tonemap), {
   uGrain:{ value: 1 }, uRaysOn:{ value: 0 }, uFogOn:{ value: 0 }, uNightVision:{ value: 0 },
   uCamDepth:{ value: 0 }, uUWAbsorb:{ value: 0.15 }, uSnow:{ value: 0.6 }, uWet:{ value: 0 },
   uUWColor:{ value: new THREE.Vector3(0.02, 0.14, 0.18) },
+  uProjInv:{ value: new THREE.Matrix4() }, uViewInv:{ value: new THREE.Matrix4() },
   uNear:{ value: camera.near }, uFar:{ value: camera.far }
 });
 

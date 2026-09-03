@@ -437,6 +437,11 @@ function loop(now){
   finalPass.u.uFog.value   = T.fogRT.texture;
   finalPass.u.uTexel.value.set(1 / T.RW, 1 / T.RH);
   finalPass.u.uNear.value = camera.near; finalPass.u.uFar.value = camera.far;
+  /* world-ray reconstruction for the underwater depth grading: the
+     jittered projection inverse (matches the depth buffer) + the view
+     inverse (camera world matrix) */
+  finalPass.u.uProjInv.value.copy(camera.projectionMatrixInverse);
+  finalPass.u.uViewInv.value.copy(camera.matrixWorld);
   finalPass.to(null);
   gpuPassEnd();
 
