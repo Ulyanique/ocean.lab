@@ -64,6 +64,17 @@ vec3 applyRainbow(vec3 res, vec3 dir){
   bow2.g += exp(-pow((ang - 51.60)/0.65, 2.0));
   bow2.r += exp(-pow((ang - 52.70)/0.65, 2.0));
   res += bow2*lum*gate*0.16;
+
+  /* fogbow (white fog arc): Airy droplet diffraction spreads spectrum into a broad white band at 38°–44° */
+  float fogGate = clamp(uHaze * 1.8, 0.0, 1.0) * sat(uSunTrue.y * 6.0) * (1.0 - uNight);
+  if (fogGate > 0.003){
+    float fogArc = exp(-pow((ang - 41.0)/2.6, 2.0));
+    vec3 fogCol = vec3(0.92, 0.95, 1.00) * fogArc;
+    fogCol.r += exp(-pow((ang - 43.2)/1.2, 2.0)) * 0.22;  // faint reddish outer edge
+    fogCol.b += exp(-pow((ang - 38.5)/1.2, 2.0)) * 0.28;  // faint bluish inner edge
+    res += fogCol * lum * fogGate * 0.20;
+  }
+
   return res;
 }
 float rayleighPhase(float c){ return (3.0/(16.0*PI))*(1.0 + c*c); }
