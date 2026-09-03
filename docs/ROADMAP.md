@@ -300,9 +300,13 @@ pxprobe (R/B-отношение в неба у солнца vs аналитик�
 `src/app/backends.js` (`defineComponent` → `backendRow` в UI, активный id в
 `B`, персистится). По умолчанию — самая достоверная/красивая, альтернативы
 (дешёвые или артистические) доступны из интерфейса и для замеров
-производительности и динамического понижения качества. Уже так: `tonemap`
-(neutral/ACES/AgX), `clouds` (raymarch/аналитика). Кандидаты дальше: `fog`
-(raymarch/аналитический/off), `waves` (FFT/Gerstner), `sky` (Preetham/2-scatter/LUT).
+производительности и динамического понижения качества. Реализованы все
+компоненты из реестра:
+- `tonemap` (`neutral` / `aces` / `agx`)
+- `clouds` (`raymarch`)
+- `water` (`fft` / `gerstner` / `webgpu`)
+- `fog` (`raymarch` / `analytical` / `off`)
+- `sky` (`twoscatter` / `preetham`)
 Ступени качества уже параметризованы (`Q.fogSteps` и пр.) и собраны в
 `QUALITY_PRESETS` («Минимум/Баланс/Максимум»).
 

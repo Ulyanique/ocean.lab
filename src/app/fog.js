@@ -8,11 +8,18 @@
    faintly moonlit at night.  sceneTex is not needed: the pass reads the
    mainRT depth and integrates to the nearest surface.                     */
 import * as THREE from 'three';
-import { P, Q } from '../config.js';
+import { P, Q, B } from '../config.js';
 import { camera } from '../gfx.js';
 import { SUN } from '../sky.js';
 import { fogPass, finalPass } from '../post.js';
 import { T } from './targets.js';
+import { defineComponent } from './backends.js';
+
+defineComponent('fog', {
+  raymarch:   { label: 'Объёмный (raymarch)' },
+  analytical: { label: 'Аналитический (aerial)' },
+  off:        { label: 'Выключен' }
+}, () => {});
 
 const _amb = new THREE.Vector3();
 const _fogSun = new THREE.Vector3();
@@ -26,10 +33,12 @@ export function renderFog(under, simTime){
      (σ ≈ 4e-3) keeps the near water clear while a few-hundred-metre look
      along the bank saturates the horizon band. */
   const sigma0 = P.fog * (0.020 + 0.055*tw*tw*(3.0 - 2.0*tw));
-  const want = !under && sigma0 > 2e-4;
+  const mode = B.fog || 'raymarch';
+  const want = !under && sigma0 > 2e-4 && mode !== 'off';
   finalPass.u.uFogOn.value = want ? 1.0 : 0.0;
   if (!want) return false;
 
+  fogPass.u.uMode.value = (mode === 'analytical') ? 1.0 : 0.0;
   fogPass.u.uDepth.value = T.mainRT.depthTexture;
   fogPass.u.uTexel.value.set(1/T.fogRT.width, 1/T.fogRT.height);
   fogPass.u.uCamPos.value.copy(camera.position);

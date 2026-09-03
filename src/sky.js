@@ -2,10 +2,16 @@
    SUN / SKY — Preetham analytic model, CPU-side derived uniforms + dome
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { P, F, ASTRO, SUN_POWER_REF, CLOUD_SLAB, REPRO_MODE } from './config.js';
+import { P, F, ASTRO, SUN_POWER_REF, CLOUD_SLAB, REPRO_MODE, B } from './config.js';
 import { astroNow, starMatrix, planetPositions, astroDate } from './astro.js';
 import { buildStarLUT } from './stars.js';
 import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
+import { defineComponent } from './app/backends.js';
+
+defineComponent('sky', {
+  twoscatter: { label: '2-Scatter + Спектр (G6)' },
+  preetham:   { label: 'Preetham (1-scatter)' }
+}, () => {});
 
 export const SUN = {
   dir:   new THREE.Vector3(0, 1, 0),
@@ -208,12 +214,13 @@ const _sm = new Float64Array(9);
 let _planetTimer = 0, _reproPlanetsReady = false;
 export function refreshSkyUniforms(skySimple, cloudCover, t){
   updateSun();
+  const isPreetham = B.sky === 'preetham';
   SKY_U.uSunE.value = SUN.E;
   SKY_U.uE0.value = SUN.E0;
   SKY_U.uTwilightE.value = SUN.twilightE;
   SKY_U.uTwilightColor.value.copy(SUN.twilightColor);
   SKY_U.uMieG.value = P.mieG;
-  SKY_U.uSpectral.value = P.spectralSky;
+  SKY_U.uSpectral.value = isPreetham ? 0.0 : P.spectralSky;
   SKY_U.uSkyGain.value = P.skyGain;
   /* Marine haze (sea-salt aerosol + humidity, m^-1): the clear-day base is
      ~9e-5 (~25-40 km visibility, the characteristic hazy marine horizon);
@@ -229,7 +236,9 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
      colour is the chromaticity of the extincted solar spectrum — white at
      noon, orange-red at sunset.  Max-channel normalised so the peak channel
      is 1 and energy is carried by uMultiScatter. */
-  {
+  if (isPreetham){
+    SKY_U.uMultiScatter.value = 0.0;
+  } else {
     SKY_U.uMultiScatter.value = 0.13 + 0.09*(1.0 - Math.min(1, Math.abs(P.sunElev)/14.0));
     const m = Math.max(SUN.solarColor.x, SUN.solarColor.y, SUN.solarColor.z, 1e-4);
     SKY_U.uMSColor.value.set(SUN.solarColor.x/m, SUN.solarColor.y/m, SUN.solarColor.z/m);

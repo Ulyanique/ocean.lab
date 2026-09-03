@@ -543,6 +543,17 @@ probe readback.  Float32 linear sampling is already required app-wide
 (`OES_texture_float_linear` is requested at boot), so the cost is unchanged
 semantics, +4 MB per 512² buffer.
 
+### Multi-realization Component Registry (`backends.js`) — 2026-09-03
+
+All planned visual components are unified under `defineComponent`:
+- `water`: `fft` (WebGL2), `gerstner` (analytical), `webgpu` (compute)
+- `clouds`: `raymarch` (3D volume)
+- `tonemap`: `neutral`, `aces`, `agx`
+- `fog`: `raymarch` (half-res 3D volume), `analytical` ($O(1)$ closed-form height-integrated Beer-Lambert), `off`
+- `sky`: `twoscatter` (2-scatter + Ångström spectral Mie aureole, G6), `preetham` (1-scatter)
+
+Validated: 159 harness checks pass across all component switches; zero runtime errors.
+
 ## Targets for later phases
 
 - Final daylight clipping: <0.5% excluding the geometric solar disc.

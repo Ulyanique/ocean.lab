@@ -132,7 +132,7 @@ uniform sampler2D uDepth;
 uniform vec2  uTexel;
 uniform vec3  uCamPos, uSunDir, uSunColor, uAmbient;
 uniform mat4  uProjInv, uViewInv;
-uniform float uDensity, uFalloff, uMaxDist, uG, uTime, uSteps, uSunShadow;
+uniform float uDensity, uFalloff, uMaxDist, uG, uTime, uSteps, uSunShadow, uMode;
 uniform vec2  uWind;              // horizontal drift of the fog banks
 layout(location=0) out vec4 oC;
 
@@ -156,6 +156,25 @@ void main(){
   vec3 rd = worldRay(vUv);
   float sceneD = linearZ(texture(uDepth, vUv).r);
   float end = min(sceneD, uMaxDist);
+
+  if (uMode > 0.5){
+    /* O(1) closed-form analytical height-integrated Beer-Lambert fog (no raymarch) */
+    float y0 = max(uCamPos.y, 0.0);
+    float H = max(uFalloff, 0.1);
+    float k = rd.y / H;
+    float h0 = exp(-y0 / H);
+    float tau = abs(k) > 1e-5 ? (uDensity * h0 / k) * (1.0 - exp(-k * end)) : uDensity * h0 * end;
+    tau = max(tau, 0.0);
+    float T = exp(-tau);
+    float mu = dot(rd, uSunDir);
+    float hg = (1.0 - uG*uG)/pow(1.0 + uG*uG - 2.0*uG*mu, 1.5);
+    float phase = 0.35 + 0.65*hg;
+    vec3 L = uSunColor * phase + uAmbient;
+    vec3 acc = (1.0 - T) * L;
+    oC = vec4(acc, T);
+    return;
+  }
+
   /* Aperiodic hash jitter breaks marching banding.  The old interleaved
      gradient noise is periodic in x (~15 px) and, at high fog density,
      that lattice surfaced as a visible grid over the whole frame; a 3D
@@ -201,7 +220,7 @@ void main(){
       uProjInv:{ value: new THREE.Matrix4() }, uViewInv:{ value: new THREE.Matrix4() },
       uDensity:{ value: 0.0 }, uFalloff:{ value: 6.0 }, uMaxDist:{ value: 1200.0 },
       uG:{ value: 0.4 }, uTime:{ value: 0.0 }, uSteps:{ value: 32.0 },
-      uSunShadow:{ value: 10.0 }, uWind:{ value: new THREE.Vector2() },
+      uSunShadow:{ value: 10.0 }, uWind:{ value: new THREE.Vector2() }, uMode:{ value: 0.0 },
       uNear:{ value: camera.near }, uFar:{ value: camera.far } });
 
 /* tonemapping backends: shaders/tonemap.js (registry component "tonemap").

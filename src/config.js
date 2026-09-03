@@ -67,7 +67,9 @@ export const B = {
      of driving most of the frame to ACES white. */
   tonemap: 'neutral', // neutral | aces | agx | reinhard (post/tonemap)
   clouds:  'raymarch',// physical volumetric layer in every quality mode
-  // planned: water: 'fft', sky: 'preetham', terrain: 'procedural', foam: 'jacobian'
+  water:   'fft',     // fft | gerstner | webgpu
+  fog:     'raymarch',// raymarch | analytical | off
+  sky:     'twoscatter'// twoscatter | preetham
 };
 
 /* Geometry of the volumetric atmosphere, metres.  Only the vertical

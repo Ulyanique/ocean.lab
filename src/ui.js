@@ -267,6 +267,7 @@ export function buildUI(hooks){
     slider(b, P, 'mie', 'Ми', 0, 0.05, 0.0005, '', { dig: 4 });
     slider(b, P, 'mieG', 'Ми G', 0, 0.99, 0.005, '', { dig: 3 });
     slider(b, P, 'spectralSky', 'Спектр неба', 0, 1, 0.01, '');
+    backendRow(b, 'sky', 'Небо (реализация)');
     slider(b, P, 'sunPower', 'Яркость солнца', 0, 8, 0.05, '');
     slider(b, P, 'skyGain', 'Яркость неба', 0.1, 3, 0.01, '');
     slider(b, P, 'cloudCover', 'Облачность', 0, 1, 0.01, '');
@@ -281,6 +282,7 @@ export function buildUI(hooks){
     slider(b, P, 'fog', 'Низкий туман', 0, 2, 0.01, '×');
     slider(b, P, 'fogFalloff', 'Высота тумана', 2, 20, 0.1, ' м', { dig: 1 });
     slider(b, P, 'haze', 'Дымка', 0, 4, 0.01, '×');
+    backendRow(b, 'fog', 'Туман (реализация)');
     slider(b, Q, 'fogSteps', 'Шаги тумана', 16, 96, 4, '', { dig: 0 });
     const n = document.createElement('div'); n.className = 'note';
     n.textContent = 'туман — низкая банка у воды; дымка — морская аэрозоль до горизонта';

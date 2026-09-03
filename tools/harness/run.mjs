@@ -147,6 +147,27 @@ check('auto quality cannot replace volumetric clouds at its scale floor',
       BACKENDS.clouds === 'raymarch' && cloudsActive());
 Q.auto = savedAuto; Q.scale = savedScale;
 
+check('fog backend registry provides raymarch, analytical, off',
+      JSON.stringify(listBackends('fog').map(x => x[0])) === JSON.stringify(['raymarch', 'analytical', 'off']));
+check('sky backend registry provides twoscatter, preetham',
+      JSON.stringify(listBackends('sky').map(x => x[0])) === JSON.stringify(['twoscatter', 'preetham']));
+setBackend('fog', 'analytical'); clearFrameErrors(); frames(3);
+check('analytical fog backend frames clean', frameErrors.length === 0,
+      frameErrors[0] && String(frameErrors[0].message));
+setBackend('fog', 'off'); clearFrameErrors(); frames(3);
+check('disabled fog backend frames clean', frameErrors.length === 0,
+      frameErrors[0] && String(frameErrors[0].message));
+setBackend('fog', 'raymarch'); clearFrameErrors(); frames(3);
+check('restored raymarch fog backend frames clean', frameErrors.length === 0,
+      frameErrors[0] && String(frameErrors[0].message));
+
+setBackend('sky', 'preetham'); clearFrameErrors(); frames(3);
+check('preetham sky backend frames clean', frameErrors.length === 0,
+      frameErrors[0] && String(frameErrors[0].message));
+setBackend('sky', 'twoscatter'); clearFrameErrors(); frames(3);
+check('restored twoscatter sky backend frames clean', frameErrors.length === 0,
+      frameErrors[0] && String(frameErrors[0].message));
+
 console.log('── D: every quality mode keeps volumetric clouds');
 clearFrameErrors();
 const resBefore = gl.drawsOf('tCurrent').length;

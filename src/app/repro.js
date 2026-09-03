@@ -220,7 +220,9 @@ export function initRepro(){
      ?shore=1 shipped, ?shore=2 stress-test. */
   const shoreQ = QS.get('shore');
   if (shoreQ !== null) P.shoreFoam = clamp(parseFloat(shoreQ) || 0, 0, 3);
-  Object.assign(B, { water:'fft', clouds:'raymarch', tonemap:'neutral' });
+  Object.assign(B, { water:'fft', clouds:'raymarch', tonemap:'neutral', fog:'raymarch', sky:'twoscatter' });
+  if (QS.get('fogBackend')) setBackend('fog', QS.get('fogBackend'));
+  if (QS.get('skyBackend')) setBackend('sky', QS.get('skyBackend'));
   /* A/B the tone mapper deterministically: ?tonemap=agx rebuilds the final
      composite shader the same way the UI switch does. setBackend assigns
      B.tonemap itself (its no-op guard compares B[comp] === id), so do not
