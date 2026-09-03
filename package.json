@@ -13,6 +13,7 @@
     "harness": "node tools/harness/run.mjs",
     "pxprobe": "node tools/pxprobe.mjs",
     "reference": "node tools/pxprobe.mjs --all --out tools/probe-out/reference",
+    "golden": "node tools/golden-check.mjs",
     "imgdiff": "node tools/imgdiff.mjs",
     "smoke": "playwright test",
     "dev": "vite",

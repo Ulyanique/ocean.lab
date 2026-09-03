@@ -123,10 +123,13 @@ try{
     if(args.spectral !== undefined) url.searchParams.set('spectral',String(args.spectral));
     if(args.shore !== undefined) url.searchParams.set('shore',String(args.shore));
     console.log(`── ${id}: ${REPRO_SCENES[id].label}`);
-    await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:90_000});
+    await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:120_000});
+    /* SwiftShader warms up the FFT + shaders on the CPU: heavy scenes
+       (island + boat + caustics) can take >3 s/frame, so 48 warm-up frames
+       occasionally overshoot the old 180 s budget under load. */ 
     await page.waitForFunction(()=>{
       const s=window.__OCEAN_REPRO__?.status();return !!(s&&(s.ready||s.error));
-    },null,{timeout:180_000});
+    },null,{timeout:300_000});
     let status=await page.evaluate(()=>window.__OCEAN_REPRO__.status());
     if(status.error)throw new Error(status.error);
     for(let i=0;i<20&&status.gpu?.pending;i++){

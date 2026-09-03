@@ -1,0 +1,63 @@
+# ──────────────────────────────────────────────────────────────────────
+# GitHub Actions CI.  Copy this file to `.github/workflows/ci.yml` to
+# enable it.  (The sandbox's GitHub credential lacks the `workflows`
+# permission, so the file is committed here as an example instead of
+# being pushed directly into `.github/workflows/`.)
+# ──────────────────────────────────────────────────────────────────────
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      golden_scenes:
+        description: 'Comma-separated golden scenes to diff (default: the four-pillar subset)'
+        required: false
+        default: 'daylight,overcast,shore,underwater'
+
+jobs:
+  test:
+    name: Test + build + browser smoke + golden diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The sandbox cannot download browsers; GitHub runners can. The smoke
+      # test and pxprobe run on the default Playwright Chromium with
+      # SwiftShader software WebGL (see playwright.config.mjs).
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Unit / shader / harness checks
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Browser smoke (boot, frames, no shader errors)
+        run: npm run smoke
+
+      # Phase 0 obligatory browser diff: re-capture the deterministic reference
+      # frames and fail if any drifts past the perceptual thresholds in
+      # tools/golden/manifest.json. Defaults to the four-pillar subset; pass
+      # a comma list (or `all`) via the workflow_dispatch input to widen it.
+      - name: Golden-frame regression gate
+        env:
+          GOLDEN_SCENES: ${{ inputs.golden_scenes || 'daylight,overcast,shore,underwater' }}
+        run: |
+          if [ "$GOLDEN_SCENES" = "all" ]; then
+            npm run golden
+          else
+            npm run golden -- --scenes "$GOLDEN_SCENES"
+          fi
