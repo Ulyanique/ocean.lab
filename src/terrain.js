@@ -248,15 +248,23 @@ export const terrainMat = new THREE.RawShaderMaterial({
 in vec3 position; in vec3 normal;
 uniform mat4 modelViewMatrix, projectionMatrix, modelMatrix;
 uniform sampler2D uShore;           // island-fixed swash memory (G13)
-uniform float uShoreSize;
+uniform float uShoreSize, uTime;
 out vec3 vW; out vec3 vN; out float vShoreWet;
 void main(){
-  vW = (modelMatrix*vec4(position,1.0)).xyz;
+  vec3 wpos = (modelMatrix*vec4(position,1.0)).xyz;
+  /* Wind-driven foliage sway: island jungle canopy sways subtly with wind dynamics */
+  if (wpos.y > 2.0 && normal.y > 0.25){
+    float hFac = clamp((wpos.y - 2.0) * 0.06, 0.0, 1.0);
+    float sway = sin(uTime*2.2 + wpos.x*0.12 + wpos.z*0.18)*0.20 + cos(uTime*1.6 + wpos.z*0.22)*0.14;
+    wpos.x += sway * hFac;
+    wpos.z += sway * 0.75 * hFac;
+  }
+  vW = wpos;
   vN = normalize(mat3(modelMatrix)*normal);
   /* slow channel (G) = recently covered → wet sand, drying over ~30 s */
   vec2 suv = vW.xz/uShoreSize + 0.5;
   vShoreWet = textureLod(uShore, suv, 0.0).g;
-  gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);
+  gl_Position = projectionMatrix*viewMatrix*vec4(vW,1.0);
 }`,
   fragmentShader: `${GL_HEAD}${GL_SKY}${GL_NOISE}
 in vec3 vW; in vec3 vN; in float vShoreWet;

@@ -293,6 +293,7 @@ function loop(now){
     stepShore(dt * P.timeScale, simTime, waterDispTex(0), waterDispTex(1));
   oceanU.uShore.value = shoreTexture();
   terrainMat.uniforms.uShore.value = shoreTexture();
+  terrainMat.uniforms.uTime.value = simTime;
   for (let c = 0; c < CASC; c++) oceanU['uF' + c].value = foamRT[c][SIM.foamIdx].texture;
   oceanU.uRip.value = rippleTexture();
   oceanU.uRipCenter.value.copy(ripCenter);
