@@ -58,7 +58,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ht = h + h2;
   let kn = k/kl;
   let c0 = cmul(h,  vec2<f32>(kn.y, -kn.x));
-  let c1 = cmul(ht, vec2<f32>(1.0, k.x*k.y/kl));
+  /* Pack2 = Dy + i·dDx/dz: Dy (height) gets the 2nd Stokes harmonic ht, the
+     Jacobian term dDx/dz stays on the LINEAR field h.  cmul(ht, (1, kxz))
+     would leak h2 into the off-diagonal and bias λmin (whitecaps). */
+  let kxz = k.x*k.y/kl;
+  let c1 = vec2<f32>(ht.x - kxz*h.y, ht.y + kxz*h.x);
   let c2 = cmul(ht, vec2<f32>(-k.y, k.x));
   let c3 = cmul(h,  vec2<f32>(k.x*k.x/kl, k.y*k.y/kl));
   out[o+0u]=c0.x; out[o+1u]=c0.y;

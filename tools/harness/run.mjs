@@ -614,10 +614,18 @@ console.log('── Q: second-order Stokes nonlinearity (H2, G12)');
   check('wgsl spec: same h2 harmonic',
         WGSL_SPEC.includes('h2: f32') && WGSL_SPEC.includes('2.0*hh.x*hh.y'));
   /* the harmonic is added to the height (and its derivatives) but NOT to
-     the horizontal displacement that feeds the λmin foam criterion */
+     the horizontal displacement that feeds the λmin foam criterion.
+     Pack2 = Dy + i·dDx/dz must keep dDx/dz on the LINEAR field — the old
+     cmul(ht, (1, kxz)) leaked h2 into the off-diagonal. Assert all four
+     channels, not just Pack1/Pack4 (the earlier guard missed Pack2). */
   check('fft keeps the Jacobian on the linear field (h, not ht)',
         fftSrc.includes('cmul(h,  vec2(kn.y, -kn.x))') &&
-        fftSrc.includes('cmul(h,  vec2(k.x*k.x/kl, k.y*k.y/kl))'));
+        fftSrc.includes('cmul(h,  vec2(k.x*k.x/kl, k.y*k.y/kl))') &&
+        fftSrc.includes('vec2(ht.x - kxz*h.y, ht.y + kxz*h.x)') &&
+        !fftSrc.includes('cmul(ht, vec2(1.0, k.x*k.y/kl))'));
+  check('wgsl spec keeps the Jacobian on the linear field (h, not ht)',
+        WGSL_SPEC.includes('vec2<f32>(ht.x - kxz*h.y, ht.y + kxz*h.x)') &&
+        !WGSL_SPEC.includes('cmul(ht, vec2<f32>(1.0, k.x*k.y/kl))'));
   /* toggling the strength is crash-free on the live pipeline */
   P.h2Strength = 0.0; clearFrameErrors(); frames(5);
   check('h2=0 frames clean (linear ocean)', frameErrors.length === 0,

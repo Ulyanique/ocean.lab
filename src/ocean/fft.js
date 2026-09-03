@@ -41,8 +41,18 @@ void main(){
   }
   vec2  ht = h + h2;                 // height with the 2nd harmonic
   vec2  kn = k/kl;
-  // Pack1 = Dx + i·Dz | Pack2 = Dy + i·dDx/dz | Pack3 = dDy/dx + i·dDy/dz | Pack4 = dDx/dx + i·dDz/dz
-  o0 = vec4( cmul(h,  vec2(kn.y, -kn.x)), cmul(ht, vec2(1.0, k.x*k.y/kl)) );
+  /* Packing rule: two real fields with spectra A and B travel through one
+     complex IFFT as F = A + i·B (real output → A, imaginary output → B), so
+     the two halves must be assembled INDEPENDENTLY.  Pack2 = Dy + i·dDx/dz:
+     Dy is the vertical displacement (the height) and gets the 2nd Stokes
+     harmonic ht, but dDx/dz is a horizontal-displacement Jacobian term and
+     must stay on the LINEAR field h — exactly like the Pack4 diagonals.
+     A single cmul(ht, (1, kxz)) forms ht + i·kxz·ht and silently leaks h2
+     into the off-diagonal of the Jacobian, biasing λmin (the whitecap
+     breaking criterion the Monahan-calibrated foam sim depends on). */
+  float kxz = k.x*k.y/kl;
+  o0 = vec4( cmul(h,  vec2(kn.y, -kn.x)),
+             vec2(ht.x - kxz*h.y, ht.y + kxz*h.x) );   // Dy + i·dDx/dz
   o1 = vec4( cmul(ht, vec2(-k.y, k.x)),   cmul(h,  vec2(k.x*k.x/kl, k.y*k.y/kl)) );
 }`, { uH0:{value:null}, uN:{value:N}, uL:{value:1}, uTime:{value:0}, uDepth:{value:1},
       uH2:{value:1} });
