@@ -6,6 +6,7 @@ import { P, F, Q, C, ISL, ASTRO, B, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from
 import { astroNow } from './astro.js';
 import { markDirty } from './ocean/sim.js';
 import { listBackends, setBackend } from './app/backends.js';
+import { WEATHER_PROFILES, applyWeatherProfile, fetchLiveWeather } from './app/weather.js';
 
 const uiRoot = document.getElementById('ui');
 const REFRESH = [];
@@ -98,6 +99,21 @@ export function buildUI(hooks){
       Object.assign(P, PRESETS[name]);
       markDirty(); refreshUI();
     }));
+  });
+
+  group('Реальная погода Земли', b => {
+    Object.keys(WEATHER_PROFILES).forEach(key => {
+      const prof = WEATHER_PROFILES[key];
+      buttonRow(b, `🌊 ${prof.name}`, () => {
+        applyWeatherProfile(key);
+        if (onTerrainRebuild) onTerrainRebuild();
+        refreshUI();
+      });
+    });
+    buttonRow(b, '📡 Живая метеостанция (Open-Meteo API)', async () => {
+      await fetchLiveWeather();
+      refreshUI();
+    });
   });
 
   group('Качество', b => {
