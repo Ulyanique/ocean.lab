@@ -784,6 +784,36 @@ function shoreMemory(){
   };
 }
 
+/* ── water/sky luminance ratio ──────────────────────────────────────────
+   Physically, open water is darker than the sky it reflects — the reference
+   band is roughly 0.2–0.5 (brighter only with mirror-calm + sun glitter in
+   the field).  A ratio far outside that band is a red flag for a lighting
+   or exposure bug (and for mask-convention bugs in the metrics themselves).
+   MASK CONVENTION (see heightPass): height buffer alpha ≥ 0.5 = WATER
+   (geometry), < 0.5 = SKY.  Reading it backwards swaps the two populations
+   — this metric documents the convention and reports both, so an inverted
+   read is visible as an absurd ratio instead of a silent wrong conclusion. */
+function waterSkyRatio(){
+  const hdr = snapshotBuffers.get('hdr');
+  const hgt = snapshotBuffers.get('height');
+  if (!hdr || !hgt) throw new Error('hdr/height buffers are not ready');
+  const { width:w, height:h } = hdr;
+  const hd = hdr.data, ht = hgt.data;
+  const water = [], sky = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+    const i = (y*w + x)*4;
+    const lum = finite(hd[i]*0.2126 + hd[i+1]*0.7152 + hd[i+2]*0.0722);
+    if (ht[i + 3] >= 0.5) water.push(lum); else sky.push(lum);
+  }
+  const w50 = percentile(water, 0.5), s50 = percentile(sky, 0.5);
+  return {
+    source:'pre-tonemap HDR luminance, water = height.a ≥ 0.5 (see heightPass)',
+    waterLumP50: w50, skyLumP50: s50,
+    waterPixels: water.length, skyPixels: sky.length,
+    waterSkyRatio: s50 > 1e-6 ? w50/s50 : 0
+  };
+}
+
 function installApi(){
   window.__OCEAN_REPRO__ = Object.freeze({
     status,
@@ -795,6 +825,7 @@ function installApi(){
     shorePersistence,
     shoreMemory,
     waveAsymmetry,
+    waterSkyRatio,
     pixel
   });
 }

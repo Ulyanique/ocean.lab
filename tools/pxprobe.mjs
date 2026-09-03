@@ -142,7 +142,8 @@ try{
       skySpectral:await page.evaluate(()=>window.__OCEAN_REPRO__.skySpectral()),
       shorePersistence:await page.evaluate(()=>window.__OCEAN_REPRO__.shorePersistence()),
       shoreMemory:await page.evaluate(()=>window.__OCEAN_REPRO__.shoreMemory()),
-      waveAsymmetry:await page.evaluate(()=>window.__OCEAN_REPRO__.waveAsymmetry())
+      waveAsymmetry:await page.evaluate(()=>window.__OCEAN_REPRO__.waveAsymmetry()),
+      waterSkyRatio:await page.evaluate(()=>window.__OCEAN_REPRO__.waterSkyRatio())
     };
     for(const kind of ['ldr','hdr','depth','height','normalFoam','cloud','fog']){
       metrics.buffers[kind]=await page.evaluate(k=>window.__OCEAN_REPRO__.metrics(k),kind);
@@ -169,6 +170,8 @@ try{
     console.log(`   shore: foam ${sh.shorelineMeanFoam.toFixed(3)} / mid ${sh.midWaterMeanFoam.toFixed(3)} / open ${sh.openWaterMeanFoam.toFixed(3)} (shore/open ${sh.shorelineToOpenWater.toFixed(3)}, ${sh.validPixels} px)`);
     const sm=metrics.shoreMemory;
     console.log(`   swash memory: foam cover ${(sm.foamCoverage*100).toFixed(2)}% (max ${sm.maxFoam.toFixed(3)}), wet cover ${(sm.wetCoverage*100).toFixed(2)}% (max ${sm.maxWet.toFixed(3)})`);
+    const ws=metrics.waterSkyRatio;
+    console.log(`   water/sky luminance: water ${ws.waterLumP50.toFixed(3)} / sky ${ws.skyLumP50.toFixed(3)} = ${ws.waterSkyRatio.toFixed(3)} (${ws.waterPixels} water px, ${ws.skyPixels} sky px)`);
     if(errors.length){failed=true;console.error('   browser errors:',errors.slice(0,5));}
     await page.close();
   }
