@@ -478,7 +478,11 @@ function cpuProfile(){
 }
 function status(){
   return {
-    enabled:REPRO_MODE, ready:captured, error:captureError,
+    /* A lost GPU context can never produce the capture — report it as a
+       normal error so the harness fails fast with the real reason instead
+       of waiting out its timeout. */
+    enabled:REPRO_MODE, ready:captured,
+    error:captureError || (typeof window !== 'undefined' && window.__OCEAN_CONTEXT_LOST__) || '',
     scene:sceneId, label:scene.label, frame, captureFrame, seed,
     fixedDt:REPRO_FIXED_DT, simulationTime:scene.time,
     width:T.RW, height:T.RH,
@@ -741,7 +745,10 @@ function shorePersistence(){
     shorelineMeanFoam: innerN ? inner/innerN : 0,
     midWaterMeanFoam: midN ? mid/midN : 0,
     openWaterMeanFoam: farN ? far/farN : 0,
-    shorelineToOpenWater: (farN && far) ? (inner/innerN)/(far/farN) : 0,
+    /* Guard BOTH bins: the numerator needs innerN too. Views with open
+       water but no shoreline pixels (e.g. the underwater scene) divided
+       0/0 and reported NaN, which propagates into the JSON metrics. */
+    shorelineToOpenWater: (innerN && farN && far) ? (inner/innerN)/(far/farN) : 0,
     validPixels: innerN + midN + farN,
     shoreFoam:P.shoreFoam, shoreDecay:P.shoreDecay
   };

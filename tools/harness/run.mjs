@@ -639,6 +639,16 @@ console.log('── Q: second-order Stokes nonlinearity (H2, G12)');
   check('fft keeps the Jacobian on the linear field (h, not ht)',
         fftSrc.includes('cmul(h,  vec2(kn.y, -kn.x))') &&
         fftSrc.includes('cmul(h,  vec2(k.x*k.x/kl, k.y*k.y/kl))'));
+  /* Pack2 = Dy + i·dDx/dz carries TWO different fields through one complex
+     IFFT: the real half is the height (ht, with the Stokes harmonic), the
+     imaginary half is a Jacobian term and must stay linear (h). A cmul() on
+     ht builds both halves from ht and leaks h2 into dDx/dz, biasing λmin. */
+  check('fft: dDx/dz half of Pack2 stays linear (no h2 leak via cmul(ht))',
+        fftSrc.includes('vec2(ht.x - kxz*h.y, ht.y + kxz*h.x)') &&
+        !/cmul\(ht,\s*vec2\(1\.0/.test(fftSrc));
+  check('wgsl: dDx/dz half of Pack2 stays linear too',
+        WGSL_SPEC.includes('vec2<f32>(ht.x - kxz*h.y, ht.y + kxz*h.x)') &&
+        !/cmul\(ht,\s*vec2<f32>\(1\.0/.test(WGSL_SPEC));
   /* toggling the strength is crash-free on the live pipeline */
   P.h2Strength = 0.0; clearFrameErrors(); frames(5);
   check('h2=0 frames clean (linear ocean)', frameErrors.length === 0,
