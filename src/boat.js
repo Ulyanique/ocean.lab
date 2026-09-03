@@ -134,11 +134,20 @@ void main(){
   vec3 amb = texture(uIrrad, N).rgb * uIrradK;
   vec3 col = alb*(sunL*ndl*0.9 + amb*0.75);
   vec3 H = normalize(uSunDir + V);
-  col += sunL*pow(sat(dot(N,H)), 90.0)*0.4;
-  /* environment reflection: painted fibreglass sheen */
   vec3 R = reflect(-V, N);
-  float fr = 0.02 + 0.98*pow(1.0 - sat(dot(V, N)), 5.0);
-  col += texture(uIrradSpec, R).rgb * fr * 0.18;
+
+  /* dark glazing vs painted gelcoat hull layer */
+  bool isGlass = (vL.y > 1.80 && vL.y < 2.70 && alb.r < 0.10 && alb.g < 0.15 && alb.b < 0.20);
+  if (isGlass){
+    float frG = 0.08 + 0.92*pow(1.0 - sat(dot(V, N)), 5.0);
+    vec3 glassRef = texture(uIrradSpec, R).rgb;
+    col = mix(col, glassRef*1.1, frG*0.82);
+    col += sunL*pow(sat(dot(N, H)), 180.0)*1.4;
+  } else {
+    float fr = 0.04 + 0.96*pow(1.0 - sat(dot(V, N)), 5.0);
+    col += texture(uIrradSpec, R).rgb * fr * 0.35;
+    col += sunL*pow(sat(dot(N, H)), 120.0)*0.6;
+  }
   oC = vec4(min(col, vec3(900.0)), 1.0);
 }`
 });

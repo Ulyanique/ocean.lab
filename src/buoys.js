@@ -70,10 +70,10 @@ void main(){
   vec3 col = alb*(sunL*ndl*0.9 + amb*0.75);
   vec3 H = normalize(uSunDir + V);
   col += sunL*pow(sat(dot(N,H)), 60.0)*0.55;
-  /* environment reflection: glossy plastic shell */
+  /* environment reflection: glossy plastic shell + gelcoat clearcoat */
   vec3 R = reflect(-V, N);
-  float fr = 0.02 + 0.98*pow(1.0 - sat(dot(V, N)), 5.0);
-  col += texture(uIrradSpec, R).rgb * fr * 0.25;
+  float fr = 0.04 + 0.96*pow(1.0 - sat(dot(V, N)), 5.0);
+  col += texture(uIrradSpec, R).rgb * fr * 0.35;
   oC = vec4(min(col, vec3(900.0)), 1.0);
 }`
   });
