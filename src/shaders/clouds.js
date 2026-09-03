@@ -163,6 +163,13 @@ vec4 marchCloud(vec3 ro, vec3 rd, float dither){
       float multiple = ph1*0.55*exp(-tau*0.40)
                      + ph2*0.25*exp(-tau*0.15);
       float pw = 1.0 - 0.6*exp(-d*10.0);                     // Beer–Powder
+      /* Sunset/twilight silver lining & crimson under-lighting: low sun rays
+         illuminate cloud bases from below and create brilliant edge rims */
+      float silverLining = hg(cosT, 0.82)*exp(-tau*0.35)*(1.0 - uOvercast);
+      float sunsetGlow = sat((0.20 - uSunDir.y)*5.0)*(1.0 - smoothstep(0.0, 0.45, yl));
+      vec3 sunsetColor = mix(uSunColor, vec3(0.98, 0.38, 0.22), 0.55);
+      vec3 sunsetRim = sunsetColor * (sunsetGlow * 1.8 * exp(-tau*0.25) * (1.0 - uOvercast));
+
       /* Low cloud bases see warm horizon radiance at sunset; tops see more
          blue zenith skylight. This is ambient fill, not leaked direct sun. */
       vec3 ambTint = mix(uHazeColor, uFogColor, smoothstep(0.12, 0.88, yl));
@@ -173,7 +180,9 @@ vec4 marchCloud(vec3 ro, vec3 rd, float dither){
          diffuse/multiply-scattered skylight can illuminate its interior. */
       vec3 multiTint = mix(uSunColor, uHazeColor, 0.28 + 0.24*sat(tau*0.08));
       vec3 beam = uSunColor*(single*(1.0 - uOvercast))
-                + multiTint*(multiple*(1.0 - 0.55*uOvercast));
+                + multiTint*(multiple*(1.0 - 0.55*uOvercast))
+                + uSunColor*(silverLining*0.45)
+                + sunsetRim;
       vec3 lum = beam*(uSunStrength*pw) + amb;
       float ai = 1.0 - exp(-d*stepLen);
       scat += trans*ai*lum;

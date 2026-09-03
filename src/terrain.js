@@ -307,14 +307,18 @@ void main(){
      stays dark where the receding wave just covered it, then dries. */
   float wet   = max(1.0 - smoothstep(-0.4, 2.2, vW.y), vShoreWet);
 
-  vec3 sand    = vec3(0.78, 0.70, 0.55)*(0.85 + 0.30*fbm(vW.xz*0.11, 4));
-  vec3 wetSand = vec3(0.40, 0.35, 0.28);
-  vec3 rock    = vec3(0.30, 0.29, 0.28)*(0.7 + 0.6*fbm(vW.xz*0.06, 4));
-  vec3 grass   = vec3(0.20, 0.27, 0.14)*(0.7 + 0.6*fbm(vW.xz*0.09, 3));
+  vec3 sand       = vec3(0.78, 0.70, 0.55)*(0.85 + 0.30*fbm(vW.xz*0.11, 4));
+  vec3 wetSand    = vec3(0.40, 0.35, 0.28);
+  vec3 rock       = vec3(0.30, 0.29, 0.28)*(0.7 + 0.6*fbm(vW.xz*0.06, 4));
+  vec3 palmJungle = vec3(0.12, 0.32, 0.08)*(0.75 + 0.50*fbm(vW.xz*0.18, 4));
+  vec3 alpineMoss = vec3(0.24, 0.30, 0.16)*(0.80 + 0.40*fbm(vW.xz*0.08, 3));
+  vec3 grass      = mix(palmJungle, alpineMoss, smoothstep(12.0, 35.0, vW.y));
 
   vec3 alb = mix(sand, wetSand, wet*0.75);
-  alb = mix(alb, rock,  smoothstep(0.22, 0.52, slope));
-  alb = mix(alb, grass, smoothstep(9.0, 17.0, vW.y)*(1.0 - smoothstep(0.30, 0.62, slope)));
+  float rockWeight = smoothstep(0.22, 0.52, slope);
+  float grassWeight = smoothstep(2.5, 14.0, vW.y)*(1.0 - smoothstep(0.30, 0.62, slope));
+  alb = mix(alb, rock, rockWeight);
+  alb = mix(alb, grass, grassWeight);
 
   vec3 sunL   = uSunColor*cloudShadow(vW.xz, uCamPos.xz);
   float ndl   = sat(dot(N, uSunDir));
@@ -322,6 +326,16 @@ void main(){
      normal-dependent, includes the sea bounce for downward normals */
   vec3  amb   = texture(uIrrad, N).rgb * uIrradK;
   vec3  col   = alb*(sunL*ndl + amb);
+
+  /* Subsurface Foliage Scattering: leaves glow translucent emerald green when backlit by the sun */
+  float backLitLeaf = sat(dot(-N, uSunDir));
+  vec3 leafSSS = vec3(0.18, 0.45, 0.06) * backLitLeaf * grassWeight * sunL;
+  col += leafSSS * 0.35;
+
+  /* Volcanic rock specular sheen on steep cliffs */
+  vec3 V = normalize(uCamPos - vW);
+  vec3 H = normalize(uSunDir + V);
+  col += sunL * pow(sat(dot(N, H)), 32.0) * rockWeight * 0.12 * vec3(0.7, 0.72, 0.75);
 
   /* ── swash mirror: the receding wave leaves a millimetre film of water
      on the flat sand just above the waterline that reflects the sky like
