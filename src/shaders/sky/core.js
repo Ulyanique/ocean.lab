@@ -95,10 +95,24 @@ float sunDiscVis(vec3 dir){
      the moon is drawn by nightSky() with maria and phase instead */
   return up*horizon*(1.0 - uNight);
 }
-float sunDiscMask(float ct){
-  float sinR = sqrt(max(1.0 - SUN_COS*SUN_COS, 1e-8));
-  float aa = max(fwidth(ct)*0.7, uPixelAngle*sinR*0.45);
-  return smoothstep(SUN_COS - aa, SUN_COS + aa, ct);
+float sunDiscMask(vec3 dir, float ct){
+  /* Atmospheric flattening near the horizon: vertical atmospheric density
+     gradient refracts lower rays more, squashing the setting solar disc
+     vertically into an oval shape as seen in ocean photographs. */
+  float sy = uSunTrue.y;
+  float flatten = 1.0 + 0.32 * smoothstep(0.08, -0.01, sy);
+  vec3 sunNorm = normalize(uSunTrue);
+  vec3 upRef = abs(sunNorm.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+  vec3 sunU = normalize(cross(sunNorm, upRef));
+  vec3 sunV = cross(sunU, sunNorm);
+  vec3 dRel = dir - sunNorm;
+  float du = dot(dRel, sunU);
+  float dv = dot(dRel, sunV) * flatten;
+  float dist2 = du*du + dv*dv;
+  float sinR2 = max(1.0 - SUN_COS*SUN_COS, 1e-8);
+  float ctFlat = sqrt(max(0.0, 1.0 - dist2));
+  float aa = max(fwidth(ctFlat)*0.7, uPixelAngle*sqrt(sinR2)*0.45);
+  return smoothstep(SUN_COS - aa, SUN_COS + aa, ctFlat);
 }
 /* Solar photosphere limb darkening.  The quadratic coefficients are a
    broad-band camera approximation: the edge is dimmer, but never turns
@@ -111,7 +125,7 @@ float sunLimb(float ct){
   return 1.0 - 0.47*d - 0.23*d*d;
 }
 vec3 solarDisc(vec3 dir, float ct){
-  float mask = sunDiscMask(ct)*sunDiscVis(dir);
+  float mask = sunDiscMask(dir, ct)*sunDiscVis(dir);
   if (mask <= 0.0) return vec3(0.0);                    // skip limb work off-disc
   /* Source radiance has its own HDR budget.  It must not inherit uSunE:
      uSunE is hemispheric irradiance and collapses near the horizon, whereas
