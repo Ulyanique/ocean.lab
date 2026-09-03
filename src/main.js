@@ -183,6 +183,14 @@ function scheduleTerrainRebuild(){
   clearTimeout(terrainTimer);
   terrainTimer = setTimeout(() => { rebuildTerrain(); }, 180);
 }
+/* Resize reallocates scene + main + depth + 5 bloom mips + 2 ray buffers +
+   fog + TAA history — dragging a window edge fired that on EVERY event.
+   Debounce it to the same 180 ms the terrain rebuild uses. */
+let resizeTimer = 0;
+function scheduleResize(){
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(allocTargets, 180);
+}
 /* Reference mode owns all state and deliberately ignores localStorage. */
 const reproEnabled = initRepro();
 const hadSaved = reproEnabled ? false : loadSettings();
@@ -206,8 +214,8 @@ buildUI({
 setOnSwitched(() => { scheduleSave(); refreshUI(); });
 if (hadSaved){ SIM.markDirty(); syncSceneToggles(); scheduleTerrainRebuild(); }
 allocTargets();
-addEventListener('resize', allocTargets);
-if (window.visualViewport) visualViewport.addEventListener('resize', allocTargets);
+addEventListener('resize', scheduleResize);
+if (window.visualViewport) visualViewport.addEventListener('resize', scheduleResize);
 /* WebGPU water backend: bootstrap LAZILY — only if the user actually picked
    'webgpu' (persisted). On the default 'fft' path we must NOT create a real
    WebGPU device + compute pipelines at boot: on some GPU drivers a WebGPU

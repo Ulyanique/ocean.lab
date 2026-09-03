@@ -66,6 +66,12 @@ export function taaResize(){
   first = true;
 }
 
+/* Index of the current TAA jitter sample (0..7). Other temporal passes
+   (e.g. the fog ray-march jitter) decorrelate against the SAME cycle so
+   their noise is averaged by the history instead of standing still — and
+   it stays deterministic, unlike a wall-clock seed. */
+export function taaFrameIndex(){ return frame % 8; }
+
 /* call AFTER updateCamera, BEFORE rendering: captures the unjittered
    view-proj for reprojection, then applies this frame's jitter */
 export function taaJitter(){

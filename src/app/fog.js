@@ -13,6 +13,7 @@ import { camera } from '../gfx.js';
 import { SUN } from '../sky.js';
 import { fogPass, finalPass } from '../post.js';
 import { T } from './targets.js';
+import { taaFrameIndex } from './taa.js';
 
 const _amb = new THREE.Vector3();
 const _fogSun = new THREE.Vector3();
@@ -64,6 +65,8 @@ export function renderFog(under, simTime){
   fogPass.u.uG.value = 0.4;
   fogPass.u.uSunShadow.value = 10.0;
   fogPass.u.uTime.value = simTime;
+  /* decorrelate the march jitter against the TAA cycle (see post.js) */
+  fogPass.u.uJitter.value = taaFrameIndex();
   /* the banks drift downwind, slowly */
   const wa = P.windDir * Math.PI / 180;
   fogPass.u.uWind.value.set(Math.cos(wa)*P.windSpeed*0.15, Math.sin(wa)*P.windSpeed*0.15);

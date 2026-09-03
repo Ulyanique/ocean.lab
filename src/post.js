@@ -132,7 +132,7 @@ uniform sampler2D uDepth;
 uniform vec2  uTexel;
 uniform vec3  uCamPos, uSunDir, uSunColor, uAmbient;
 uniform mat4  uProjInv, uViewInv;
-uniform float uDensity, uFalloff, uMaxDist, uG, uTime, uSteps, uSunShadow;
+uniform float uDensity, uFalloff, uMaxDist, uG, uTime, uSteps, uSunShadow, uJitter;
 uniform vec2  uWind;              // horizontal drift of the fog banks
 layout(location=0) out vec4 oC;
 
@@ -159,8 +159,13 @@ void main(){
   /* Aperiodic hash jitter breaks marching banding.  The old interleaved
      gradient noise is periodic in x (~15 px) and, at high fog density,
      that lattice surfaced as a visible grid over the whole frame; a 3D
-     hash has no such period. */
-  vec3 h3 = vec3(gl_FragCoord.xy, 0.0);
+     hash has no such period.  The third hash component is the TAA jitter
+     index, so the march offset changes every frame instead of being frozen
+     to the pixel — a static jitter turns the step noise into fixed
+     structural noise the history can never average (the fog composites
+     after taaResolve).  Keyed to the TAA cycle (not wall clock) so
+     reference captures stay bit-reproducible. */
+  vec3 h3 = vec3(gl_FragCoord.xy, uJitter);
   h3 = fract(h3*0.1031);
   h3 += dot(h3, h3.zyx + 31.32);
   float jit = fract((h3.x + h3.y)*h3.z);
@@ -200,7 +205,7 @@ void main(){
       uSunColor:{ value: new THREE.Vector3(1,1,1) }, uAmbient:{ value: new THREE.Vector3() },
       uProjInv:{ value: new THREE.Matrix4() }, uViewInv:{ value: new THREE.Matrix4() },
       uDensity:{ value: 0.0 }, uFalloff:{ value: 6.0 }, uMaxDist:{ value: 1200.0 },
-      uG:{ value: 0.4 }, uTime:{ value: 0.0 }, uSteps:{ value: 32.0 },
+      uG:{ value: 0.4 }, uTime:{ value: 0.0 }, uJitter:{ value: 0.0 }, uSteps:{ value: 32.0 },
       uSunShadow:{ value: 10.0 }, uWind:{ value: new THREE.Vector2() },
       uNear:{ value: camera.near }, uFar:{ value: camera.far } });
 

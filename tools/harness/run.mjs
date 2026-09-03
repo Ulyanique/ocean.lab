@@ -187,8 +187,9 @@ const { T } = await import('../../src/app/targets.js');
 const rw0 = T.RW;
 env.win.visualViewport.width = 1280; env.win.visualViewport.height = 720;
 env.win.dispatch('resize');
-check('resize handled without errors', frameErrors.length === 0 && true, frameErrors[0] && String(frameErrors[0].message));
-check('targets realloced', T.RW !== rw0, `RW ${rw0} → ${T.RW}`);
+check('resize debounced (not synchronous realloc)', T.RW === rw0, `RW ${rw0} → ${T.RW}`);
+await new Promise(r => setTimeout(r, 250));   // wait out the 180 ms debounce
+check('targets realloced after debounce', T.RW !== rw0, `RW ${rw0} → ${T.RW}`);
 clearFrameErrors();
 frames(10);
 check('post-resize frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
