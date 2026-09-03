@@ -292,6 +292,9 @@ function loop(now){
   if (F.island && !ctl.paused)
     stepShore(dt * P.timeScale, simTime, waterDispTex(0), waterDispTex(1));
   oceanU.uShore.value = shoreTexture();
+  const wRad = P.windDir * Math.PI / 180;
+  oceanU.uWindSpeed.value = P.windSpeed;
+  oceanU.uWindDir.value.set(Math.cos(wRad), Math.sin(wRad));
   terrainMat.uniforms.uShore.value = shoreTexture();
   terrainMat.uniforms.uTime.value = simTime;
   for (let c = 0; c < CASC; c++) oceanU['uF' + c].value = foamRT[c][SIM.foamIdx].texture;

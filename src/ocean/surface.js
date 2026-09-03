@@ -68,6 +68,7 @@ export const oceanU = mix2(SKY_U, {
   uGlitter:{ value: 1.0 },
   /* sub-grid capillary ripples (see FS micro-ripple block) */
   uWindSpeed:{ value: P.windSpeed },
+  uWindDir:{ value: new THREE.Vector2(1, 0) },
   uMicro:{ value: [ new THREE.Vector4(), new THREE.Vector4(),
                     new THREE.Vector4(), new THREE.Vector4() ] },
   /* interactive ripple field */
@@ -158,6 +159,7 @@ uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
               uSSSStrength,uRefract,uUseRefract,uDispersion,uSSR,uUnderwater,uGlitter,uUseRip,uSurf,
               uShoreFoam,uWindSpeed${REPRO_MODE ? ',uReproOutput' : ''};
+uniform vec2 uWindDir;
 uniform vec4 uMicro[4];    /* (dirx, dirz, k 1/m, slope) — sub-grid capillary ripples */
 uniform int uCasc, uSSRSteps;
 uniform vec2 uResolution;
@@ -256,7 +258,14 @@ void main(){
     foam = texture(uF0, vW.xz/uL0).r*0.7;
     if (uCasc > 1) foam += texture(uF1, vW.xz/uL1).r*n1;
     if (uCasc > 2) foam += texture(uF2, vW.xz/uL2).r*n2*0.85;
+    /* Langmuir Circulation Wind-Blown Foam Streaks: wind sweeps whitecaps into parallel streaks */
+    vec2 wDir = (length(uWindDir) > 0.1) ? normalize(uWindDir) : vec2(1.0, 0.0);
+    vec2 wPerp = vec2(-wDir.y, wDir.x);
+    vec2 langUV = vec2(dot(vW.xz, wDir)*0.35 - uTime*0.12*uWindSpeed, dot(vW.xz, wPerp)*1.85);
+    float langStreak = smoothstep(0.30, 0.85, fbm(langUV, 3));
+    float langFactor = smoothstep(7.0, 18.0, uWindSpeed);
     float fn = fbm(vW.xz*0.85 + vec2(uTime*0.04, -uTime*0.03), 4);
+    fn = mix(fn, mix(fn, langStreak, 0.65), langFactor);
     foam = sat(foam*uFoamAmount*(0.45 + 1.05*fn));
     if (uIsland > 0.5){
       float bed = vBed;
