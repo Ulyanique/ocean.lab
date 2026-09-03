@@ -105,6 +105,7 @@ let failed=false;
 try{
   browser=await launchBrowser();
   for(const id of ids){
+    try{
     const page=await browser.newPage({viewport:{width,height}});
     const errors=[];
     page.on('pageerror',e=>errors.push('pageerror: '+e.message));
@@ -168,6 +169,14 @@ try{
     console.log(`   swash memory: foam cover ${(sm.foamCoverage*100).toFixed(2)}% (max ${sm.maxFoam.toFixed(3)}), wet cover ${(sm.wetCoverage*100).toFixed(2)}% (max ${sm.maxWet.toFixed(3)})`);
     if(errors.length){failed=true;console.error('   browser errors:',errors.slice(0,5));}
     await page.close();
+    }catch(e){
+      /* One scene failing (GPU context loss, timeout, a navigation that kills
+         the execution context) must not abandon the scenes still queued —
+         especially under --all, where a late crash used to discard every
+         capture that had not been written yet. Report and continue. */
+      failed=true;
+      console.error(`   FAILED ${id}: ${e && e.message ? e.message : e}`);
+    }
   }
 }finally{
   if(browser) await browser.close();
