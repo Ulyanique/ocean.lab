@@ -16,8 +16,11 @@ export const T = {
 
 export function allocTargets(){
   const { w, h } = viewSize();
-  T.RW = Math.max(2, Math.round(w * Q.scale));
-  T.RH = Math.max(2, Math.round(h * Q.scale));
+  const rw = Math.max(2, Math.round(w * Q.scale));
+  const rh = Math.max(2, Math.round(h * Q.scale));
+  if (rw === T.RW && rh === T.RH && T.sceneRT) return;
+  T.RW = rw;
+  T.RH = rh;
   [T.sceneRT, T.mainRT].forEach(rt => {
     if (rt){ if (rt.depthTexture) rt.depthTexture.dispose(); rt.dispose(); }
   });

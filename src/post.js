@@ -87,8 +87,9 @@ void main(){
   vec3 c = (tap(vec2(-0.5,-0.5)) + tap(vec2(0.5,-0.5))
           + tap(vec2(-0.5, 0.5)) + tap(vec2(0.5, 0.5)))*0.25;
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
-  /* keep only bright transmission through the surface (Snell window, sun) */
-  vec3 b = c*smoothstep(0.30, 1.5, lum);
+  /* keep only bright transmission through the surface (Snell window, sun);
+     scale threshold with uSunVis so underwater beams stay continuous */
+  vec3 b = c*smoothstep(0.12*min(uSunVis, 1.0) + 0.05, 1.5, lum);
   float dist = length((uSunUV - vUv)*vec2(uAspect, 1.0));
   float fall = exp(-dist*0.8);
   oC = vec4(b*uTint*(fall*uSunVis*uStrength*2.2), 1.0);
@@ -175,11 +176,9 @@ void main(){
     return;
   }
 
-  /* Aperiodic hash jitter breaks marching banding.  The old interleaved
-     gradient noise is periodic in x (~15 px) and, at high fog density,
-     that lattice surfaced as a visible grid over the whole frame; a 3D
-     hash has no such period. */
-  vec3 h3 = vec3(gl_FragCoord.xy, 0.0);
+  /* Aperiodic hash jitter breaks marching banding.  Adding a temporal frame
+     offset allows TAA to smoothly anti-alias raymarch steps across frames. */
+  vec3 h3 = vec3(gl_FragCoord.xy, mod(uTime*60.0, 64.0));
   h3 = fract(h3*0.1031);
   h3 += dot(h3, h3.zyx + 31.32);
   float jit = fract((h3.x + h3.y)*h3.z);

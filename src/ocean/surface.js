@@ -342,15 +342,18 @@ void main(){
     /* path through the crest: grows with crest height and when the sun is
        edge-on (low sun → light crosses the crest at a shallow angle) */
     float path = (0.25 + 1.4*crest)*(1.0 + 0.6*(1.0 - sat(dot(N, uSunDir))));
-    /* Henyey–Greenstein forward lobe replacing the old pow4 */
+    /* Henyey–Greenstein forward-scatter lobe (g=0.45) with physical energy cap,
+       preventing sun-facing crests from exceeding horizon sky radiance */
     float mu = sat(dot(V, -rd));
-    float g  = 0.55;
+    float g  = 0.45;
     float hg = (1.0 - g*g)/pow(1.0 + g*g - 2.0*g*mu, 1.5);
     vec3  T  = exp(-uAbsorb*path);                // spectral transmittance
     /* back-lit gate: only the far (sun-shadowed) side of the crest glows */
     float back  = sat(1.0 - dot(N, uSunDir));
     float sunUp = sat(uSunDir.y*4.0);
+    vec3  maxSSS = sunC*T*1.25;                    // physical energy ceiling
     sssCol = sunC*T*hg*crest*back*sunUp*uSSSStrength;
+    sssCol = min(sssCol, maxSSS);
   }
 
   /* ---- reflection: sky + screen-space ray march ---------------------- */
@@ -401,12 +404,12 @@ void main(){
     }
   }
 
-  /* ---- sun specular (GGX, widened by solar disc) --------------------- */
+  /* ---- sun specular (GGX, widened by solar disc / moon glitter) ------- */
   vec3 spec = vec3(0.0);
   if (uGlitter > 0.001){
-    /* under moonlight widen the lobe and clamp the energy: with a razor
-       roughness single facets flash like sparks and bloom blows them up */
-    float aF = 0.013 + uNight*0.045;
+    /* under moonlight widen the lobe into a full moon glitter path across
+       the sea surface */
+    float aF = 0.013 + uNight*0.080;
     float a  = max(rough, aF) + 0.0047; a *= a;
     vec3  H  = normalize(uSunDir + V);
     float nh = sat(dot(N, H)), nv = max(dot(N, V), 1e-3), nl = sat(dot(N, uSunDir));
@@ -415,7 +418,7 @@ void main(){
     float G  = (nv/(nv*(1.0-kk)+kk))*(nl/(nl*(1.0-kk)+kk));
     float Fs = fresnel(sat(dot(H, V)));
     spec = min(sunC*(D*G*Fs)/(4.0*nv)*uGlitter,
-               vec3(600.0)*mix(1.0, 0.02, uNight));
+               vec3(600.0)*mix(1.0, 0.08, uNight));
   }
 
   /* ---- composite ----------------------------------------------------- */

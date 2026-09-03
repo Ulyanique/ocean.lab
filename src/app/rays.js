@@ -28,7 +28,11 @@ export function renderRays(under, sceneTex){
   _sunView.copy(SUN.dir).transformDirection(camera.matrixWorldInverse);
   const front = _sunView.z < 0.15;                 // sun near/ahead of view
   _sunPt.copy(camera.position).addScaledVector(SUN.dir, 1000).project(camera);
-  if (front) raysPrePass.u.uSunUV.value.set(_sunPt.x * 0.5 + 0.5, _sunPt.y * 0.5 + 0.5);
+  if (front) {
+    const ux = Math.min(0.95, Math.max(0.05, _sunPt.x * 0.5 + 0.5));
+    const uy = Math.min(0.95, Math.max(0.05, _sunPt.y * 0.5 + 0.5));
+    raysPrePass.u.uSunUV.value.set(ux, uy);
+  }
   const vis = front ? Math.min(1, 1.2 - _sunView.z) : Math.max(0, 1 + _sunView.z * 2) * 0.3;
   raysPrePass.u.uSunVis.value = vis * Math.max(0, Math.min(1, SUN.dir.y * 8 + 0.35));
   if (under){

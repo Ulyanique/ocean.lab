@@ -222,7 +222,7 @@ clearShore();
 
 /* ── main loop ───────────────────────────────────────────────────────── */
 let simTime = reproStartTime(), last = performance.now();
-let waterY = 0, under = 0, ready = false, simAccum = 0, probeCounter = 0, wetLens = 0;
+let waterY = 0, under = 0, ready = false, simAccum = 0, probeCounter = 0, wetLens = 0, _prevCamY = 0;
 
 /* surface a per-frame exception in the HUD (throttled) instead of letting it
    silently skip the composite → black canvas with a live UI and no clue. */
@@ -364,7 +364,10 @@ function loop(now){
       waterY = probeHeight(camera.position.x, camera.position.z);
   } else waterY = 0;
   const wasUnder = under;
-  under = camera.position.y < waterY - 0.06 ? 1 : 0;
+  const camVy = (camera.position.y - (_prevCamY ?? camera.position.y)) / Math.max(dt, 0.001);
+  _prevCamY = camera.position.y;
+  const predCamY = camera.position.y + Math.min(0, camVy * 0.06);
+  under = (camera.position.y < waterY - 0.06 || predCamY < waterY - 0.08) ? 1 : 0;
   oceanU.uUnderwater.value = under;
   finalPass.u.uUnder.value = under;
   finalPass.u.uCamDepth.value = under ? Math.max(0, waterY - camera.position.y) : 0;

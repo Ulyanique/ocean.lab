@@ -139,7 +139,9 @@ export function updateSun(){
      zero when the moon itself is below the horizon */
   const phase = ASTRO.enabled ? astroNow.moonPhase : P.moonPhase;
   const moonUp = Math.max(0, Math.min(1, (SUN.moonDir.y + 0.02) * 12));
-  const moonI = 0.045 * phase * SUN.night * P.sunPower * moonUp;
+  /* Moon irradiance: increased to 0.12 so moonlit sea surfaces produce
+     a rich, beautiful moon glitter path and realistic night ocean exposure. */
+  const moonI = 0.12 * phase * SUN.night * P.sunPower * moonUp;
   SUN.moonColor.set(0.62 * moonI, 0.74 * moonI, 1.0 * moonI);
 
   /* while night rules, the shading light becomes the moon.
