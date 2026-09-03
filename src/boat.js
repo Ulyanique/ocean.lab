@@ -29,7 +29,7 @@ export function updateBoat(dt, speed){
   if (dt <= 0) boatState.radius = targetR;
   else boatState.radius += (targetR - boatState.radius)*(1 - Math.exp(-dt*0.35));
   boatState.angle += (speed / Math.max(boatState.radius, 1)) * dt;
-  if (boatState.angle > TWO_PI) boatState.angle -= TWO_PI;   // keep shader mod() precise
+  boatState.angle = (boatState.angle % TWO_PI + TWO_PI) % TWO_PI;   // keep shader mod() precise across large dt jumps
   const a = boatState.angle, r = boatState.radius;
   boatState.x  =  Math.cos(a) * r;
   boatState.z  =  Math.sin(a) * r;
