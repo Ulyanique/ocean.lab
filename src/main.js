@@ -206,8 +206,18 @@ buildUI({
 setOnSwitched(() => { scheduleSave(); refreshUI(); });
 if (hadSaved){ SIM.markDirty(); syncSceneToggles(); scheduleTerrainRebuild(); }
 allocTargets();
-addEventListener('resize', allocTargets);
-if (window.visualViewport) visualViewport.addEventListener('resize', allocTargets);
+/* Debounced: allocTargets() disposes and reallocates sceneRT + mainRT +
+   depth + 5 bloom mips + 2 ray buffers + fog. Dragging a window edge, or a
+   mobile keyboard/address bar animating, fires resize continuously — one
+   full realloc storm per event caused hitches and driver-side heap
+   fragmentation. Same 180 ms treatment the terrain rebuild already gets. */
+let resizeTimer = 0;
+function scheduleAllocTargets(){
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(allocTargets, 180);
+}
+addEventListener('resize', scheduleAllocTargets);
+if (window.visualViewport) visualViewport.addEventListener('resize', scheduleAllocTargets);
 /* WebGPU water backend: bootstrap LAZILY — only if the user actually picked
    'webgpu' (persisted). On the default 'fft' path we must NOT create a real
    WebGPU device + compute pipelines at boot: on some GPU drivers a WebGPU

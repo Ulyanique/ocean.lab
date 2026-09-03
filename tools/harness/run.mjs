@@ -209,7 +209,12 @@ const rw0 = T.RW;
 env.win.visualViewport.width = 1280; env.win.visualViewport.height = 720;
 env.win.dispatch('resize');
 check('resize handled without errors', frameErrors.length === 0 && true, frameErrors[0] && String(frameErrors[0].message));
-check('targets realloced', T.RW !== rw0, `RW ${rw0} → ${T.RW}`);
+/* The realloc is debounced (180 ms) so that dragging a window edge does not
+   dispose+recreate the whole target set on every event — wait it out before
+   asserting, and confirm it had NOT fired synchronously. */
+check('targets not realloced synchronously (resize is debounced)', T.RW === rw0, `RW ${rw0} → ${T.RW}`);
+await new Promise(r => setTimeout(r, 260));
+check('targets realloced after the debounce', T.RW !== rw0, `RW ${rw0} → ${T.RW}`);
 clearFrameErrors();
 frames(10);
 check('post-resize frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));

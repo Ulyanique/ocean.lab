@@ -176,6 +176,14 @@ const float WATER_IOR = 1.34;
    R↔B spread ≈ 0.6% (real water: ~1.331 red → ~1.340 blue at the display
    primaries).  Used by the chromatic refraction taps below. */
 const vec3 WATER_N = vec3(1.336, 1.340, 1.344);   // R, G, B
+/* Relative R/B offset of the refraction tap, derived FROM those indices
+   rather than assumed: the screen-space offset scales like the transmitted
+   tangent, so to first order dδ/δ = −dn/n between two channels.  Red bends
+   least (lowest n) so it lands furthest from the normal, blue the least —
+   hence the ± split around the green tap below.  Keeping this tied to
+   WATER_N means the constants above are the single source of truth instead
+   of decoration next to a hand-tuned number. */
+const float WATER_DISP_RB = (WATER_N.b - WATER_N.r)/WATER_N.g;   // ≈ 0.006
 float fresnel(float cosTheta){
   cosTheta = clamp(cosTheta, 0.0, 1.0);
   float sin2 = 1.0 - cosTheta*cosTheta;
@@ -307,9 +315,12 @@ void main(){
        normal, so its image shifts *less* than red's — the two outer taps
        sit a fraction of the refraction offset apart and fringe red/blue on
        crests and along the Snell-window edge.  The physical index spread is
-       ~0.6% (sub-pixel at screen scale), so uDispersion is the angular
-       amplification that lifts it to a visible rim (0 = monochromatic). */
-    vec2 disp = off*uDispersion;
+       ~0.6% (WATER_DISP_RB, sub-pixel at screen scale), so uDispersion is
+       the angular amplification that lifts it to a visible rim
+       (0 = monochromatic).  The physical spread is carried by WATER_N and
+       normalised out of uDispersion, so the slider keeps its 0..1 range and
+       its previous strength while the ratio itself stays physical. */
+    vec2 disp = off*uDispersion*(WATER_DISP_RB/0.006);
     vec3 col;
     col.r = texture(uSceneColor, clamp(ruv + disp, vec2(0.0015), vec2(0.9985))).r;
     col.g = texture(uSceneColor, ruv).g;
