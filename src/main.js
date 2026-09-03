@@ -306,6 +306,8 @@ function loop(now){
     /* outward heel on the circle: tan φ = a_c/g = U²/(R·g), softened */
     boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed /
                                    (boatState.radius * 9.81)) * 2.2;
+    /* hydrodynamic bow-lift pitch trim at planing speeds (3.5° bow rise) */
+    boatU.uPitchTrim.value = Math.min(1.0, P.boatSpeed / 7.2) * (3.5 * Math.PI / 180.0);
     oceanU.uWakeAmp.value = P.wakeAmp;
     oceanU.uBoatPhase.value = boatState.angle;
     oceanU.uBoatR.value = boatState.radius;
