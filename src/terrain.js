@@ -363,9 +363,23 @@ void main(){
 
   if (vW.y < 0.0){
     float depth = -vW.y;
+    /* Shallow Seabed & Coral Reef Shading: sand ripples + coral/algae patches on shallow reefs */
+    float sandRipple = sin(vW.x*1.4 + vW.z*1.8 + fbm(vW.xz*0.25, 2)*3.0)*0.5 + 0.5;
+    vec3 shallowSand = sand * (0.82 + 0.35*sandRipple);
+    float reefMask = smoothstep(-8.0, -1.2, vW.y) * fbm(vW.xz*0.12 + vec2(3.1, -1.7), 4);
+    vec3 coralColor = mix(vec3(0.10, 0.44, 0.30), vec3(0.52, 0.26, 0.20), fbm(vW.xz*0.22, 2));
+    vec3 seaFloorAlb = mix(shallowSand, coralColor, sat(reefMask*1.3) * (0.35 + 0.65*rockWeight));
+
+    /* Apply enriched sea floor albedo underwater */
+    col = seaFloorAlb*(sunL*ndl + amb);
+
     vec3 shape = causticRGB(vW)*(uCaustics > 0.5 ? 1.0 : 0.0);
     float atten = exp(-depth*0.055)*sat(uSunDir.y*3.0);
-    col += alb*sunL*shape*atten*2.4;
+    col += seaFloorAlb*sunL*shape*atten*2.4;
+
+    /* Spectral water depth attenuation: red absorbed fastest, blue penetrates deep */
+    vec3 depthAbsorb = exp(-depth * vec3(0.08, 0.025, 0.012));
+    col *= depthAbsorb;
     col *= mix(1.0, 0.55, sat(depth/45.0));   // ambient occlusion with depth
   }
 
