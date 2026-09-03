@@ -9,6 +9,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CASC_L, F } from './config.js';
 import { SKY_U, SUN, mix2 } from './sky.js';
 import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
+import { GL_HYDRO } from './shaders/hydro.js';
 import { irradRT, specRT, IBL_GAIN } from './app/ibl.js';
 import { terrainSafeBoatRadius } from './terrain.js';
 
@@ -75,6 +76,17 @@ export const boatU = mix2(SKY_U, {
   uPos:{ value: new THREE.Vector2(BOAT_R, 0) },
   uFwd:{ value: new THREE.Vector2(0, 1) },
   uHeel:{ value: 0 },                      // roll on the turn, radians
+  /* Hydrostatics (shaders/hydro.js) — every value is real geometry, not a
+     tuning knob: the waterplane half-extents and draft come straight from
+     BOAT_DIMENSIONS. Ca = 0.5 is the standard added-mass coefficient of a
+     heaving hull; zeta = 0.20 is a typical displacement-hull heave damping
+     ratio (radiation + viscous). */
+  uHalfL:{ value: BOAT_DIMENSIONS.length*0.5 },
+  uHalfB:{ value: BOAT_DIMENSIONS.beam*0.5 },
+  uDraft:{ value: BOAT_DIMENSIONS.draft },
+  uSpeed:{ value: 0 },
+  uCa:{ value: 0.5 },
+  uZeta:{ value: 0.20 },
   uD0:{ value: null }, uD1:{ value: null }, uD2:{ value: null },
   uV0:{ value: null }, uV1:{ value: null }, uV2:{ value: null },
   uL0:{ value: CASC_L[0] }, uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] },
@@ -85,24 +97,25 @@ export const boatU = mix2(SKY_U, {
 
 export const boatMat = new THREE.RawShaderMaterial({   // exported for tests / GLSL lint
   glslVersion: THREE.GLSL3, uniforms: boatU,
-  vertexShader: `${GL_HEAD}
+  vertexShader: `${GL_HEAD}${GL_HYDRO}
 in vec3 position; in vec3 normal; in vec3 color;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform sampler2D uD0,uD1,uD2,uV0,uV1,uV2;
 uniform vec2 uPos, uFwd;
 uniform float uL0,uL1,uL2,uHeel;
+uniform float uHalfL,uHalfB,uDraft,uSpeed,uCa,uZeta;
 out vec3 vW; out vec3 vN; out vec3 vL; out vec3 vAlb;
 void main(){
-  vec2 p = uPos;
-  for (int i = 0; i < 3; i++){
-    vec3 d = texture(uD0, p/uL0).xyz + texture(uD1, p/uL1).xyz + texture(uD2, p/uL2).xyz;
-    p = uPos - d.xz;
-  }
-  vec3 disp = texture(uD0, p/uL0).xyz + texture(uD1, p/uL1).xyz + texture(uD2, p/uL2).xyz;
-  vec4 dv = texture(uV0, p/uL0) + texture(uV1, p/uL1) + texture(uV2, p/uL2);
-  /* a hull averages the slope over its length: soften the wave tilt */
-  vec3 upW = normalize(vec3(-dv.x/(1.0 + dv.z), 1.0, -dv.y/(1.0 + dv.w)));
-  vec3 up  = normalize(mix(vec3(0.0, 1.0, 0.0), upW, 0.55));
+  /* Waterplane flotation (shaders/hydro.js): heave is the wave elevation
+     averaged over the 15.5 × 4.6 m footprint and trim/heel come from the
+     least-squares plane through it, both rolled off by the heave RAO at
+     the encounter frequency. Replaces the old single-point sample + a
+     hand-tuned mix(up, 0.55) that made the yacht read like a toy in chop:
+     a hull this long physically cannot follow waves shorter than itself. */
+  float heave; vec3 up;
+  hydroFloat(uPos, uFwd, uHalfL, uHalfB, uDraft, uSpeed, uCa, uZeta,
+             uD0, uD1, uD2, uL0, uL1, uL2, heave, up);
+  vec3 disp = vec3(0.0, heave, 0.0);
   vec3 fwd = normalize(vec3(uFwd.x, 0.0, uFwd.y));
   vec3 rt  = normalize(cross(up, fwd));
   /* heel on the turn: roll the up/right pair around the forward axis */
