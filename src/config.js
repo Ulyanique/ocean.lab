@@ -50,6 +50,18 @@ export const F = {
   spray:     true           // wind-torn spray particles off breaking crests
 };
 
+/* ── B : backends — active implementation of each switchable component.
+        Registry: src/app/backends.js; persisted with P/F/Q (persist.js). */
+export const B = {
+  tonemap: 'aces',    // aces | agx | reinhard (post/tonemap)
+  clouds:  'raymarch',// fbm2d | raymarch (clouds.js — volumetric slab)
+  // planned: water: 'fft', sky: 'preetham', terrain: 'procedural', foam: 'jacobian'
+};
+
+/* geometry of the volumetric cloud slab (clouds.js), metres.
+   Camera-following horizontal box: centre xz = camera xz, y ∈ [base, base+height]. */
+export const CLOUD_SLAB = { halfXZ: 6000, base: 380, height: 150 };
+
 /* ── ISL : procedural island generator — seeded, rebuildable at runtime */
 export const ISL = {
   type: 'island',       // 'island' | 'atoll' | 'archipelago'
@@ -71,6 +83,7 @@ export const Q = {
   gerstner:   false,                  // analytic Gerstner sum instead of FFT (weak GPUs)
   cascades:   3,                      // active cascades 1..3 (3 = full detail)
   ssrSteps:   40,                     // SSR ray-march steps 8..64
+  cloudSteps: 44,                     // volumetric cloud ray-march steps (raymarch backend)
   bloomLevels:5,                      // bloom mip chain depth 1..5
   meshRings:  IS_PHONE ? 320 : 480,   // ocean grid rings
   meshSegs:   IS_PHONE ? 480 : 720,   // ocean grid segments
@@ -127,6 +140,13 @@ export const P = {
   exposure: 1.05, bloom: 0.42, godRays: 0.85, glitter: 1.0,
   wire: false
 };
+
+/* Calibration point of the unified solar factor E0 (= P.sunPower × twilight
+   visibility, see sky.js): the sky in-scatter model was tuned for
+   sunPower = 2.6, so E0 is divided by this — at the shipped default the
+   scene is bit-identical to before, and the «Сила солнца» slider now
+   moves sky, water, clouds and shadows together. */
+export const SUN_POWER_REF = 2.6;
 
 export const PRESETS = {
   'Tropical calm': { windSpeed: 6.5, fetch: 120, swell: 0.85, choppiness: 1.05, amplitude: 1.0,

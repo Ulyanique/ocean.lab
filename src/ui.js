@@ -2,9 +2,10 @@
    UI — минималистичная панель: всё скрыто за «☰», картинку не закрывает.
    Группы: пресеты, компоненты (вкл/выкл), качество, камера, физика, свет.
    ══════════════════════════════════════════════════════════════════════ */
-import { P, F, Q, C, ISL, ASTRO, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
+import { P, F, Q, C, ISL, ASTRO, B, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
 import { astroNow } from './astro.js';
 import { markDirty } from './ocean/sim.js';
+import { listBackends, setBackend } from './app/backends.js';
 
 const uiRoot = document.getElementById('ui');
 const REFRESH = [];
@@ -70,6 +71,12 @@ function selectRow(par, label, options, getVal, setVal){
   r.appendChild(l); r.appendChild(s); par.appendChild(r);
   return s;
 }
+/* switchable-component select (registry: app/backends.js) */
+function backendRow(par, comp, label){
+  const opts = listBackends(comp);
+  if (!opts.length) return null;
+  return selectRow(par, label, opts, () => B[comp], id => setBackend(comp, id));
+}
 function buttonRow(par, label, fn){
   const btn = document.createElement('div');
   btn.className = 'chk'; btn.style.cursor = 'pointer';
@@ -107,6 +114,7 @@ export function buildUI(hooks){
     check(b, Q, 'fftInterleave', 'Чередовать крупный каскад FFT');
     check(b, Q, 'gerstner', 'Герстнер вместо FFT (слабые GPU)');
     slider(b, Q, 'ssrSteps', 'Шаги SSR', 8, 64, 4, '', { dig: 0 });
+    slider(b, Q, 'cloudSteps', 'Шаги объёмных облаков', 12, 64, 4, '', { dig: 0 });
     slider(b, Q, 'bloomLevels', 'Уровни bloom', 1, 5, 1, '', { dig: 0, onchange: onBloomChange });
     slider(b, Q, 'meshRings', 'Кольца сетки', 120, 640, 20, '', { dig: 0, onchange: onMeshChange });
     slider(b, Q, 'meshSegs', 'Сегменты сетки', 180, 960, 20, '', { dig: 0, onchange: onMeshChange });
@@ -115,6 +123,10 @@ export function buildUI(hooks){
     b.appendChild(n);
     selectRow(b, 'Размер FFT', [[128, '128²'], [256, '256²'], [512, '512²'], [1024, '1024²']],
       () => N, v => { location.search = '?n=' + v; });
+    backendRow(b, 'water', 'Вода (реализация)');
+    const wn = document.createElement('div'); wn.className = 'note';
+    wn.textContent = 'WebGPU compute — IFFT в вычислительном пайплайне; без WebGPU — авто-фолбэк на FFT';
+    b.appendChild(wn);
   }, true);
 
   group('Компоненты', b => {
@@ -254,6 +266,7 @@ export function buildUI(hooks){
     slider(b, P, 'sunPower', 'Яркость солнца', 0, 8, 0.05, '');
     slider(b, P, 'skyGain', 'Яркость неба', 0.1, 3, 0.01, '');
     slider(b, P, 'cloudCover', 'Облачность', 0, 1, 0.01, '');
+    backendRow(b, 'clouds', 'Облака (реализация)');
     slider(b, P, 'moonPhase', 'Фаза луны', 0, 1, 0.01, '');
     slider(b, P, 'nightAmount', 'Глубина ночи', 0, 1, 0.01, '');
     check(b, P, 'eyeAdapt', 'Адаптация глаза');
@@ -272,6 +285,7 @@ export function buildUI(hooks){
   }, true);
 
   group('Рендер', b => {
+    backendRow(b, 'tonemap', 'Тонмаппинг');
     slider(b, P, 'exposure', 'Экспозиция', 0.05, 4, 0.01, '');
     slider(b, P, 'bloom', 'Bloom', 0, 1.5, 0.01, '');
     slider(b, P, 'godRays', 'God rays', 0, 2, 0.01, '');

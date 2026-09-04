@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { CASC_L } from './config.js';
 import { SKY_U, SUN, mix2 } from './sky.js';
 import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
+import { irradRT, specRT, IBL_GAIN } from './app/ibl.js';
 
 export const BOAT_R = 330;                 // circle radius, m (clear of the shelf)
 const TWO_PI = Math.PI * 2;
@@ -41,10 +42,13 @@ export const boatU = mix2(SKY_U, {
   uHeel:{ value: 0 },                      // roll on the turn, radians
   uD0:{ value: null }, uD1:{ value: null }, uD2:{ value: null },
   uV0:{ value: null }, uV1:{ value: null }, uV2:{ value: null },
-  uL0:{ value: CASC_L[0] }, uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] }
+  uL0:{ value: CASC_L[0] }, uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] },
+  /* IBL (app/ibl.js): normal-dependent sky irradiance + env reflection */
+  uIrrad:{ value: irradRT.texture }, uIrradSpec:{ value: specRT.texture },
+  uIrradK:{ value: IBL_GAIN }
 });
 
-const boatMat = new THREE.RawShaderMaterial({
+export const boatMat = new THREE.RawShaderMaterial({   // exported for tests / GLSL lint
   glslVersion: THREE.GLSL3, uniforms: boatU,
   vertexShader: `${GL_HEAD}
 in vec3 position; in vec3 normal;
@@ -79,7 +83,8 @@ void main(){
 }`,
   fragmentShader: `${GL_HEAD}${GL_SKY}
 in vec3 vW; in vec3 vN; in vec3 vL;
-uniform vec3 uCamPos, uSunColor;
+uniform vec3 uCamPos, uSunColor, uIrradK;
+uniform samplerCube uIrrad, uIrradSpec;
 layout(location=0) out vec4 oC;
 void main(){
   vec3 N = normalize(vN);
@@ -90,10 +95,15 @@ void main(){
   if (vL.y > 0.9) alb = vec3(0.72, 0.74, 0.78);         // cabin + mast
   float ndl = sat(dot(N, uSunDir));
   vec3 sunL = uSunColor*cloudShadow(vW.xz, uCamPos.xz);
-  vec3 amb = skyAmbient(normalize(N*0.6 + vec3(0.0,1.0,0.0)))*1.1;
+  /* ambient = true hemisphere integral of the live sky (IBL cube) */
+  vec3 amb = texture(uIrrad, N).rgb * uIrradK;
   vec3 col = alb*(sunL*ndl*0.9 + amb*0.75);
   vec3 H = normalize(uSunDir + V);
   col += sunL*pow(sat(dot(N,H)), 90.0)*0.4;
+  /* environment reflection: painted fibreglass sheen */
+  vec3 R = reflect(-V, N);
+  float fr = 0.02 + 0.98*pow(1.0 - sat(dot(V, N)), 5.0);
+  col += texture(uIrradSpec, R).rgb * fr * 0.18;
   oC = vec4(min(col, vec3(900.0)), 1.0);
 }`
 });

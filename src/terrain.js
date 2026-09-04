@@ -9,6 +9,7 @@ import { TERRAIN_SIZE, TERRAIN_RES, CASC_L, ISL } from './config.js';
 import { step } from './gfx.js';
 import { SKY_U, SUN, mix2 } from './sky.js';
 import { GL_HEAD, GL_SKY, GL_NOISE } from './shaders/chunks.js';
+import { irradRT, specRT, IBL_GAIN } from './app/ibl.js';
 
 /* ── seeded hash / noise ─────────────────────────────────────────────── */
 let SEED = 1337;
@@ -207,7 +208,10 @@ export const terrainMat = new THREE.RawShaderMaterial({
     uSunColor:{ value: SUN.color },
     uDeriv1:{ value: null }, uDeriv2:{ value: null },
     uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] },
-    uCaustics:{ value: 1.0 }, uTime:{ value: 0 }, uFogDensity:{ value: 0.000085 }
+    uCaustics:{ value: 1.0 }, uTime:{ value: 0 }, uFogDensity:{ value: 0.000085 },
+    /* IBL (app/ibl.js): normal-dependent sky irradiance + env reflection */
+    uIrrad:{ value: irradRT.texture }, uIrradSpec:{ value: specRT.texture },
+    uIrradK:{ value: IBL_GAIN }
   }),
   vertexShader: `${GL_HEAD}
 in vec3 position; in vec3 normal;
@@ -220,8 +224,9 @@ void main(){
 }`,
   fragmentShader: `${GL_HEAD}${GL_SKY}${GL_NOISE}
 in vec3 vW; in vec3 vN;
-uniform vec3  uCamPos, uSunColor;
+uniform vec3  uCamPos, uSunColor, uIrradK;
 uniform sampler2D uDeriv1, uDeriv2;
+uniform samplerCube uIrrad, uIrradSpec;
 uniform float uL1, uL2, uCaustics, uTime, uFogDensity;
 layout(location=0) out vec4 oC;
 
@@ -275,8 +280,10 @@ void main(){
 
   vec3 sunL   = uSunColor*cloudShadow(vW.xz, uCamPos.xz);
   float ndl   = sat(dot(N, uSunDir));
-  vec3  amb   = skyAmbient(vec3(0.0,1.0,0.0))*0.9 + skyAmbient(normalize(N + vec3(0.0,0.6,0.0)))*0.4;
-  vec3  col   = alb*(sunL*ndl + amb*(0.45 + 0.55*sat(N.y)));
+  /* ambient = true hemisphere integral of the live sky (IBL cube) —
+     normal-dependent, includes the sea bounce for downward normals */
+  vec3  amb   = texture(uIrrad, N).rgb * uIrradK;
+  vec3  col   = alb*(sunL*ndl + amb);
 
   /* ── swash mirror: the receding wave leaves a millimetre film of water
      on the flat sand just above the waterline that reflects the sky like
@@ -292,7 +299,7 @@ void main(){
       vec3 R2 = reflect(-V2, N);
       R2.y = abs(R2.y);
       float fr = 0.02 + 0.98*pow(1.0 - sat(dot(N, V2)), 5.0);
-      vec3 skyRef = skyAmbient(normalize(R2));
+      vec3 skyRef = texture(uIrradSpec, R2).rgb;       // IBL env reflection
       col = mix(col, skyRef, film*sat(fr*3.5)*0.85);
       /* sharp sun glint on the film */
       vec3 H2 = normalize(uSunDir + V2);
