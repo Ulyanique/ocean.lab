@@ -223,8 +223,8 @@ void main(){
     float stern = exp(-sq.x*0.04)*exp(-sq.y*sq.y*0.06);
     float propBeam = 2.4 + sq.x * 0.035;
     float propWash = exp(-sq.y*sq.y / (propBeam*propBeam)) * exp(-sq.x * 0.022);
-    if (sq.x > 1.0 && sq.x < 420.0)
-      wakeF = sat(uWakeAmp*(arm*0.5*exp(-sq.x*0.007) + stern*1.4 + propWash*1.2));
+    float fFade = smoothstep(0.0, 10.0, sq.x) * (1.0 - smoothstep(320.0, 420.0, sq.x));
+    wakeF = sat(uWakeAmp*(arm*0.5*exp(-sq.x*0.007) + stern*1.4 + propWash*1.2)*fFade);
   }
   /* ---- micro-ripples: capillary tail below the grid's resolution -----
      The coarsest cascade (cell ~1.5 m) resolves nothing shorter than

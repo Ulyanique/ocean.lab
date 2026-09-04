@@ -20,9 +20,9 @@ vec2 wakeCoords(vec2 wp){
 float wakeH(vec2 wp){
   vec2 sq = wakeCoords(wp);
   float s = sq.x, q = sq.y, aq = abs(q);
-  if (s < 0.05 || s > 520.0) return 0.0;
+  if (s <= 0.0 || s >= 520.0) return 0.0;
   float wedge = 0.36397*s;                 // tan 20°: wedge + a little skirt
-  if (aq > wedge + 6.0) return 0.0;
+  if (aq >= wedge + 18.0) return 0.0;
   float t   = clamp(q/max(wedge, 1e-3), -1.0, 1.0);
   float k0  = 9.81/max(uBoatU*uBoatU, 4.0);
   /* constant steepness: wave height scales with wavelength (∝ U²), so the
@@ -35,6 +35,7 @@ float wakeH(vec2 wp){
   /* divergent system, peaked at the arms */
   float dvg = cos(k0*2.83*(s - aq*2.598))*exp(-pow((abs(t) - 0.92)*4.2, 2.0));
   float headFade = smoothstep(0.0, 16.0, s) * (1.0 - smoothstep(420.0, 520.0, s));
-  return uWakeAmp*att*(trans*0.30 + dvg*0.34)*headFade;
+  float sideFade = 1.0 - smoothstep(wedge + 2.0, wedge + 18.0, aq);
+  return uWakeAmp*att*(trans*0.30 + dvg*0.34)*headFade*sideFade;
 }
 `;
