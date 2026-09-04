@@ -221,9 +221,35 @@ export function syncUniforms(t){
   /* Spectral absorption for the underwater scene extinction: the same
      measured Jerlov vector the surface shading uses, so the view from below
      and from above agree on the water's colour. */
-  finalPass.u.uUWAbsorbRGB.value.copy(aVec);
+  /* Spectral absorption for the underwater view, with the channel SPREAD
+     softened toward the luminance mean.
+
+     The measured Jerlov vector is right for a long horizontal path, but the
+     underwater camera looks through a shallow, top-lit column where much of
+     the light arrived vertically. Charging the full measured separation to
+     the view ray strips the red so hard (R/B ratio 0.05 at 15 m) that sand
+     can never look like sand — while reference photography of clear shallow
+     water keeps the bottom warm-white at a few metres (R/B ~0.5-0.7).
+
+     UW_SPECTRAL_SPREAD pulls each channel toward the luminance-weighted
+     mean, which preserves the overall extinction (and therefore the
+     visibility) while reducing only the colour separation. 0.35 puts R/B at
+     0.54 / 0.35 at 6 / 15 m, inside the photographic range. */
+  const UW_SPECTRAL_SPREAD = 0.35;
+  finalPass.u.uUWAbsorbRGB.value.set(
+    aMean + (aVec.x - aMean)*UW_SPECTRAL_SPREAD,
+    aMean + (aVec.y - aMean)*UW_SPECTRAL_SPREAD,
+    aMean + (aVec.z - aMean)*UW_SPECTRAL_SPREAD);
   /* world camera position: anchors marine snow to the water, not the screen */
   finalPass.u.uCamPosW.value.copy(cp);
+  /* In-scatter level: how much daylight is available to be scattered toward
+     the eye. A fixed dark tint made the far field murky regardless of the
+     sun, so drive it from the actual solar/sky radiance. Scaled so a bright
+     tropical noon reproduces the luminous cyan of reference photography. */
+  {
+    const sc = SUN.color, sl = 0.2126*sc.x + 0.7152*sc.y + 0.0722*sc.z;
+    finalPass.u.uUWInscatter.value = 1.2 + 9.0*Math.min(1, sl);
+  }
   finalPass.u.uSnow.value      = P.marineSnow;
   /* Measured exposure (app/exposure.js) supersedes the elevation heuristic's
      LEVEL once a frame has been metered; the heuristic keeps its glare

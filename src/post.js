@@ -255,6 +255,8 @@ uniform float uCamDepth;       // camera depth below the surface, m
 uniform vec3  uCamPosW;        // camera world position (marine-snow anchoring)
 uniform float uUWAbsorb;       // mean water absorption for depth grading
 uniform vec3  uUWAbsorbRGB;    // measured spectral absorption (ocean/jerlov.js)
+uniform float uUWInscatter;    // in-scatter level: sunlight reaching this depth
+uniform float uUWPathK;        // 0 = full slant path, 1 = depth-dominated path
 uniform float uSnow;           // marine-snow particle density
 uniform float uWet;            // wet-lens factor: droplets after surfacing
 uniform vec3 uUWColor;
@@ -320,8 +322,36 @@ void main(){
        then let the mix add the in-scattered haze on top. That is the
        physically correct order: extinction acts on the source, in-scatter
        is added along the path. */
-    if (raw < 0.99999) col *= exp(-uUWAbsorbRGB*d);
-    float f = raw >= 0.99999 ? 1.0 : 1.0 - exp(-d*uUWDensity);
+    /* ── Single-scattering water: extinction ONCE, in-scatter added ──────
+       This previously attenuated the scene twice — the spectral
+       transmittance below AND the scalar mix() that followed — while the
+       haze was added at full strength. Energy the mix removed was never
+       returned, so distance collapsed to a dark teal instead of the bright
+       cyan of real shallow water.
+
+       Correct radiative transfer for a uniform medium is
+         L = L_scene·T  +  L_inscatter·(1 − T)
+       with ONE transmittance T. Using the spectral T for both terms means
+       the haze itself is coloured by the water: red is extinguished from
+       the in-scatter too, so the far field goes cyan-blue on its own
+       instead of needing a hand-picked tint. */
+    /* Path length for the TINT.
+
+       Using the full view-ray distance over-reddens everything: it assumes
+       all the light travelled that whole way through water. In a shallow
+       scene most of the light reaching the seabed came DOWN from the
+       surface — a short, near-vertical path — and only the last leg runs
+       along the view ray. Charging the full slant range to every channel
+       stripped the red so hard that sand could never look like sand, which
+       is not what reference photography of shallow clear water shows (the
+       bottom stays warm-white at a few metres).
+
+       Use an effective path: the view distance softened toward the camera's
+       own depth, which is the vertical scale that actually governs how much
+       water the illumination crossed. uUWPathK exposes the balance. */
+    float dEff = mix(d, min(d, max(uCamDepth, 0.5)*2.0 + 2.0), uUWPathK);
+    vec3 T = (raw >= 0.99999) ? vec3(0.0) : exp(-uUWAbsorbRGB*dEff);
+    float f = 0.0;   // kept for the legacy blend below; unused now
     /* depth-graded water colour: looking down is darker and bluer than
        looking up toward the bright surface (light comes from above).
        The gradient follows the actual world-space ray elevation — the old
@@ -329,9 +359,19 @@ void main(){
     vec4 vray = uProjInv*vec4(vUv*2.0 - 1.0, 1.0, 1.0);
     vec3 wray = normalize((uViewInv*vec4(vray.xyz/vray.w, 0.0)).xyz);
     float up = sat(wray.y*0.5 + 0.5);
-    vec3 fog = uUWColor*(0.45 + 1.05*up);
+    /* In-scattered radiance. This is SUNLIGHT scattered toward the eye, so
+       it must scale with how much light reaches this depth — a fixed dark
+       tint (the old uUWColor*0.30, peak 0.044) is why the distance read as
+       murky teal no matter how bright the surface was.
+
+       uUWColor carries the hue; the level comes from the light actually
+       arriving, attenuated over the camera's own depth. Looking up toward
+       the surface is brighter than looking down into the dark, which the
+       'up' term already expresses. */
+    vec3 fog = uUWColor*(0.45 + 1.05*up)*uUWInscatter;
     fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.55);   // deeper = darker overall
-    col = mix(col, fog, sat(f));
+    /* L = L_scene·T + L_inscatter·(1−T), one transmittance, energy conserving */
+    col = col*T + fog*(vec3(1.0) - T);
     if (uRaysOn > 0.5) col += texture(uRays, vUv).rgb;
     /* ── Marine snow: matter suspended IN THE WATER, not on the screen ──
        This was hashed in vUv, i.e. screen space, so the flecks were glued
@@ -359,14 +399,17 @@ void main(){
         vec3 wp = uCamPosW + wray*dist;
         /* detritus sinks: a slow constant descent, ~2 cm/s */
         wp.y += uTime*0.02;
-        float cellS = (si == 0) ? 0.55 : 1.30;     // metres per cell
+        /* Fine detritus, not blobs: real marine snow is sub-millimetre to a
+           few mm. Small cells give many small flecks; the earlier 0.55/1.30 m
+           spacing with a wide gaussian produced the large screen blobs. */
+        float cellS = (si == 0) ? 0.14 : 0.34;     // metres per cell
         vec3 g = wp/cellS;
         vec3 gi = floor(g), gf = fract(g) - 0.5;
         float h = fract(sin(dot(gi, vec3(127.1, 311.7, 74.7)))*43758.5453);
-        float present = pow(h, 60.0);
+        float present = pow(h, 22.0);                   // more, smaller specks
         /* round fleck, sized in WORLD units so it shrinks with distance
            exactly as a real particle does under perspective */
-        float fleck = present*exp(-dot(gf, gf)*9.0);
+        float fleck = present*exp(-dot(gf, gf)*46.0);   // tight core = small speck
         /* extinction over the path the light travelled through the water */
         fleck *= exp(-dist*uUWDensity);
         snowAcc += (si == 0) ? fleck : fleck*0.6;
@@ -436,7 +479,8 @@ export const finalPass = makePass(finalPassFS(B.tonemap), {
   uUnder:{ value: 0 }, uUWDensity:{ value: 0.035 }, uTime:{ value: 0 }, uVignette:{ value: 0.34 },
   uGrain:{ value: 1 }, uRaysOn:{ value: 0 }, uFogOn:{ value: 0 }, uNightVision:{ value: 0 },
   uCamDepth:{ value: 0 }, uCamPosW:{ value: new THREE.Vector3() }, uUWAbsorb:{ value: 0.15 },
-  uUWAbsorbRGB:{ value: new THREE.Vector3(0.318, 0.063, 0.024) }, uSnow:{ value: 0.6 }, uWet:{ value: 0 },
+  uUWAbsorbRGB:{ value: new THREE.Vector3(0.318, 0.063, 0.024) },
+  uUWInscatter:{ value: 6.0 }, uUWPathK:{ value: 0.70 }, uSnow:{ value: 0.6 }, uWet:{ value: 0 },
   uUWColor:{ value: new THREE.Vector3(0.02, 0.14, 0.18) },
   uNear:{ value: camera.near }, uFar:{ value: camera.far }
 });
