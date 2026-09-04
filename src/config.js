@@ -2,6 +2,7 @@
    CONFIGURATION — resolution, cascades, feature toggles, quality knobs
    ══════════════════════════════════════════════════════════════════════ */
 export const QS = new URLSearchParams(location.search);
+export const REPRO_MODE = QS.get('repro') === '1';
 export const IS_PHONE = matchMedia('(pointer: coarse)').matches || innerWidth <= 820;
 
 export const N     = [128, 256, 512, 1024].includes(+QS.get('n')) ? +QS.get('n') : (IS_PHONE ? 256 : 512);
@@ -21,6 +22,15 @@ export const OCEAN_RMIN = 1.5, OCEAN_RMAX = 24000;
 /* interactive ripple simulation (2-D damped wave equation on the GPU) */
 export const RIP_N    = IS_PHONE ? 256 : 512;   // ripple grid resolution
 export const RIP_SIZE = 170.0;                  // ripple domain extent (m), follows the camera
+
+/* persistent shore-swash memory (G13): a camera-following world-space grid
+   that records how recently each patch of the swash zone was covered by
+   water.  It recharges to 1 where the surface currently covers the beach and
+   decays — channel R (fast) leaves the foam trail, channel G (slow) dries
+   the sand.  Sampled in the VERTEX shaders (surface.js + terrain.js) so it
+   costs no fragment texture unit. */
+export const SHORE_N    = IS_PHONE ? 256 : 512; // swash memory resolution
+export const SHORE_SIZE = 900.0;                // swash memory extent (m), fixed around the island
 
 /* ── F : feature toggles — every component can be switched off at runtime.
         Disabling a feature skips its GPU passes entirely (not just hides it). */
@@ -47,7 +57,30 @@ export const F = {
   starsCat:  true,          // real stars: Yale catalog + analytic bright ones
   starsProc: false,         // procedural star layer (extra faint fill)
   taa:       true,          // temporal antialiasing (jitter + history)
-  spray:     true           // wind-torn spray particles off breaking crests
+  spray:     true,          // wind-torn spray particles off breaking crests
+  snow:      true,          // precipitation phase follows P.airTemp (app/weather.js, Dai 2008)
+  lightning: true           // convective-rain lightning flashes + thunder cue (app/weather.js)
+};
+
+/* ── B : backends — active implementation of each switchable component.
+        Registry: src/app/backends.js; persisted with P/F/Q (persist.js). */
+export const B = {
+  /* Neutral keeps the hue and texture of very bright sunlit water instead
+     of driving most of the frame to ACES white. */
+  tonemap: 'neutral', // neutral | aces | agx | reinhard (post/tonemap)
+  clouds:  'raymarch',// physical volumetric layer in every quality mode
+  // planned: water: 'fft', sky: 'preetham', terrain: 'procedural', foam: 'jacobian'
+};
+
+/* Geometry of the volumetric atmosphere, metres.  Only the vertical
+   interval is finite: the density field is infinite in XZ, so there are no
+   box side-walls to become visible as a square in the sky. `halfXZ` is only
+   the radius covered by the camera-following ground shadow map. */
+export const CLOUD_SLAB = {
+  halfXZ: 6000,
+  base: 620,
+  height: 1080,
+  maxDistance: 16000
 };
 
 /* ── ISL : procedural island generator — seeded, rebuildable at runtime */
@@ -63,7 +96,9 @@ export const ISL = {
 
 /* ── Q : quality knobs — continuous / stepped controls, hot-swappable. */
 export const Q = {
-  scale:      IS_PHONE ? 1.0 : 1.5,   // render scale (supersampling ↔ upscale)
+  /* Native resolution + TAA is visibly cleaner per millisecond than the old
+     1.5× supersample default (2.25× as many shaded pixels). */
+  scale:      1.0,                    // render scale (supersampling ↔ upscale)
   auto:       false,                  // auto-quality: adapt scale to hold target fps
   targetFps:  60,                     // auto-quality target
   simRate:    0,                      // FFT sim updates per second (0 = every frame)
@@ -71,6 +106,8 @@ export const Q = {
   gerstner:   false,                  // analytic Gerstner sum instead of FFT (weak GPUs)
   cascades:   3,                      // active cascades 1..3 (3 = full detail)
   ssrSteps:   40,                     // SSR ray-march steps 8..64
+  cloudSteps: IS_PHONE ? 32 : 48,     // temporal volumetric ray-march steps
+  fogSteps:   IS_PHONE ? 32 : 48,     // low-fog screen-space ray-march steps
   bloomLevels:5,                      // bloom mip chain depth 1..5
   meshRings:  IS_PHONE ? 320 : 480,   // ocean grid rings
   meshSegs:   IS_PHONE ? 480 : 720,   // ocean grid segments
@@ -103,70 +140,102 @@ export const C = {
 /* ── P : physical / visual parameters ────────────────────────────────── */
 export const P = {
   // spectrum (JONSWAP + TMA + Donelan-Banner spreading, gravity-capillary dispersion)
+  /* When true, the dependent weather quantities (spray, foam coverage,
+     visibility, rain ripple energy) are DERIVED from wind + fetch + rain by
+     ocean/weather.js instead of being set independently. Off by default so
+     existing presets and hand-authored looks behave exactly as before; the
+     UI exposes it as «Связная погода». See docs/WEATHER-2026-09-04.md. */
+  weatherCoupled: false,
   windSpeed: 11.0, windDir: 38.0, fetch: 210.0 /*km*/, depth: 420.0,
   swell: 0.72, spread: 0.62, shortWaves: 0.0075, amplitude: 1.0, choppiness: 1.30,
-  timeScale: 1.0,
+  h2Strength: 1.0, timeScale: 1.0,
   // independent secondary swell (crossed sea)
   swellHs: 0.9, swellPeriod: 11.5, swellDir: 305.0, swellSpread: 0.16,
   // foam
-  foamThreshold: 0.62, foamStrength: 1.05, foamDecay: 0.42, foamAmount: 0.90,
+  foamThreshold: 0.71, foamStrength: 1.05, foamDecay: 1.0, foamAmount: 0.90,
   foamDrift: 1.0, shoreWidth: 2.6, surf: 1.0, sprayAmount: 1.0, marineSnow: 0.6,
+  // persistent shoreline (G13): foam trail left by the receding swash + the
+  // wet sand that dries over time (see ocean/shore.js for the time constants)
+  shoreFoam: 1.0, shoreDecay: 1.0,
   boatSpeed: 7.0, wakeAmp: 1.0,
-  // interaction (ripple physics)
-  rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0, rainbowGain: 1.0, wetLens: 1.0,
+  // weather (app/weather.js): rain rate in mm/h liquid equivalent (WMO
+  // classes: drizzle < 0.5, light < 2.5, moderate < 10, heavy < 50, violent
+  // ≥ 50).  airTemp (°C at 2 m) sets the rain/snow phase and snow wetness.
+  rain: 0.0, airTemp: 18.0,
+  splashStrength: 1.4, rippleAmp: 1.0, rainbowGain: 1.0, wetLens: 1.0,
   volume: 0.7,
   // sky / sun
   sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
-  mie: 0.0075, mieG: 0.80, sunPower: 2.6, skyGain: 1.0, cloudCover: 0.28,
+  mie: 0.0075, mieG: 0.80, sunPower: 2.2, skyGain: 1.0, cloudCover: 0.28,
+  // spectral sky (G6): Ångström wavelength dependence of the aerosol forward
+  // lobe → red core / blue rim on the circumsolar aureole.  The sky-side
+  // counterpart of the water's chromatic refraction (`dispersion`, below).
+  spectralSky: 0.6,
+  fog: 0.45, fogFalloff: 6.0, haze: 1.0,
   nightAmount: 1.0, moonPhase: 1.0, starsCatGain: 1.0, starsProcGain: 1.0,
   eyeAdapt: true, purkinje: 0.7,
   // water optics
   clarity: 1.0, absorbR: 0.34, absorbG: 0.085, absorbB: 0.048,
-  scatter: '#0f5f6b', sss: '#2fbfa2', sssStrength: 1.5, refract: 0.55,
-  // render
-  exposure: 1.05, bloom: 0.42, godRays: 0.85, glitter: 1.0,
+  scatter: '#0f5f6b', sssStrength: 1.5, refract: 0.55, dispersion: 0.6,
+  // render — calibrated for Neutral tonemapping; adaptation is applied on top
+  exposure: 0.82, bloom: 0.18, godRays: 0.85, glitter: 1.0,
   wire: false
 };
+
+/* Calibration point of the unified solar factor E0 (= P.sunPower × twilight
+   visibility, see sky.js).  Keeping the ratio at one for the shipped value
+   lets the absolute direct light be reduced without changing atmospheric
+   colour ratios. */
+export const SUN_POWER_REF = 2.2;
 
 export const PRESETS = {
   'Tropical calm': { windSpeed: 6.5, fetch: 120, swell: 0.85, choppiness: 1.05, amplitude: 1.0,
     swellHs: 0.6, swellPeriod: 13, sunElev: 52, sunAzim: 150, turbidity: 2.2, clarity: 1.6,
-    cloudCover: 0.18, foamAmount: 0.55, absorbR: 0.30, absorbG: 0.055, absorbB: 0.030, scatter: '#12707d', exposure: 1.0 },
+    cloudCover: 0.18, foamAmount: 0.55, absorbR: 0.30, absorbG: 0.055, absorbB: 0.030, scatter: '#12707d', exposure: 0.82 },
   'Golden hour': { windSpeed: 10.5, fetch: 230, swell: 0.7, choppiness: 1.3, amplitude: 1.0,
     swellHs: 1.1, swellPeriod: 11, sunElev: 5.5, sunAzim: 118, turbidity: 3.4, rayleigh: 2.4,
-    cloudCover: 0.42, clarity: 1.0, foamAmount: 0.85, scatter: '#0d5560', exposure: 1.15, bloom: 0.55 },
+    cloudCover: 0.42, clarity: 1.0, foamAmount: 0.85, scatter: '#0d5560', exposure: 0.90, bloom: 0.24 },
+  'Закат': { windSpeed: 7.5, fetch: 190, swell: 0.65, choppiness: 1.2, amplitude: 1.0,
+    swellHs: 0.9, swellPeriod: 12, sunElev: -1.5, sunAzim: 270, turbidity: 4.2, rayleigh: 2.7,
+    cloudCover: 0.38, clarity: 0.95, fog: 0.85, foamAmount: 0.7, scatter: '#0c4a55',
+    exposure: 0.78, bloom: 0.26 },
+  'Рассвет': { windSpeed: 5.5, fetch: 150, swell: 0.8, choppiness: 1.05, amplitude: 0.95,
+    swellHs: 0.55, swellPeriod: 14, sunElev: 2.8, sunAzim: 92, turbidity: 3.6, rayleigh: 2.5,
+    cloudCover: 0.26, clarity: 1.25, fog: 0.85, foamAmount: 0.45, scatter: '#0e6270',
+    exposure: 0.88, bloom: 0.22 },
   'Open storm': { windSpeed: 24, fetch: 700, depth: 1500, swell: 0.35, spread: 0.85,
     swellHs: 2.6, swellPeriod: 14, swellDir: 250, choppiness: 1.75, amplitude: 1.15,
     sunElev: 26, turbidity: 7.5, rayleigh: 1.1, clarity: 0.55, cloudCover: 0.8, foamAmount: 1.5,
-    foamStrength: 2.0, foamDecay: 0.28, scatter: '#124049', exposure: 0.85, bloom: 0.32 },
+    foamThreshold: 0.65, foamStrength: 1.0, foamDecay: 0.67,
+    scatter: '#124049', exposure: 0.74, bloom: 0.16 },
   'Glass morning': { windSpeed: 3.2, fetch: 60, swell: 0.95, choppiness: 0.8, amplitude: 0.9,
     swellHs: 0.35, swellPeriod: 15, sunElev: 11, sunAzim: 96, turbidity: 2.0, rayleigh: 2.6,
-    cloudCover: 0.08, clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 1.1, bloom: 0.5 },
+    cloudCover: 0.08, clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 0.86, bloom: 0.20 },
   'Monsoon rain': { windSpeed: 15, fetch: 320, swell: 0.5, spread: 0.7, choppiness: 1.5,
-    amplitude: 1.05, swellHs: 1.4, swellPeriod: 10, rain: 60, sunElev: 33, turbidity: 9.5,
-    rayleigh: 0.8, clarity: 0.7, cloudCover: 0.95, foamAmount: 1.1, scatter: '#0e4750', exposure: 0.9, bloom: 0.3 },
+    amplitude: 1.05, swellHs: 1.4, swellPeriod: 10, rain: 30, airTemp: 27, sunElev: 33, turbidity: 9.5,  /* 30 mm/h: WMO 'heavy', a real monsoon cell */
+    rayleigh: 0.8, clarity: 0.7, cloudCover: 0.95, foamAmount: 1.1, scatter: '#0e4750', exposure: 0.76, bloom: 0.14 },
   'Moonlit night': { windSpeed: 7.5, fetch: 180, swell: 0.8, choppiness: 1.1, amplitude: 1.0,
     swellHs: 0.7, swellPeriod: 12, sunElev: -12, sunAzim: 128, turbidity: 2.0, rayleigh: 2.2,
     cloudCover: 0.12, moonPhase: 1.0, nightAmount: 1.0, clarity: 1.2, foamAmount: 0.5,
-    scatter: '#0a3540', exposure: 1.35, bloom: 0.5, glitter: 1.4 },
+    scatter: '#0a3540', exposure: 0.95, bloom: 0.16, glitter: 1.4 },
   'Регата': { windSpeed: 9, fetch: 200, swell: 0.75, choppiness: 1.25, amplitude: 1.0,
     swellHs: 0.8, swellPeriod: 12, sunElev: 38, sunAzim: 140, turbidity: 2.6, rayleigh: 2.0,
     cloudCover: 0.30, clarity: 1.4, foamAmount: 0.8, boatSpeed: 13, wakeAmp: 1.4,
-    sprayAmount: 1.3, scatter: '#106a76', exposure: 1.05, bloom: 0.45, rain: 0 }
+    sprayAmount: 1.3, scatter: '#106a76', exposure: 0.84, bloom: 0.18, rain: 0 }
 };
 
 /* quality presets: one click → coherent set of F/Q switches */
 export const QUALITY_PRESETS = {
   'Минимум': {
-    Q: { scale: 0.6, simRate: 30, cascades: 2, ssrSteps: 12, bloomLevels: 2, meshRings: 200, meshSegs: 320, gerstner: true },
+    Q: { scale: 0.6, simRate: 30, cascades: 2, ssrSteps: 12, cloudSteps: 24, fogSteps: 24, bloomLevels: 2, meshRings: 200, meshSegs: 320, gerstner: true },
     F: { ssr: false, godRays: false, bloom: false, vignette: false, sss: false, caustics: false }
   },
   'Баланс': {
-    Q: { scale: 1.0, simRate: 0, cascades: 3, ssrSteps: 24, bloomLevels: 4, meshRings: 360, meshSegs: 540, gerstner: false },
+    Q: { scale: 1.0, simRate: 0, cascades: 3, ssrSteps: 24, cloudSteps: 36, fogSteps: 40, bloomLevels: 4, meshRings: 360, meshSegs: 540, gerstner: false },
     F: { ssr: !IS_PHONE, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
   },
   'Максимум': {
-    Q: { scale: 1.75, simRate: 0, cascades: 3, ssrSteps: 56, bloomLevels: 5, meshRings: 560, meshSegs: 840, gerstner: false },
+    Q: { scale: 1.5, simRate: 0, cascades: 3, ssrSteps: 56, cloudSteps: 56, fogSteps: 64, bloomLevels: 5, meshRings: 560, meshSegs: 840, gerstner: false },
     F: { ssr: true, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
   }
 };

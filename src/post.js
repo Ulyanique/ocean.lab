@@ -4,6 +4,9 @@
 import * as THREE from 'three';
 import { makePass, camera } from './gfx.js';
 import { GL_HEAD, GL_DEPTH, GL_NOISE } from './shaders/chunks.js';
+import { TONEMAP_GLSL, TONEMAP_LABELS } from './shaders/tonemap.js';
+import { B } from './config.js';
+import { defineComponent } from './app/backends.js';
 
 export const BLOOM_LEVELS = 5;
 
@@ -23,10 +26,12 @@ uniform sampler2D uTex;
 uniform vec2 uTexel;
 uniform float uThresh, uKnee;
 layout(location=0) out vec4 oC;
-vec3 tap(vec2 o){ return min(texture(uTex, vUv + o*uTexel).rgb, vec3(420.0)); }
+/* Clamp only the bloom source, never the scene itself.  The former 420×
+   cap let the solar disc flood every mip and turn the complete frame white. */
+vec3 tap(vec2 o){ return min(texture(uTex, vUv + o*uTexel).rgb, vec3(24.0)); }
 void main(){
   vec3 c = (tap(vec2(-1,-1)) + tap(vec2(1,-1)) + tap(vec2(-1,1)) + tap(vec2(1,1)))*0.25;
-  float br = max(c.r, max(c.g, c.b));
+  float br = dot(c, vec3(0.2126, 0.7152, 0.0722));
   float s  = clamp(br - uThresh + uKnee, 0.0, 2.0*uKnee);
   s = s*s/(4.0*uKnee + 1e-4);
   oC = vec4(c*max(s, br - uThresh)/max(br, 1e-4), 1.0);
@@ -112,19 +117,129 @@ void main(){
 }`, { uTex:{ value: null }, uSunUV:{ value: new THREE.Vector2(0.5, 0.8) },
       uRange:{ value: 1.0 } });
 
-/* ── final composite: supersample resolve, underwater fog + rays, ACES ─ */
-export const finalPass = makePass(`${GL_HEAD}${GL_DEPTH}
+/* ── volumetric low marine fog (screen-space raymarch, half-res) ──────
+   A low bank hugging the sea surface: exponential height falloff × drifting
+   fBm fog banks.  March in world space to the nearest surface (scene depth)
+   or uMaxDist, integrating in-scatter (RGB) and transmittance (A).  Light
+   reaching each sample is the direct sun through the fog column (its slant
+   optical depth along the sun ray) plus a sky-ambient fill in the shadowed
+   parts — so the bank is lit warm at dawn/dusk, white-grey at noon, and
+   faintly moonlit at night, with the spectrum carried by the uniforms
+   rather than a fixed tint.                                             */
+export const fogPass = makePass(`${GL_HEAD}${GL_DEPTH}${GL_NOISE}
 in vec2 vUv;
-uniform sampler2D uScene, uBloom, uDepth, uRays;
+uniform sampler2D uDepth;
+uniform vec2  uTexel;
+uniform vec3  uCamPos, uSunDir, uSunColor, uAmbient;
+uniform mat4  uProjInv, uViewInv;
+uniform float uDensity, uFalloff, uMaxDist, uG, uTime, uSteps, uSunShadow, uJitter;
+uniform vec2  uWind;              // horizontal drift of the fog banks
+layout(location=0) out vec4 oC;
+
+vec3 worldRay(vec2 uv){
+  vec4 ndc = vec4(uv*2.0 - 1.0, 1.0, 1.0);
+  vec4 v = uProjInv*ndc;
+  v.xyz /= v.w;
+  return normalize((uViewInv*vec4(v.xyz, 0.0)).xyz);
+}
+
+/* density: exponential height falloff above sea level, modulated by
+   2-octave fBm so the bank breaks into drifting patches */
+float fogDensity(vec3 p){
+  float h = exp(-max(p.y, 0.0)/uFalloff);
+  vec2 xz = p.xz*0.012 + uWind*uTime;
+  float n = fbm(xz, 2);
+  return uDensity*h*(0.55 + 0.85*n);
+}
+
+void main(){
+  vec3 rd = worldRay(vUv);
+  float sceneD = linearZ(texture(uDepth, vUv).r);
+  float end = min(sceneD, uMaxDist);
+  /* Aperiodic hash jitter breaks marching banding.  The old interleaved
+     gradient noise is periodic in x (~15 px) and, at high fog density,
+     that lattice surfaced as a visible grid over the whole frame; a 3D
+     hash has no such period.  The third hash component is the TAA jitter
+     index, so the march offset changes every frame instead of being frozen
+     to the pixel — a static jitter turns the step noise into fixed
+     structural noise the history can never average (the fog composites
+     after taaResolve).  Keyed to the TAA cycle (not wall clock) so
+     reference captures stay bit-reproducible. */
+  vec3 h3 = vec3(gl_FragCoord.xy, uJitter);
+  h3 = fract(h3*0.1031);
+  h3 += dot(h3, h3.zyx + 31.32);
+  float jit = fract((h3.x + h3.y)*h3.z);
+  float dt = uMaxDist/uSteps;
+  vec3 acc = vec3(0.0);
+  float T = 1.0;
+  float t = jit*dt;
+  for (int i = 0; i < 96; i++){
+    if (float(i) >= uSteps || t > end || T < 0.01) break;
+    vec3 p = uCamPos + rd*t;
+    float dens = fogDensity(p);
+    if (dens > 1e-5){
+      float step = min(dt, end - t);
+      float tau = dens*step;
+      float Tr = exp(-tau);
+      /* direct sun through the local bank: a soft mean-free-path self-shadow
+         (denser patches shade the bank, thin gaps let the sun through).
+         The full slant-column integral would zero the sun at low elevation
+         and leave the bank dead-flat; the local term keeps the warm dawn
+         glow near the solar azimuth. */
+      float sunT = exp(-dens*uSunShadow);
+      /* Henyey-Greenstein with an isotropic floor: the forward lobe
+         brightens the bank toward the sun and when the sun is behind the
+         camera */
+      float mu = dot(rd, uSunDir);
+      float hg = (1.0 - uG*uG)/pow(1.0 + uG*uG - 2.0*uG*mu, 1.5);
+      float phase = 0.35 + 0.65*hg;
+      vec3 L = uSunColor*sunT*phase + uAmbient;
+      acc += T*(1.0 - Tr)*L;
+      T *= Tr;
+    }
+    t += dt;
+  }
+  oC = vec4(acc, T);
+}`, { uDepth:{ value: null }, uTexel:{ value: new THREE.Vector2() },
+      uCamPos:{ value: new THREE.Vector3() }, uSunDir:{ value: new THREE.Vector3(0,1,0) },
+      uSunColor:{ value: new THREE.Vector3(1,1,1) }, uAmbient:{ value: new THREE.Vector3() },
+      uProjInv:{ value: new THREE.Matrix4() }, uViewInv:{ value: new THREE.Matrix4() },
+      uDensity:{ value: 0.0 }, uFalloff:{ value: 6.0 }, uMaxDist:{ value: 1200.0 },
+      uG:{ value: 0.4 }, uTime:{ value: 0.0 }, uJitter:{ value: 0.0 }, uSteps:{ value: 32.0 },
+      uSunShadow:{ value: 10.0 }, uWind:{ value: new THREE.Vector2() },
+      uNear:{ value: camera.near }, uFar:{ value: camera.far } });
+
+/* tonemapping backends: shaders/tonemap.js (registry component "tonemap").
+   Each backend is a GLSL snippet defining `vec3 tonemap(vec3 x)` applied
+   to the linear scene colour AFTER exposure. Switching rebuilds the
+   final-pass shader (one program recompile). */
+function tonemapGLSL(id){ return TONEMAP_GLSL[id] || TONEMAP_GLSL.neutral; }
+
+/* ── final composite: supersample resolve, underwater fog + rays, tonemap */
+export function finalPassFS(tonemapId){
+return `${GL_HEAD}${GL_DEPTH}
+in vec2 vUv;
+uniform sampler2D uScene, uBloom, uDepth, uRays, uFog, uRain;
 uniform vec2 uTexel;
 uniform float uExposure, uBloomStr, uUnder, uUWDensity, uTime, uVignette, uGrain, uRaysOn;
+uniform float uFogOn, uRainOn;
 uniform float uNightVision;    // scotopic factor: Purkinje shift + rod desaturation
 uniform float uCamDepth;       // camera depth below the surface, m
 uniform float uUWAbsorb;       // mean water absorption for depth grading
 uniform float uSnow;           // marine-snow particle density
 uniform float uWet;            // wet-lens factor: droplets after surfacing
 uniform vec3 uUWColor;
+uniform mat4 uProjInv, uViewInv;   // world-ray reconstruction (underwater grading)
 layout(location=0) out vec4 oC;
+
+/* World-space view ray through this pixel (matches fogPass.worldRay). */
+vec3 worldRayDir(vec2 uv){
+  vec4 ndc = vec4(uv*2.0 - 1.0, 1.0, 1.0);
+  vec4 v = uProjInv*ndc;
+  v.xyz /= v.w;
+  return normalize((uViewInv*vec4(v.xyz, 0.0)).xyz);
+}
+
 
 /* ── wet lens: refracting droplets sliding down after surfacing ──────
    Two hash-cell layers; each cell may hold one droplet that refracts
@@ -150,14 +265,7 @@ vec2 lensDrops(vec2 uv){
   return off*uWet*0.055;
 }
 
-vec3 aces(vec3 x){
-  const mat3 m1 = mat3(0.59719,0.07600,0.02840, 0.35458,0.90834,0.13383, 0.04823,0.01566,0.83777);
-  const mat3 m2 = mat3( 1.60475,-0.10208,-0.00327, -0.53108,1.10813,-0.07276, -0.07367,-0.00605,1.07602);
-  vec3 v = m1*x;
-  vec3 a = v*(v + 0.0245786) - 0.000090537;
-  vec3 b = v*(0.983729*v + 0.4329510) + 0.238081;
-  return sat3(m2*(a/b));
-}
+${tonemapGLSL(tonemapId)}
 vec3 toSRGB(vec3 c){
   return mix(c*12.92, 1.055*pow(max(c, vec3(0.0)), vec3(1.0/2.4)) - 0.055, step(vec3(0.0031308), c));
 }
@@ -176,8 +284,13 @@ void main(){
     float d = linearZ(texture(uDepth, vUv).r);
     float f = 1.0 - exp(-d*uUWDensity);
     /* depth-graded water colour: looking down is darker and bluer than
-       looking up toward the bright surface (light comes from above) */
-    float up = vUv.y;                                  // cheap vertical proxy
+       looking up toward the bright surface (light comes from above).
+       Grade by the WORLD-space view ray's vertical component, not by the
+       screen Y: pitching the camera down while diving must darken toward
+       the nadir, and looking up at the Snell window must brighten —
+       the old vUv.y proxy locked the gradient to the display and broke
+       as soon as the camera rolled or pitched. */
+    float up = sat(worldRayDir(vUv).y);
     vec3 fog = uUWColor*(0.45 + 1.05*up);
     fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.55);   // deeper = darker overall
     col = mix(col, fog, sat(f));
@@ -196,6 +309,20 @@ void main(){
   }
   /* crepuscular rays above water (underwater branch adds its own) */
   if (uUnder < 0.5 && uRaysOn > 0.5) col += texture(uRays, vUv).rgb;
+  /* volumetric low marine fog: transmittance attenuates the resolved scene,
+     the in-scatter (RGB) adds the spectrally lit bank */
+  if (uUnder < 0.5 && uFogOn > 0.5){
+    vec4 fg = texture(uFog, vUv);
+    col = col*fg.a + fg.rgb;
+  }
+  /* precipitation streaks (app/rain.js): premultiplied layer drawn after
+     TAA so the neighbourhood clamp cannot erase them; composited after
+     the fog because the streaks that survive the 18 m fade are between
+     the viewer and the bank */
+  if (uUnder < 0.5 && uRainOn > 0.5){
+    vec4 rn = texture(uRain, vUv);
+    col = col*(1.0 - rn.a) + rn.rgb;
+  }
   if (uBloomStr > 0.0001) col += texture(uBloom, vUv).rgb*uBloomStr;
   col *= uExposure;
 
@@ -210,18 +337,32 @@ void main(){
     float cone   = sat(rodLum*9.0);                      // mesopic re-entry
     col = mix(col, mix(rodCol, col, cone*0.55), uNightVision);
   }
-  col = aces(col);
+  col = tonemap(col);
 
   vec2 q = vUv - 0.5;
   col *= 1.0 - uVignette*dot(q, q)*1.35;
   col += (fract(sin(dot(vUv*vec2(1.0 + uTime), vec2(12.9898, 78.233)))*43758.5453) - 0.5)*0.0035*uGrain;
   oC = vec4(toSRGB(max(col, vec3(0.0))), 1.0);
-}`, {
+}`;
+}
+
+export const finalPass = makePass(finalPassFS(B.tonemap), {
   uScene:{ value: null }, uBloom:{ value: null }, uDepth:{ value: null }, uRays:{ value: null },
+  uFog:{ value: null }, uRain:{ value: null }, uRainOn:{ value: 0 },
   uTexel:{ value: new THREE.Vector2() }, uExposure:{ value: 1 }, uBloomStr:{ value: 0.4 },
   uUnder:{ value: 0 }, uUWDensity:{ value: 0.035 }, uTime:{ value: 0 }, uVignette:{ value: 0.34 },
-  uGrain:{ value: 1 }, uRaysOn:{ value: 0 }, uNightVision:{ value: 0 },
+  uGrain:{ value: 1 }, uRaysOn:{ value: 0 }, uFogOn:{ value: 0 }, uNightVision:{ value: 0 },
   uCamDepth:{ value: 0 }, uUWAbsorb:{ value: 0.15 }, uSnow:{ value: 0.6 }, uWet:{ value: 0 },
   uUWColor:{ value: new THREE.Vector3(0.02, 0.14, 0.18) },
+  uProjInv:{ value: new THREE.Matrix4() }, uViewInv:{ value: new THREE.Matrix4() },
   uNear:{ value: camera.near }, uFar:{ value: camera.far }
 });
+
+/* tonemap registry entry: switching rebuilds the final-pass shader
+   (one program recompile, visible within a frame) */
+defineComponent('tonemap',
+  Object.fromEntries(Object.keys(TONEMAP_GLSL).map(id => [id, { label: TONEMAP_LABELS[id] }])),
+  id => {
+    finalPass.mat.fragmentShader = finalPassFS(id);
+    finalPass.mat.needsUpdate = true;
+  });

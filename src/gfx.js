@@ -3,6 +3,7 @@
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { C } from './config.js';
+import { shaderWatch } from './app/shaderWatch.js';
 
 const boot    = document.getElementById('boot');
 const bootmsg = document.getElementById('bootmsg');
@@ -46,6 +47,10 @@ canvas.addEventListener('webglcontextlost', e => {
   setTimeout(() => location.reload(), 1200);
 });
 canvas.addEventListener('webglcontextrestored', () => location.reload());
+
+/* a failing shader program would otherwise cost a silent black screen —
+   funnel the GLSL info log into the HUD watchdog instead */
+renderer.debug.onShaderError = (gl, program, vs, fs) => shaderWatch.onShaderError(gl, program, vs, fs);
 
 export function viewSize(){
   const vv = window.visualViewport;
@@ -302,7 +307,10 @@ export function makePass(fs, uniforms, opts){
   const scn = new THREE.Scene(); scn.add(mesh);
   return {
     mat, u: uniforms,
-    to(target){ renderer.setRenderTarget(target); renderer.render(scn, quadCam); }
+    to(target, activeCubeFace = 0, activeMipmapLevel = 0){
+      renderer.setRenderTarget(target, activeCubeFace, activeMipmapLevel);
+      renderer.render(scn, quadCam);
+    }
   };
 }
 
