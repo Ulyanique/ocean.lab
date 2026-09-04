@@ -2,9 +2,10 @@
    UI — минималистичная панель: всё скрыто за «☰», картинку не закрывает.
    Группы: пресеты, компоненты (вкл/выкл), качество, камера, физика, свет.
    ══════════════════════════════════════════════════════════════════════ */
-import { P, F, Q, C, ISL, ASTRO, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
+import { P, F, Q, C, ISL, ASTRO, B, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
 import { astroNow } from './astro.js';
 import { markDirty } from './ocean/sim.js';
+import { listBackends, setBackend } from './app/backends.js';
 
 const uiRoot = document.getElementById('ui');
 const REFRESH = [];
@@ -12,6 +13,9 @@ export function refreshUI(){ REFRESH.forEach(f => f()); }
 
 /* live astro readout — bound inside buildUI, callable from the main loop */
 let refreshAstroUI_impl = () => {};
+/* Refreshers for controls whose value is written by the simulation rather
+   than by the user, so they can be re-synced without a full refreshUI(). */
+const SUN_SLIDER_REFRESH = [];
 export function refreshAstroUI(){ refreshAstroUI_impl(); }
 
 function group(title, build, closed){
@@ -37,7 +41,24 @@ function slider(par, obj, key, label, min, max, stp, unit, opts){
     if (opts.onchange) opts.onchange();
     if (anyChange) anyChange();
   });
-  REFRESH.push(() => { inp.value = obj[key]; fmt(); });
+  /* `opts.disabled` is a predicate: when it returns true the control is
+     greyed out and ignores input. Used for sliders whose value is COMPUTED
+     rather than authored — the solar elevation/azimuth under real
+     ephemerides, which updateSun() overwrites every frame. Leaving them
+     live made the panel lie: the user dragged elevation, the number moved,
+     and the ephemeris silently wrote it back the next frame. */
+  const applyDisabled = () => {
+    if (!opts.disabled) return;
+    const off = !!opts.disabled();
+    inp.disabled = off;
+    w.style.opacity = off ? '0.45' : '';
+    inp.title = off ? 'Задаётся эфемеридами — выключите «Реальные эфемериды», чтобы менять вручную' : '';
+  };
+  applyDisabled();
+  const sync = () => { inp.value = obj[key]; fmt(); applyDisabled(); };
+  applyDisabled();
+  REFRESH.push(sync);
+  if (opts.live) opts.live.push(sync);
   hd.appendChild(l); hd.appendChild(v); w.appendChild(hd); w.appendChild(inp); par.appendChild(w);
 }
 function check(par, obj, key, label, onchange){
@@ -69,6 +90,12 @@ function selectRow(par, label, options, getVal, setVal){
   REFRESH.push(() => { s.value = String(getVal()); });
   r.appendChild(l); r.appendChild(s); par.appendChild(r);
   return s;
+}
+/* switchable-component select (registry: app/backends.js) */
+function backendRow(par, comp, label){
+  const opts = listBackends(comp);
+  if (!opts.length) return null;
+  return selectRow(par, label, opts, () => B[comp], id => setBackend(comp, id));
 }
 function buttonRow(par, label, fn){
   const btn = document.createElement('div');
@@ -107,6 +134,7 @@ export function buildUI(hooks){
     check(b, Q, 'fftInterleave', 'Чередовать крупный каскад FFT');
     check(b, Q, 'gerstner', 'Герстнер вместо FFT (слабые GPU)');
     slider(b, Q, 'ssrSteps', 'Шаги SSR', 8, 64, 4, '', { dig: 0 });
+    slider(b, Q, 'cloudSteps', 'Шаги объёмных облаков', 12, 64, 4, '', { dig: 0 });
     slider(b, Q, 'bloomLevels', 'Уровни bloom', 1, 5, 1, '', { dig: 0, onchange: onBloomChange });
     slider(b, Q, 'meshRings', 'Кольца сетки', 120, 640, 20, '', { dig: 0, onchange: onMeshChange });
     slider(b, Q, 'meshSegs', 'Сегменты сетки', 180, 960, 20, '', { dig: 0, onchange: onMeshChange });
@@ -115,6 +143,10 @@ export function buildUI(hooks){
     b.appendChild(n);
     selectRow(b, 'Размер FFT', [[128, '128²'], [256, '256²'], [512, '512²'], [1024, '1024²']],
       () => N, v => { location.search = '?n=' + v; });
+    backendRow(b, 'water', 'Вода (реализация)');
+    const wn = document.createElement('div'); wn.className = 'note';
+    wn.textContent = 'WebGPU compute — IFFT в вычислительном пайплайне; без WebGPU — авто-фолбэк на FFT';
+    b.appendChild(wn);
   }, true);
 
   group('Компоненты', b => {
@@ -124,7 +156,7 @@ export function buildUI(hooks){
     check(b, F, 'swell2',     'Второй свелл', () => markDirty());
     check(b, F, 'island',     'Остров (выкл = открытый океан)', onIslandChange);
     check(b, F, 'buoys',      'Буи', onIslandChange);
-    check(b, F, 'boat',       'Катер (след Кельвина)', onIslandChange);
+    check(b, F, 'boat',       'Яхта 15,5 м (след Кельвина)', onIslandChange);
     check(b, F, 'birds',      'Морские птицы');
     check(b, F, 'audio',      'Звук (ветер / море / прибой)');
     slider(b, P, 'volume', '— громкость', 0, 1, 0.05, '');
@@ -162,17 +194,28 @@ export function buildUI(hooks){
     slider(b, P, 'windSpeed', 'Ветер', 0.5, 32, 0.1, ' м/с', { dirty: true, dig: 1 });
     slider(b, P, 'windDir', 'Направление', 0, 360, 1, '°', { dirty: true, dig: 0 });
     slider(b, P, 'fetch', 'Разгон', 5, 900, 1, ' км', { dirty: true, dig: 0 });
+    /* Coupled weather: derive the dependent quantities (foam coverage,
+       spindrift, rain ripple energy) from wind + fetch + rain via the
+       published relations in ocean/weather.js, instead of letting them be
+       set independently. See docs/WEATHER-2026-09-04.md. */
+    check(b, P, 'weatherCoupled', 'Связная погода (физика)');
+    /* Marine thermodynamics: with coupling on these three drive sea fog via
+       the dew-point criterion (ocean/seafog.js) instead of the fog slider. */
+    slider(b, P, 'airTemp',  'Температура воздуха', -20, 40, 0.5, ' °C');
+    slider(b, P, 'humidity', 'Влажность',            5, 100, 1,   ' %');
+    slider(b, P, 'seaTemp',  'Температура воды',    -2, 32, 0.5, ' °C');
     slider(b, P, 'depth', 'Глубина', 3, 3000, 1, ' м', { dirty: true, dig: 0 });
     slider(b, P, 'swell', 'Свелл', 0, 1, 0.01, '', { dirty: true });
     slider(b, P, 'spread', 'Направленность', 0, 1, 0.01, '', { dirty: true });
     slider(b, P, 'shortWaves', 'Срез коротких', 0, 0.05, 0.0005, '', { dirty: true, dig: 4 });
     slider(b, P, 'amplitude', 'Амплитуда', 0, 3, 0.01, '', { dirty: true });
     slider(b, P, 'choppiness', 'Острота', 0, 2.5, 0.01, '');
+    slider(b, P, 'h2Strength', 'Нелинейность (H2)', 0, 2, 0.05, '×');
     slider(b, P, 'timeScale', 'Скорость времени', 0, 3, 0.01, '×');
   }, true);
 
   group('Остров', b => {
-    selectRow(b, 'Тип', [['island', 'Вулканический'], ['atoll', 'Атолл'], ['archipelago', 'Архипелаг']],
+    selectRow(b, 'Тип', [['tropical', 'Тропический кай'], ['island', 'Вулканический'], ['atoll', 'Атолл'], ['archipelago', 'Архипелаг']],
       () => ISL.type, v => { ISL.type = v; onTerrainRebuild(); });
     buttonRow(b, 'Случайный остров 🎲', () => {
       ISL.seed = (Math.random() * 0x7fffffff) | 0;
@@ -208,11 +251,13 @@ export function buildUI(hooks){
   group('Пена', b => {
     slider(b, P, 'foamThreshold', 'Порог обрушения', -0.5, 1.5, 0.01, '');
     slider(b, P, 'foamStrength', 'Инъекция', 0, 4, 0.01, '');
-    slider(b, P, 'foamDecay', 'Затухание', 0.02, 2, 0.01, '');
+    slider(b, P, 'foamDecay', 'Затухание', 0.02, 2, 0.01, '×');
     slider(b, P, 'foamAmount', 'Покрытие', 0, 2, 0.01, '');
     slider(b, P, 'foamDrift', 'Дрейф ветром', 0, 3, 0.05, '×');
     slider(b, P, 'shoreWidth', 'Прибойная полоса', 0.2, 12, 0.1, ' м', { dig: 1 });
     slider(b, P, 'surf', 'Прибой (сила)', 0, 2, 0.05, '×');
+    slider(b, P, 'shoreFoam', 'След пены у берега', 0, 2, 0.05, '');
+    slider(b, P, 'shoreDecay', 'Скорость высыхания', 0.25, 4, 0.05, '×');
     check(b, F, 'spray', 'Брызги с гребней');
     slider(b, P, 'sprayAmount', 'Брызги (кол-во)', 0, 2, 0.05, '×');
     slider(b, P, 'marineSnow', 'Морской снег', 0, 2, 0.05, '×');
@@ -245,19 +290,46 @@ export function buildUI(hooks){
   }, true);
 
   group('Солнце и небо', b => {
-    slider(b, P, 'sunElev', 'Высота солнца', -15, 89, 0.1, '°', { dig: 1 });
-    slider(b, P, 'sunAzim', 'Азимут', 0, 360, 1, '°', { dig: 0 });
+    /* Elevation floor is -15°, not lower, and that bound is load-bearing.
+       Below about -15° the scene enters a state that does not exist in
+       nature as rendered: SUN.night saturates to 1.0 at -8.5° and the eye
+       adaptation (uniformSync `day = smoothstep(-15, 12, elev)`) reaches 0
+       at -15°, yet the Mie term keeps painting a lit orange sky with a
+       visible disc because turbidity is independent of elevation. Sky and
+       exposure then disagree — the sky says dusk, the meter says night —
+       and the frame fills with orange haze that reads as a dust storm.
+       A user report at -29° showed exactly that. Keep the slider inside
+       the range where the two agree. */
+    const astroDrives = () => ASTRO.enabled;
+    slider(b, P, 'sunElev', 'Высота солнца', -15, 89, 0.1, '°',
+           { dig: 1, disabled: astroDrives, live: SUN_SLIDER_REFRESH });
+    slider(b, P, 'sunAzim', 'Азимут', 0, 360, 1, '°',
+           { dig: 0, disabled: astroDrives, live: SUN_SLIDER_REFRESH });
     slider(b, P, 'turbidity', 'Мутность', 1, 12, 0.05, '');
     slider(b, P, 'rayleigh', 'Рэлей', 0, 4, 0.01, '');
     slider(b, P, 'mie', 'Ми', 0, 0.05, 0.0005, '', { dig: 4 });
     slider(b, P, 'mieG', 'Ми G', 0, 0.99, 0.005, '', { dig: 3 });
+    slider(b, P, 'spectralSky', 'Спектр неба', 0, 1, 0.01, '');
+    backendRow(b, 'sky', 'Небо (реализация)');
     slider(b, P, 'sunPower', 'Яркость солнца', 0, 8, 0.05, '');
     slider(b, P, 'skyGain', 'Яркость неба', 0.1, 3, 0.01, '');
     slider(b, P, 'cloudCover', 'Облачность', 0, 1, 0.01, '');
+    backendRow(b, 'clouds', 'Облака (реализация)');
     slider(b, P, 'moonPhase', 'Фаза луны', 0, 1, 0.01, '');
     slider(b, P, 'nightAmount', 'Глубина ночи', 0, 1, 0.01, '');
     check(b, P, 'eyeAdapt', 'Адаптация глаза');
     slider(b, P, 'purkinje', 'Эффект Пуркинье', 0, 1, 0.05, '');
+  }, true);
+
+  group('Атмосфера', b => {
+    slider(b, P, 'fog', 'Низкий туман', 0, 2, 0.01, '×');
+    slider(b, P, 'fogFalloff', 'Высота тумана', 2, 20, 0.1, ' м', { dig: 1 });
+    slider(b, P, 'haze', 'Дымка', 0, 4, 0.01, '×');
+    backendRow(b, 'fog', 'Туман (реализация)');
+    slider(b, Q, 'fogSteps', 'Шаги тумана', 16, 96, 4, '', { dig: 0 });
+    const n = document.createElement('div'); n.className = 'note';
+    n.textContent = 'туман — низкая банка у воды; дымка — морская аэрозоль до горизонта';
+    b.appendChild(n);
   }, true);
 
   group('Оптика воды', b => {
@@ -266,12 +338,13 @@ export function buildUI(hooks){
     slider(b, P, 'absorbG', 'Поглощение G', 0, 1.2, 0.005, '', { dig: 3 });
     slider(b, P, 'absorbB', 'Поглощение B', 0, 1.2, 0.005, '', { dig: 3 });
     colorRow(b, P, 'scatter', 'Цвет рассеяния');
-    colorRow(b, P, 'sss', 'Цвет SSS');
     slider(b, P, 'sssStrength', 'Сила SSS', 0, 5, 0.01, '');
     slider(b, P, 'refract', 'Рефракция', 0, 2, 0.01, '');
+    slider(b, P, 'dispersion', 'Хроматика', 0, 1.5, 0.005, '');
   }, true);
 
   group('Рендер', b => {
+    backendRow(b, 'tonemap', 'Тонмаппинг');
     slider(b, P, 'exposure', 'Экспозиция', 0.05, 4, 0.01, '');
     slider(b, P, 'bloom', 'Bloom', 0, 1.5, 0.01, '');
     slider(b, P, 'godRays', 'God rays', 0, 2, 0.01, '');
@@ -292,6 +365,13 @@ export function buildUI(hooks){
       `луна ${astroNow.moonEl.toFixed(1)}°/${astroNow.moonAz.toFixed(0)}° · ` +
       `фаза ${(astroNow.moonPhase * 100).toFixed(0)}%`;
     if (ASTRO.speed > 0 && astroDateInp) astroDateInp.value = ASTRO.dateISO;
+    /* The sun sliders are COMPUTED under real ephemerides — updateSun()
+       overwrites P.sunElev/sunAzim every frame. Without this the panel
+       showed whatever the user last dragged (a stale -29 in one report)
+       while the scene was lit from the ephemeris direction entirely, so
+       the readout contradicted both the render and the line above it.
+       Push the live values back into the DOM as they change. */
+    if (ASTRO.enabled) SUN_SLIDER_REFRESH.forEach(f => f());
   };
 
   group('Сервис', b => {

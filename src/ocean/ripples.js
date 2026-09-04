@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { RIP_N, RIP_SIZE, P } from '../config.js';
 import { makePass, renderer } from '../gfx.js';
 import { GL_HEAD } from '../shaders/chunks.js';
+import { random } from '../app/random.js';
 
 /* rg = (height, velocity) — half-float, linear, clamped */
 function ripRT(){
@@ -116,12 +117,12 @@ export function stepRipples(dt, camX, camZ){
   if (P.rain > 0){
     let n = P.rain * dt;
     while (n > 0 && drops.length < MAX_DROPS){
-      if (n < 1 && Math.random() > n) break;
+      if (n < 1 && random() > n) break;
       addDrop(
-        ripCenter.x + (Math.random() - 0.5) * RIP_SIZE * 0.92,
-        ripCenter.y + (Math.random() - 0.5) * RIP_SIZE * 0.92,
-        0.35 + Math.random() * 0.45,
-        (0.010 + Math.random() * 0.022) * P.splashStrength
+        ripCenter.x + (random() - 0.5) * RIP_SIZE * 0.92,
+        ripCenter.y + (random() - 0.5) * RIP_SIZE * 0.92,
+        0.35 + random() * 0.45,
+        (0.010 + random() * 0.022) * P.splashStrength
       );
       n -= 1;
     }

@@ -26,6 +26,7 @@ export const sprayU = {
   uTime:{ value: 0 },
   uWind:{ value: new THREE.Vector2(1, 0) },   // wind dir × speed
   uAmount:{ value: 1 },                       // spawn gate scale
+  uFocalPx:{ value: 800 },                    // perspective scale, set per frame
   uSunColor:{ value: new THREE.Vector3(1, 1, 1) },
   uAmbient:{ value: new THREE.Vector3(0.3, 0.4, 0.5) },
   uPixRatio:{ value: 1 },
@@ -45,6 +46,7 @@ in vec3 position;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform sampler2D uD0, uF0, uF1;
 uniform float uL0, uL1, uTime, uAmount, uPixRatio, uBoatSpeed;
+uniform float uFocalPx;   // viewport_height / (2*tan(fovY/2)) — px per unit at 1 m
 uniform vec3 uCamPos;
 uniform vec2 uWind;
 uniform vec4 uBoat;
@@ -99,7 +101,25 @@ void main(){
   vec4 mv = viewMatrix*vec4(p, 1.0);
   gl_Position = projectionMatrix*mv;
   float d = max(-mv.z, 0.5);
-  gl_PointSize = clamp(uPixRatio*(26.0 + 30.0*h21(vec2(id, 2.2)))/d, 1.0, 22.0);
+  /* Physical droplet size, not an arbitrary pixel budget.
+
+     This used (26 + 30*rand)/d px, which at the default window put a
+     particle at 4-8 px by 5 m and CLAMPED to 22 px inside 2 m. Wind-blown
+     spray drifts at ~0.6*U10, so a droplet spawned on the 6 m ring reaches
+     1-2 m from the eye within its lifetime and became a 22 px soft gaussian
+     — the white blobs floating over the water in the user's capture.
+
+     Torn crest spray is millimetric: a 3-8 mm droplet. Project that real
+     diameter through the same perspective the rest of the scene uses,
+     sizePx = f * D / d with f = viewport_height / (2*tan(fovY/2)), so a
+     droplet shrinks exactly like any other object and can never occupy a
+     large screen area. Floor at 1 px, ceiling at 5 so a near miss is a
+     bright speck rather than a cloud. */
+  float dropD = 0.003 + 0.005*h21(vec2(id, 2.2));   // 3-8 mm
+  gl_PointSize = clamp(uFocalPx*dropD/d, 1.0, 5.0);
+  /* Fade out the last couple of metres: a droplet that close is out of
+     focus for a real lens and, at this size, is mostly aliasing. */
+  vA *= smoothstep(0.6, 2.2, d);
   if (vA < 0.004) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);   // clip away
 }`,
   fragmentShader: `${GL_HEAD}
