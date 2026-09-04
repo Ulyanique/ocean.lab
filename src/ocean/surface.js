@@ -91,7 +91,7 @@ export const oceanU = mix2(SKY_U, {
 
 export const oceanMat = new THREE.RawShaderMaterial({
   glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms: oceanU,
-  vertexShader: `${GL_HEAD}${GL_RIPPLE}${GL_WAKE}
+  vertexShader: `${GL_HEAD}${GL_NOISE}${GL_RIPPLE}${GL_WAKE}
 in vec3 position;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos;

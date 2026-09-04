@@ -18,7 +18,7 @@
 import * as THREE from 'three';
 import { CASC_L, TERRAIN_SIZE, SHORE_N, SHORE_SIZE, P } from '../config.js';
 import { makePass, renderer } from '../gfx.js';
-import { GL_HEAD } from '../shaders/chunks.js';
+import { GL_HEAD, GL_NOISE } from '../shaders/chunks.js';
 import { GL_SURF } from '../shaders/surf.js';
 import { terrainTex } from '../terrain.js';
 
@@ -39,7 +39,7 @@ function shoreRT(){
 const rtA = shoreRT(), rtB = shoreRT();
 let cur = rtA, prv = rtB;
 
-const shorePass = makePass(`${GL_HEAD}
+const shorePass = makePass(`${GL_HEAD}${GL_NOISE}
 uniform sampler2D uPrev;
 uniform sampler2D uD0, uD1, uTerrain;
 uniform float uN, uSize, uDt, uDecayR, uDecayG;
