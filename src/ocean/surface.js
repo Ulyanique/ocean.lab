@@ -303,10 +303,11 @@ void main(){
   /* cloud shadows: drifting dark patches — every direct-sun term dims */
   float cShad = cloudShadow(vW.xz, uCamPos.xz);
   vec3 sunC = uSunColor*cShad;
-  /* Filter direct sunlight through water absorption so warm sunset rays
-     become golden-blue in water instead of turning into olive-green gunk */
-  vec3 sunInWater = sunC * exp(-uAbsorb * 1.8);
-  vec3 inScat = uScatter*(zenAmb*1.1 + sunInWater*0.12);
+  /* Water in-scattering: sky ambient + deeply attenuated solar fill.
+     Water's strong red absorption (0.34 vs 0.048) removes the solar orange
+     and leaves a natural deep turquoise-navy body color under sunlight. */
+  vec3 sunScat = sunC * exp(-uAbsorb * 8.0);
+  vec3 inScat = uScatter*(zenAmb*0.85 + sunScat*0.18);
   vec3 behind = vec3(0.0);
   vec3 refracted;
   if (uUseRefract > 0.5){

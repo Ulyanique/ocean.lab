@@ -167,7 +167,7 @@ export const P = {
   eyeAdapt: true, purkinje: 0.7,
   // water optics
   clarity: 1.0, absorbR: 0.34, absorbG: 0.085, absorbB: 0.048,
-  scatter: '#0f5f6b', sssStrength: 1.5, refract: 0.55, dispersion: 0.6,
+  scatter: '#0d4a62', sssStrength: 1.5, refract: 0.55, dispersion: 0.6,
   // render — calibrated for Neutral tonemapping; adaptation is applied on top
   exposure: 0.82, bloom: 0.18, godRays: 0.85, glitter: 1.0,
   wire: false
