@@ -74,6 +74,11 @@ export const oceanU = mix2(SKY_U, {
   /* interactive ripple field */
   uRip:{ value: null }, uRipCenter:{ value: new THREE.Vector2() },
   uRipSize:{ value: RIP_SIZE }, uRippleAmp:{ value: 1.0 }, uUseRip:{ value: 1.0 },
+  /* Rain "frosting": mean-square slope added by the impact-ring field
+     (app/precip.js ringWaveMSS). Rain roughens the specular lobe — at
+     50 mm/h the ring mss is ~40% of the Cox-Munk clean-surface mss at
+     5 m/s, which is why heavy rain visibly dulls a calm sea. */
+  uRainMSS:{ value: 0.0 },
   /* persistent shore swash memory (G13) — sampled in the VERTEX shader so it
      costs no fragment texture unit (the fragment shader sits at 15 of 16) */
   uShore:{ value: null },
@@ -166,7 +171,7 @@ uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uFoamColor;
 uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
               uSSSStrength,uRefract,uUseRefract,uDispersion,uSSR,uUnderwater,uGlitter,uUseRip,uSurf,
-              uShoreFoam,uWindSpeed${REPRO_MODE ? ',uReproOutput' : ''};
+              uShoreFoam,uWindSpeed,uRainMSS${REPRO_MODE ? ',uReproOutput' : ''};
 uniform vec4 uMicro[4];    /* (dirx, dirz, k 1/m, slope) — sub-grid capillary ripples */
 uniform int uCasc, uSSRSteps;
 uniform vec2 uResolution;
@@ -273,7 +278,10 @@ void main(){
        the distance fade removed from the shading normal */
     float muFull = 0.35 + 0.085*max(0.0, uWindSpeed - 3.0);
     float ripVar = 0.0021*muFull*muFull*(1.0 - sat(mu/max(muFull, 1e-3)));
-    rough = clamp(sqrt(rough*rough + footVar + ripVar), rough, 0.42);
+    /* Rain impact rings add slope variance on top of the geometric and
+       micro-ripple terms. Variances add, so this is a sum under the same
+       sqrt — the specular lobe widens exactly as the sea is frosted. */
+    rough = clamp(sqrt(rough*rough + footVar + ripVar + uRainMSS), rough, 0.42);
   }
 
   /* ---- foam: whitecaps (Jacobian) + ambient breakup + shoreline ------ */

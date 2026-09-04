@@ -44,6 +44,7 @@ import { taaJitter, taaResolve, taaResize } from './app/taa.js';
 function allocTargets(){ allocTargetsBase(); taaResize(); cloudsResize(); }
 import { syncUniforms, eyeAdaptation, WEATHER_OUT } from './app/uniformSync.js';
 import { measureExposure } from './app/exposure.js';
+import { dropFlux, ringWaveMSS } from './app/precip.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
 import { renderIBL } from './app/ibl.js';
 import { renderRays } from './app/rays.js';
@@ -368,7 +369,13 @@ function loop(now){
     rainU.uTime.value = simTime;
     const ra = P.windDir * Math.PI / 180;
     rainU.uWind.value.set(Math.cos(ra) * P.windSpeed, Math.sin(ra) * P.windSpeed);
-    rainU.uDensity.value = Math.min(1, P.rain / 80);
+    /* Streak density from the actual drop flux (app/precip.js), not a
+       linear guess. The Marshall-Palmer flux of visible drops (D >= 0.8 mm,
+       below which a drop is invisible against the sky) grows roughly as
+       R^0.55, not as R: at 5 mm/h the true relative density is 0.17 where
+       the old min(1, R/80) said 0.06 — nearly 3x too sparse for light rain,
+       which is exactly the regime that reads as "drizzle" on screen. */
+    rainU.uDensity.value = Math.min(1, dropFlux(P.rain, 0.8)/dropFlux(80, 0.8));
     const rna = 1 - SUN.night * 0.9;
     rainU.uAmbient.value.set(0.38 * rna, 0.43 * rna, 0.50 * rna);
   }

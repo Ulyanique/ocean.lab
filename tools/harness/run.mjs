@@ -899,5 +899,60 @@ console.log('── V: sea fog (dew-point criterion)');
         frameErrors[0] && String(frameErrors[0].message));
 }
 
+/* ── W: precipitation microphysics is actually WIRED
+   app/precip.js is fully validated by tools/precip-check.mjs, but a
+   validated module that nothing imports renders nothing. This scenario
+   exists because that is exactly what happened: precip.js was adopted and
+   tested, and for one pass no renderer code imported it at all. Assert the
+   uniforms move, not just that the maths is right. */
+console.log('── W: precipitation wiring (drop flux → uniforms)');
+{
+  const precip = await import('../../src/app/precip.js');
+  const { rainU } = await import('../../src/app/rain.js');
+  const r0 = P.rain, c0 = P.weatherCoupled;
+
+  /* Streak density must follow the DSD flux, not a linear ramp. */
+  P.weatherCoupled = true;
+  P.rain = 5; clearFrameErrors(); frames(3);
+  const d5 = rainU.uDensity.value;
+  P.rain = 50; frames(3);
+  const d50 = rainU.uDensity.value;
+  check('rain streak density follows the drop flux',
+        d5 > 0 && d50 > d5, `R=5 → ${d5.toFixed(3)}, R=50 → ${d50.toFixed(3)}`);
+  /* The distinguishing property: flux grows sublinearly in R, so light rain
+     is denser than a linear ramp would make it. */
+  check('density is sublinear in rain rate (not the old min(1, R/80))',
+        d5 > 5/80*1.5, `${d5.toFixed(3)} vs linear ${(5/80).toFixed(3)}`);
+  check('density matches precip.dropFlux exactly',
+        Math.abs(d50 - Math.min(1, precip.dropFlux(50, 0.8)/precip.dropFlux(80, 0.8))) < 1e-9);
+
+  /* Rain frosting must reach the ocean shader. */
+  P.rain = 0; frames(2);
+  const mss0 = oceanU.uRainMSS.value;
+  P.rain = 50; frames(2);
+  const mss50 = oceanU.uRainMSS.value;
+  check('rain adds mean-square slope to the water', mss50 > mss0,
+        `${mss0.toFixed(5)} → ${mss50.toFixed(5)}`);
+  check('the frosting matches precip.ringWaveMSS',
+        Math.abs(mss50 - precip.ringWaveMSS(50)) < 1e-9,
+        `${mss50.toFixed(5)} vs ${precip.ringWaveMSS(50).toFixed(5)}`);
+
+  /* Uncoupled must leave the shipped look untouched. */
+  P.weatherCoupled = false; frames(2);
+  check('uncoupled leaves the water unfrosted', oceanU.uRainMSS.value === 0);
+
+  /* Whole rain range renders. */
+  P.weatherCoupled = true;
+  for (const r of [0, 1, 10, 50, 150]){
+    P.rain = r; clearFrameErrors(); frames(2);
+    check('rain sweep R=' + r + ' mm/h frames clean', frameErrors.length === 0,
+          frameErrors[0] && String(frameErrors[0].message));
+  }
+
+  P.rain = r0; P.weatherCoupled = c0; clearFrameErrors(); frames(3);
+  check('restored rain frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);

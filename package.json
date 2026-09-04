@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node tools/glsl-check.mjs && node tools/probes.mjs && node tools/wgpu-probe.mjs && node tools/repro-check.mjs && node tools/hydro-numeric.mjs && node tools/jerlov-check.mjs && node tools/weather-check.mjs && node tools/seafog-check.mjs && node tools/precip-check.mjs && node tools/harness/run.mjs && node tools/sampler-budget.mjs",
+    "test": "node tools/glsl-check.mjs && node tools/probes.mjs && node tools/wgpu-probe.mjs && node tools/repro-check.mjs && node tools/hydro-numeric.mjs && node tools/jerlov-check.mjs && node tools/weather-check.mjs && node tools/seafog-check.mjs && node tools/precip-check.mjs && node tools/wiring-check.mjs && node tools/harness/run.mjs && node tools/sampler-budget.mjs",
     "lint:glsl": "node tools/glsl-check.mjs",
     "samplers": "node tools/sampler-budget.mjs",
     "probes": "node tools/probes.mjs",
@@ -13,6 +13,7 @@
     "weather": "node tools/weather-check.mjs",
     "seafog": "node tools/seafog-check.mjs",
     "precip": "node tools/precip-check.mjs",
+    "wiring": "node tools/wiring-check.mjs",
     "golden": "node tools/golden-check.mjs",
     "wgpu": "node tools/wgpu-probe.mjs",
     "repro:check": "node tools/repro-check.mjs",

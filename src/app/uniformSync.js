@@ -9,6 +9,7 @@ import { rippleTexture, ripCenter, ripplesActive } from '../ocean/ripples.js';
 import { oceanU, oceanMat } from '../ocean/surface.js';
 import { jerlovAt } from '../ocean/jerlov.js';
 import { deriveWeather } from '../ocean/weather.js';
+import { ringWaveMSS } from './precip.js';
 import { raysPrePass, finalPass } from '../post.js';
 import { T } from './targets.js';
 
@@ -192,6 +193,12 @@ export function syncUniforms(t){
     }
   }
   oceanU.uRippleAmp.value   = rippleAmp;   // coupled: rain momentum flux
+  /* Rain frosting: the impact-ring field adds mean-square slope, widening
+     the specular lobe (app/precip.js ringWaveMSS, anchored to Tsimplis'
+     measured ring spectrum). Only under coupled weather, so the default
+     look is untouched; F.ripples gates it with the rest of the rain. */
+  oceanU.uRainMSS.value = (P.weatherCoupled && F.ripples)
+    ? ringWaveMSS(P.rain) : 0.0;
   /* ripple sampling also sleeps when the field has decayed to zero */
   oceanU.uUseRip.value      = F.ripples && ripplesActive() ? 1.0 : 0.0;
   oceanU.uRip.value         = rippleTexture();
