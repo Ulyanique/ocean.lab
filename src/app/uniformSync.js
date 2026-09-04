@@ -221,18 +221,17 @@ export function syncUniforms(t){
   finalPass.u.uUWDensity.value = 0.030 * (aMean/aRef);
   finalPass.u.uUWAbsorb.value  = aMean;
   finalPass.u.uSnow.value      = P.marineSnow;
-  /* Measured exposure replaces the elevation heuristic's level once a frame
-     has been metered; the heuristic keeps only its glare response (looking
-     into the sun) since the metering window clips the disc.  P.exposure
-     stays a per-scene creative offset relative to its 0.82 default. */
+  /* Measured exposure (app/exposure.js) supersedes the elevation heuristic's
+     LEVEL once a frame has been metered; the heuristic keeps its glare
+     response (looking into the sun), since the metering window deliberately
+     clips the solar disc so a single bright object cannot drive the whole
+     frame dark. The heuristic also supplies the bounds: a night sky must not
+     be metered up to daylight, and a white-out must not be metered down.
+     P.exposure stays a per-scene creative offset relative to its 0.82
+     default. */
   const heur = P.exposure * adaptGain;
-  finalPass.u.uExposure.value = heur;
-  /* metered level (app/exposure.js) is applied in the final pass as
-     clamp(key/2^EV, heur/3, heur·2)·(1 − 0.45·glare): the heuristic still
-     provides the night floor (a starless sky must not be metered up to
-     daylight) and the daytime ceiling; P.exposure stays a per-scene
-     creative offset relative to its 0.82 default */
-  finalPass.u.uAEKey.value = 0.18*P.autoExposureKey*(P.exposure/0.82);
+  finalPass.u.uExposure.value  = heur;
+  finalPass.u.uAEKey.value     = 0.18*P.autoExposureKey*(P.exposure/0.82);
   finalPass.u.uAEBounds.value.set(heur/3.0, heur*2.0, 1.0 - 0.45*glare);
   /* scotopic factor: rods dominate in deep night, cones return in
      moonlight — scale Purkinje by night depth and moon absence */

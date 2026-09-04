@@ -179,6 +179,11 @@ export function buildUI(hooks){
        published relations in ocean/weather.js, instead of letting them be
        set independently. See docs/WEATHER-2026-09-04.md. */
     check(b, P, 'weatherCoupled', 'Связная погода (физика)');
+    /* Marine thermodynamics: with coupling on these three drive sea fog via
+       the dew-point criterion (ocean/seafog.js) instead of the fog slider. */
+    slider(b, P, 'airTemp',  'Температура воздуха', -20, 40, 0.5, ' °C');
+    slider(b, P, 'humidity', 'Влажность',            5, 100, 1,   ' %');
+    slider(b, P, 'seaTemp',  'Температура воды',    -2, 32, 0.5, ' °C');
     slider(b, P, 'depth', 'Глубина', 3, 3000, 1, ' м', { dirty: true, dig: 0 });
     slider(b, P, 'swell', 'Свелл', 0, 1, 0.01, '', { dirty: true });
     slider(b, P, 'spread', 'Направленность', 0, 1, 0.01, '', { dirty: true });

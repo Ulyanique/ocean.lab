@@ -23,7 +23,8 @@
 import {
   BEAUFORT, beaufort, significantHeight, peakPeriod, whitecapFraction,
   medianDropDiameter, dropFallSpeed, rainVisibility, deriveWeather, PM_ENERGY,
-  whitecapFractionRaw, MONAHAN_VALID_MAX, WHITECAP_CEILING
+  whitecapFractionRaw, MONAHAN_VALID_MAX, WHITECAP_CEILING,
+  rainVisibilityFromDSD, RAIN_VIS_K
 } from '../src/ocean/weather.js';
 
 let pass = 0, fail = 0;
@@ -147,14 +148,57 @@ console.log('── 7. visibility responds to rain and wind');
 check('heavy rain cuts visibility below light rain',
       rainVisibility(50) < rainVisibility(1),
       `${rainVisibility(50).toFixed(2)} km < ${rainVisibility(1).toFixed(2)} km`);
-check('even a downpour leaves a kilometre of visibility (rain is not fog)',
-      rainVisibility(50) > 0.05, rainVisibility(50).toFixed(3) + ' km');
+/* The closed form must agree with the distribution it is derived from.
+   A loose ">50 m" bound previously let a factor-of-TEN error ship: the
+   constant was 1.1 instead of 10.7, putting light rain at fog visibility.
+   Cross-check both routes at every rate instead. */
+let dsdAgrees = true, worst = 0;
+for (const R of [0.5, 1, 2, 5, 10, 25, 50, 100]){
+  const closed = rainVisibility(R), numeric = rainVisibilityFromDSD(R);
+  const err = Math.abs(closed - numeric)/numeric;
+  worst = Math.max(worst, err);
+  if (err > 0.05) dsdAgrees = false;
+}
+check('closed form agrees with the Marshall-Palmer DSD integral (<5%)',
+      dsdAgrees, 'worst ' + (worst*100).toFixed(1) + '%');
+check('the constant is the derived 10.7, not a hand-fitted value',
+      Math.abs(RAIN_VIS_K - 10.7) < 0.05, String(RAIN_VIS_K));
+/* Absolute anchors from the WMO No. 8 / Met Office visibility-in-rain
+   tables — these are what the loose bound should always have been. */
+check('light rain (1 mm/h) leaves ~10 km, not fog',
+      rainVisibility(1) > 8 && rainVisibility(1) < 13,
+      rainVisibility(1).toFixed(2) + ' km');
+check('moderate rain (10 mm/h) leaves ~2.5 km',
+      rainVisibility(10) > 1.8 && rainVisibility(10) < 3.5,
+      rainVisibility(10).toFixed(2) + ' km');
+check('a 50 mm/h downpour still leaves ~1 km (rain is not fog)',
+      rainVisibility(50) > 0.6 && rainVisibility(50) < 1.4,
+      rainVisibility(50).toFixed(2) + ' km');
 check('a calm clear day sees tens of kilometres',
       deriveWeather({ u10: 3, rain: 0 }).visibilityKm > 20,
       deriveWeather({ u10: 3, rain: 0 }).visibilityKm.toFixed(1) + ' km');
+/* Force 6 is a clear day: nothing is lofted yet, so a "wind haze" term must
+   not already be eating the horizon. The old 60/(1+0.06U^2) curve reported
+   7.3 km here, which is haze-grade visibility on a bright breezy afternoon. */
+check('a fresh breeze (force 6) is still a clear day, not hazy',
+      deriveWeather({ u10: 12, rain: 0 }).visibilityKm > 20,
+      deriveWeather({ u10: 12, rain: 0 }).visibilityKm.toFixed(1) + ' km');
+check('visibility only collapses once spindrift begins (force 7+)',
+      deriveWeather({ u10: 20, rain: 0 }).visibilityKm <
+      deriveWeather({ u10: 12, rain: 0 }).visibilityKm*0.5,
+      `${deriveWeather({u10:12}).visibilityKm.toFixed(1)} → ${deriveWeather({u10:20}).visibilityKm.toFixed(1)} km`);
+check('a hurricane is heavily obscured by spray',
+      deriveWeather({ u10: 33, rain: 0 }).visibilityKm < 3,
+      deriveWeather({ u10: 33, rain: 0 }).visibilityKm.toFixed(1) + ' km');
 check('a storm with rain is heavily obscured',
       deriveWeather({ u10: 25, rain: 30 }).visibilityKm < 3,
       deriveWeather({ u10: 25, rain: 30 }).visibilityKm.toFixed(2) + ' km');
+/* In a storm the wind-lofted spray haze, not the rain, is the limiting
+   obscurant — the model must pick whichever is more restrictive. */
+check('storm visibility is set by the spray haze, not the rain alone',
+      deriveWeather({ u10: 25, rain: 30 }).visibilityKm <
+      rainVisibility(30) + 1e-9,
+      `${deriveWeather({u10:25,rain:30}).visibilityKm.toFixed(2)} km vs rain-only ${rainVisibility(30).toFixed(2)} km`);
 
 console.log('── 8. spray onset matches the Beaufort description');
 /* Beaufort force 7 (13.9 m/s): "spindrift begins to be seen".
@@ -178,6 +222,30 @@ check('calm water has no spray and no rain momentum',
       calm.spray === 0 && calm.rainMomentum === 0);
 check('every derived quantity is finite',
       Object.values(storm).every(v => typeof v !== 'number' || Number.isFinite(v)));
+
+console.log('── 10. cross-module agreement with app/precip.js');
+/* Two modules independently model Marshall-Palmer rain: ocean/weather.js
+   (closed form) and app/precip.js (full DSD moment integration, adopted
+   from arena/01a068aa). They must not drift apart — a divergence means one
+   of them has been edited without the other, which is exactly how the 10x
+   visibility error survived in the first place. */
+{
+  const precip = await import('../src/app/precip.js');
+  let agree = true, worstErr = 0;
+  for (const R of [1, 2, 5, 10, 25, 50, 100]){
+    const vWeather = rainVisibility(R);
+    const vPrecip = 3.912/precip.rainExtinction(R)/1000;
+    const err = Math.abs(vWeather - vPrecip)/vPrecip;
+    worstErr = Math.max(worstErr, err);
+    if (err > 0.05) agree = false;
+  }
+  check('weather.js and precip.js agree on rain visibility (<5%)',
+        agree, 'worst ' + (worstErr*100).toFixed(1) + '%');
+  /* Both must also agree that drops get bigger and faster with rate. */
+  check('both modules agree drops grow with rain rate',
+        (medianDropDiameter(50) > medianDropDiameter(1)) &&
+        (precip.mpLambda(50) < precip.mpLambda(1)));
+}
 
 console.log(`\n${pass + fail} checks, ${fail ? fail + ' FAILURE(S)' : 'all pass'}`);
 process.exitCode = fail ? 1 : 0;

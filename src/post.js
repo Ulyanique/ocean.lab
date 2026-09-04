@@ -203,13 +203,7 @@ void main(){
      gradient noise is periodic in x (~15 px) and, at high fog density,
      that lattice surfaced as a visible grid over the whole frame; a 3D
      hash has no such period. */
-  /* The third hash component is the TAA jitter index, so the march offset
-     changes every frame instead of being frozen to the pixel. A static
-     jitter turns the ray-march step into fixed structural noise that the
-     history can never average out — visible as a standing ripple over the
-     lower frame at high fog density. Keyed to the TAA cycle (not wall
-     clock) so reference captures stay bit-reproducible. */
-  vec3 h3 = vec3(gl_FragCoord.xy, uJitter);
+  vec3 h3 = vec3(gl_FragCoord.xy, 0.0);
   h3 = fract(h3*0.1031);
   h3 += dot(h3, h3.zyx + 31.32);
   float jit = fract((h3.x + h3.y)*h3.z);

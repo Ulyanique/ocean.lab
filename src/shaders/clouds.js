@@ -275,14 +275,6 @@ void main(){
      48).  μ ± γσ tracks the true signal envelope and lets the history
      accumulate while still rejecting genuine disocclusion. */
   vec4 cur = texture(tCurrent, vUv);
-  /* 3×3 VARIANCE clipping (Salvi-style m ± γσ): with a 1-spp jittered
-     march every tap is an independent noisy estimate, and a tight envelope
-     around them turns the history into a random walk that NEVER converges
-     (the frozen grain measured in the reference frames).  Variance stats
-     are a more stable envelope than a raw min/max AABB — outliers widen a
-     min/max box but only nudge σ — and the γ=1.5 margin still lets the
-     history average toward the mean; the midplane reprojection carries
-     motion, and clouds drift slowly, so ghosting stays invisible. */
   vec4 m1 = vec4(0.0), m2 = vec4(0.0);
   for (int y = -1; y <= 1; y++)
     for (int x = -1; x <= 1; x++){

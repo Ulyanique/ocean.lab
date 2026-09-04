@@ -43,12 +43,12 @@ import { taaJitter, taaResolve, taaResize } from './app/taa.js';
 /* target realloc + TAA history + cloud buffers always go together */
 function allocTargets(){ allocTargetsBase(); taaResize(); cloudsResize(); }
 import { syncUniforms, eyeAdaptation, WEATHER_OUT } from './app/uniformSync.js';
+import { measureExposure } from './app/exposure.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
 import { renderIBL } from './app/ibl.js';
 import { renderRays } from './app/rays.js';
 import { renderFog } from './app/fog.js';
 import { renderBloom } from './app/bloom.js';
-import { measureExposure } from './app/exposure.js';
 import { hudTick } from './app/hud.js';
 import { shaderWatch } from './app/shaderWatch.js';
 import { autoQualityTick } from './app/autoQuality.js';
@@ -441,12 +441,17 @@ function loop(now){
   /* ---- post chain ---- */
   const sceneTex = taaResolve();       // TAA history (or mainRT when off)
   renderRays(under, sceneTex);
+  skyMat.uniforms.uUnderSky.value = under;
+  skyMat.uniforms.uUnderBody.value.copy(finalPass.u.uUWColor.value).multiplyScalar(0.55);
   const fogOn = renderFog(under, simTime);
-  /* log-average metering of what will be composited (scene ⊕ fog); async
-     readback, the gain lands one frame later through syncUniforms */
+  /* Measured auto-exposure (app/exposure.js): log-average metering of what
+     will actually be composited (scene ⊕ fog). Entirely GPU-resident — no
+     readback, no stall — so the gain is available the same frame. */
   const adaptTex = measureExposure(sceneTex, T.RW, T.RH, dt, T.fogRT.texture, fogOn);
   finalPass.u.uAdapt.value = adaptTex;
   finalPass.u.uAEOn.value = adaptTex ? 1.0 : 0.0;
+  finalPass.u.uProjInv.value.copy(camera.projectionMatrixInverse);
+  finalPass.u.uViewInv.value.copy(camera.matrixWorld);
   const nBloom = renderBloom(sceneTex);
 
   finalPass.u.uScene.value = sceneTex;
