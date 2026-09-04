@@ -311,6 +311,11 @@ function loop(now){
     boatU.uPos.value.set(boatState.x, boatState.z);
     boatU.uFwd.value.set(boatState.fx, boatState.fz);
     boatU.uCamPos.value.copy(camera.position);
+    /* forward speed and the dominant wave direction drive the encounter
+       frequency in the flotation model (shaders/hydro.js) */
+    boatU.uSpeed.value = P.boatSpeed;
+    boatU.uWaveDir.value.set(Math.cos(P.windDir * Math.PI / 180),
+                             Math.sin(P.windDir * Math.PI / 180));
     /* outward heel on the circle: tan φ = a_c/g = U²/(R·g), softened */
     boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed /
                                    (boatState.radius * 9.81)) * 2.2;

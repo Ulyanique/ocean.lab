@@ -11,7 +11,7 @@ async function importChunks(href) {
 }
 const U = (p) => new URL(p, import.meta.url).href;
 await importChunks(U('../src/shaders/chunks.js'));
-for (const f of ['head.js','dispersion.js','depth.js','noise.js','ripple.js','wake.js','surf.js','tonemap.js','clouds.js','ibl.js'])
+for (const f of ['head.js','dispersion.js','depth.js','noise.js','ripple.js','wake.js','surf.js','hydro.js','tonemap.js','clouds.js','ibl.js'])
   await importChunks(U('../src/shaders/' + f));
 for (const f of ['uniforms.js','clouds.js','night.js','core.js'])
   await importChunks(U('../src/shaders/sky/' + f));

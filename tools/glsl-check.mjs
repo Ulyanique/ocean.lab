@@ -22,6 +22,7 @@ import { parse } from '@shaderfrog/glsl-parser';
 import { GL_HEAD } from '../src/shaders/head.js';
 import { GL_DISPERSION, GL_NOISE, GL_DEPTH, GL_RIPPLE, GL_WAKE, GL_SKY } from '../src/shaders/chunks.js';
 import { GL_SURF } from '../src/shaders/surf.js';
+import { GL_HYDRO } from '../src/shaders/hydro.js';
 import { TONEMAP_GLSL } from '../src/shaders/tonemap.js';
 import { GL_SKY_UNIFORMS } from '../src/shaders/sky/uniforms.js';
 import { GL_SKY_CLOUDS } from '../src/shaders/sky/clouds.js';
@@ -63,6 +64,7 @@ const chunks = [
   ['shaders/ripple (GL_RIPPLE)', GL_RIPPLE],
   ['shaders/wake (GL_WAKE)', GL_WAKE],
   ['shaders/surf (GL_SURF)', GL_SURF],
+  ['shaders/hydro (GL_HYDRO)', GL_HYDRO],
   ['shaders/sky/uniforms', GL_SKY_UNIFORMS],
   ['shaders/sky/clouds', GL_SKY_CLOUDS],
   ['shaders/sky/night', GL_SKY_NIGHT],
@@ -96,6 +98,7 @@ void main(){
 }`;
 const units = [
   ['sky dome (GL_HEAD+GL_SKY)', GL_HEAD + GL_SKY],
+  ['hydro flotation (GL_HEAD+GL_HYDRO)', GL_HEAD + GL_HYDRO],
   ['clouds: volume pass', GL_HEAD + GL_CLOUD_UNIFORMS + GL_CLOUD_NOISE + GL_CLOUD_MARCH + GL_CLOUD_VOL],
   ['clouds: environment pass', CLOUD_ENV_TEST],
   ['clouds: shadow pass', GL_HEAD + GL_CLOUD_UNIFORMS + GL_CLOUD_NOISE + GL_CLOUD_SHADOW],

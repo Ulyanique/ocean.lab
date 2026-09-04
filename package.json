@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node tools/glsl-check.mjs && node tools/probes.mjs && node tools/wgpu-probe.mjs && node tools/repro-check.mjs && node tools/harness/run.mjs && node tools/sampler-budget.mjs",
+    "test": "node tools/glsl-check.mjs && node tools/probes.mjs && node tools/wgpu-probe.mjs && node tools/repro-check.mjs && node tools/hydro-numeric.mjs && node tools/harness/run.mjs && node tools/sampler-budget.mjs",
+    "hydro": "node tools/hydro-numeric.mjs",
     "lint:glsl": "node tools/glsl-check.mjs",
     "samplers": "node tools/sampler-budget.mjs",
     "probes": "node tools/probes.mjs",
