@@ -75,10 +75,10 @@ upPass.mat.transparent = true;
    per-pixel white-noise dither.                                        */
 export const raysPrePass = makePass(`${GL_HEAD}
 in vec2 vUv;
-uniform sampler2D uScene;
+uniform sampler2D uScene, uDepth;
 uniform vec2  uSunUV;
 uniform vec2  uTexel;
-uniform float uSunVis, uStrength, uAspect;
+uniform float uSunVis, uStrength, uAspect, uUnder;
 uniform vec3  uTint;
 layout(location=0) out vec4 oC;
 vec3 tap(vec2 o){ return texture(uScene, clamp(vUv + o*uTexel, vec2(0.001), vec2(0.999))).rgb; }
@@ -86,16 +86,18 @@ void main(){
   /* 4-tap box: stabilises the half-res source */
   vec3 c = (tap(vec2(-0.5,-0.5)) + tap(vec2(0.5,-0.5))
           + tap(vec2(-0.5, 0.5)) + tap(vec2(0.5, 0.5)))*0.25;
+  /* under water, pixels at the far plane are sky leaking past the ocean
+     grid rim (the composite turns them into water body): they must not
+     seed the light shafts as a bright "Snell window" band */
+  if (uUnder > 0.5 && texture(uDepth, vUv).r >= 0.99999) c = vec3(0.0);
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
-  /* keep direct sun transmission through Snell window; distance from uSunUV
-     filters out distant crests while letting central sunbeams form shafts */
+  /* keep only bright transmission through the surface (Snell window, sun) */
+  vec3 b = c*smoothstep(0.30, 1.5, lum);
   float dist = length((uSunUV - vUv)*vec2(uAspect, 1.0));
-  float fall = exp(-dist*1.2);
-  float thresh = 0.22 + 0.65*smoothstep(0.0, 0.8, dist);
-  vec3 b = c*smoothstep(thresh, thresh + 1.2, lum);
-  oC = vec4(b*uTint*(fall*uSunVis*uStrength*3.2), 1.0);
-}`, { uScene:{ value: null }, uSunUV:{ value: new THREE.Vector2(0.5, 0.8) },
-      uTexel:{ value: new THREE.Vector2() }, uSunVis:{ value: 0 },
+  float fall = exp(-dist*0.8);
+  oC = vec4(b*uTint*(fall*uSunVis*uStrength*2.2), 1.0);
+}`, { uScene:{ value: null }, uDepth:{ value: null }, uSunUV:{ value: new THREE.Vector2(0.5, 0.8) },
+      uTexel:{ value: new THREE.Vector2() }, uSunVis:{ value: 0 }, uUnder:{ value: 0 },
       uStrength:{ value: 0.8 }, uAspect:{ value: 1 },
       uTint:{ value: new THREE.Vector3(0.25, 0.65, 0.7) } });
 
@@ -236,10 +238,12 @@ uniform float uExposure, uBloomStr, uUnder, uUWDensity, uTime, uVignette, uGrain
 uniform float uFogOn;
 uniform float uNightVision;    // scotopic factor: Purkinje shift + rod desaturation
 uniform float uCamDepth;       // camera depth below the surface, m
+uniform vec3  uCamPosW;        // camera world position (marine-snow anchoring)
 uniform float uUWAbsorb;       // mean water absorption for depth grading
+uniform vec3  uUWAbsorbRGB;    // measured spectral absorption
 uniform float uSnow;           // marine-snow particle density
 uniform float uWet;            // wet-lens factor: droplets after surfacing
-uniform vec3 uUWColor, uCamPos, uSunDir;
+uniform vec3 uUWColor;
 uniform mat4 uProjInv, uViewInv;   // world-ray reconstruction (underwater grading)
 layout(location=0) out vec4 oC;
 
@@ -249,29 +253,6 @@ vec3 worldRayDir(vec2 uv){
   vec4 v = uProjInv*ndc;
   v.xyz /= v.w;
   return normalize((uViewInv*vec4(v.xyz, 0.0)).xyz);
-}
-
-/* ── 3D dynamic suspended marine snow / plankton motes in world space ─ */
-float marineSnow3D(vec3 ro, vec3 rd, float time, vec3 sunD){
-  float total = 0.0;
-  for (int L = 0; L < 3; L++){
-    float depth = (L == 0) ? 2.2 : ((L == 1) ? 5.5 : 12.0);
-    vec3 p = ro + rd*depth;
-    vec3 drift = vec3(sin(time*0.45 + p.z*0.35)*0.35, -time*0.14, cos(time*0.35 + p.x*0.35)*0.35);
-    vec3 cell = (p + drift)*((L == 0) ? 1.6 : ((L == 1) ? 0.95 : 0.55));
-    vec3 id = floor(cell), f = fract(cell) - 0.5;
-    float h = fract(sin(dot(id, vec3(127.1, 311.7, 74.7)))*43758.5453);
-    if (h < 0.48){
-      vec3 pt = vec3(fract(h*13.3) - 0.5, fract(h*27.7) - 0.5, fract(h*41.1) - 0.5)*0.68;
-      vec3 d = f - pt;
-      float dist2 = dot(d, d);
-      float sz = (L == 0) ? 0.014 : ((L == 1) ? 0.024 : 0.038);
-      float m = exp(-dist2/sz);
-      float phase = 0.4 + 0.8*max(0.0, dot(rd, sunD));
-      total += m*(0.35 + 1.25*phase)*(1.0 - float(L)*0.25);
-    }
-  }
-  return total;
 }
 
 /* ── wet lens: refracting droplets sliding down after surfacing ──────
@@ -313,27 +294,38 @@ void main(){
         + texture(uScene, uvW + vec2( uTexel.x, -uTexel.y)*0.75).rgb
         + texture(uScene, uvW + vec2(-uTexel.x, -uTexel.y)*0.75).rgb)*0.15;
 
-  float up = sat(worldRayDir(vUv).y);
-  float snellGate = smoothstep(0.18, 0.60, up);
-
   if (uUnder > 0.5){
-    float d = linearZ(texture(uDepth, vUv).r);
-    float f = 1.0 - exp(-d*uUWDensity);
+    float raw = texture(uDepth, vUv).r;
+    float d = linearZ(raw);
+    if (raw < 0.99999) col *= exp(-uUWAbsorbRGB*d);
+    float f = raw >= 0.99999 ? 1.0 : 1.0 - exp(-d*uUWDensity);
     /* depth-graded water colour: looking down is darker and bluer than
-       looking up toward the bright surface inside Snell's window.
-       Outside Snell's window (up < 0.35) Total Internal Reflection blocks
-       direct sky glow so the horizon underwater darkens with depth. */
-    vec3 fog = uUWColor*(0.10 + 1.25*snellGate);
-    fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.65);   // deeper = darker overall
+       looking up toward the bright surface (light comes from above). */
+    vec4 vray = uProjInv*vec4(vUv*2.0 - 1.0, 1.0, 1.0);
+    vec3 wray = normalize((uViewInv*vec4(vray.xyz/vray.w, 0.0)).xyz);
+    float up = sat(wray.y*0.5 + 0.5);
+    vec3 fog = uUWColor*(0.45 + 1.05*up);
+    fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.55);   // deeper = darker overall
     col = mix(col, fog, sat(f));
-    if (uRaysOn > 0.5) col += texture(uRays, vUv).rgb * snellGate;
-    /* 3D dynamic marine snow: drifting sunlit plankton motes in world space */
+    if (uRaysOn > 0.5) col += texture(uRays, vUv).rgb;
+    /* ── Marine snow: matter suspended IN THE WATER, anchored to world space ── */
     if (uSnow > 0.003){
-      vec3 rd = worldRayDir(vUv);
-      float motes = marineSnow3D(uCamPos, rd, uTime, uSunDir);
-      float phase = 0.5 + 0.5*max(0.0, dot(rd, uSunDir));
-      vec3 moteCol = mix(vec3(0.45, 0.82, 0.95), uUWColor*3.0 + vec3(0.65, 0.85, 0.70)*0.8, phase);
-      col += moteCol * motes * uSnow * 1.8;
+      float snowAcc = 0.0;
+      for (int si = 0; si < 2; si++){
+        float dist = (si == 0) ? 3.5 : 9.0;
+        if (dist > d) continue;                    // occluded by the seabed
+        vec3 wp = uCamPosW + wray*dist;
+        wp.y += uTime*0.02;                        // detritus sinks slowly (~2 cm/s)
+        float cellS = (si == 0) ? 0.55 : 1.30;
+        vec3 g = wp/cellS;
+        vec3 gi = floor(g), gf = fract(g) - 0.5;
+        float h = fract(sin(dot(gi, vec3(127.1, 311.7, 74.7)))*43758.5453);
+        float present = pow(h, 60.0);
+        float fleck = present*exp(-dot(gf, gf)*9.0);
+        fleck *= exp(-dist*uUWDensity);
+        snowAcc += (si == 0) ? fleck : fleck*0.6;
+      }
+      col += uUWColor*snowAcc*uSnow*2.6;
     }
   }
   /* crepuscular rays above water (underwater branch adds its own) */
@@ -348,8 +340,7 @@ void main(){
              + texture(uFog, vUv + vec2(-off.x, -off.y))) * 0.20;
     col = col*fg.a + fg.rgb;
   }
-  float bloomM = (uUnder > 0.5) ? snellGate * 0.15 : 1.0;
-  if (uBloomStr > 0.0001) col += texture(uBloom, vUv).rgb*uBloomStr*bloomM;
+  if (uBloomStr > 0.0001) col += texture(uBloom, vUv).rgb*uBloomStr;
   col *= uExposure;
 
   /* ── scotopic vision (Purkinje): at night the rods take over — they
@@ -375,13 +366,14 @@ void main(){
 export const finalPass = makePass(finalPassFS(B.tonemap), {
   uScene:{ value: null }, uBloom:{ value: null }, uDepth:{ value: null }, uRays:{ value: null },
   uFog:{ value: null },
-  uTexel:{ value: new THREE.Vector2() }, uExposure:{ value: 1 }, uBloomStr:{ value: 0.4 },
+  uTexel:{ value: new THREE.Vector2() }, uFogTexel:{ value: new THREE.Vector2() },
+  uProjInv:{ value: new THREE.Matrix4() }, uViewInv:{ value: new THREE.Matrix4() },
+  uExposure:{ value: 1 }, uBloomStr:{ value: 0.4 },
   uUnder:{ value: 0 }, uUWDensity:{ value: 0.035 }, uTime:{ value: 0 }, uVignette:{ value: 0.34 },
   uGrain:{ value: 1 }, uRaysOn:{ value: 0 }, uFogOn:{ value: 0 }, uNightVision:{ value: 0 },
-  uCamDepth:{ value: 0 }, uUWAbsorb:{ value: 0.15 }, uSnow:{ value: 0.6 }, uWet:{ value: 0 },
+  uCamDepth:{ value: 0 }, uCamPosW:{ value: new THREE.Vector3() }, uUWAbsorb:{ value: 0.15 },
+  uUWAbsorbRGB:{ value: new THREE.Vector3(0.318, 0.063, 0.024) }, uSnow:{ value: 0.6 }, uWet:{ value: 0 },
   uUWColor:{ value: new THREE.Vector3(0.02, 0.14, 0.18) },
-  uCamPos:{ value: new THREE.Vector3() }, uSunDir:{ value: new THREE.Vector3(0, 1, 0) },
-  uProjInv:{ value: new THREE.Matrix4() }, uViewInv:{ value: new THREE.Matrix4() },
   uNear:{ value: camera.near }, uFar:{ value: camera.far }
 });
 

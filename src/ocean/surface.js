@@ -459,8 +459,8 @@ void main(){
       /* Snell window: transmitted sky, fading toward the critical angle
          (Fresnel transmittance for water→air collapses near grazing) */
       float cw   = sat(dot(rr, vec3(0.0, 1.0, 0.0)));
-      float edge = smoothstep(0.18, 0.60, cw);
-      uc = skyRough(normalize(rr), rough*0.5)*edge*0.75 + inScat*(1.0 - edge*0.75);
+      float edge = smoothstep(0.0, 0.30, cw);
+      uc = skyRough(normalize(rr), rough*0.5)*edge*0.92 + inScat*(1.0 - edge*0.70);
     }
     uc = mix(uc, foamLit*0.8, foam*0.6);
     /* extinction along the underwater path: a distant surface patch is
