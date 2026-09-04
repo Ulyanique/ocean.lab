@@ -8,6 +8,7 @@ import { buoyMeshes } from '../buoys.js';
 import { rippleTexture, ripCenter, ripplesActive } from '../ocean/ripples.js';
 import { oceanU, oceanMat } from '../ocean/surface.js';
 import { jerlovAt } from '../ocean/jerlov.js';
+import { deriveWeather } from '../ocean/weather.js';
 import { raysPrePass, finalPass } from '../post.js';
 import { T } from './targets.js';
 
@@ -15,6 +16,16 @@ import { T } from './targets.js';
    user has hand-authored a water colour, in which case jerlovAt() supplies
    the spectral SHAPE of the clarity change and their hue is preserved. */
 const ABSORB_DEFAULT = [0.34, 0.085, 0.048];
+
+/* Last derived weather state, or null when coupling is off. Exposed for the
+   HUD and for tools/harness assertions; never written from outside. */
+export let WEATHER_STATE = null;
+
+/* Effective values after coupling. Consumers outside this module (the spray
+   pool in main.js, the ripple sim) read these instead of P.* so there is a
+   single place where "coupled or not" is decided. When coupling is off they
+   are exactly the raw P.* values. */
+export const WEATHER_OUT = { foamAmount: 0.90, sprayAmount: 1.0, rippleAmp: 1.0 };
 
 const _c = new THREE.Color();
 const _viewDir = new THREE.Vector3();
@@ -115,7 +126,40 @@ export function syncUniforms(t){
   /* SSS is now spectral (sun spectrum × exp(−uAbsorb·d)); the flat
      uSSSColor is gone, only the strength and feature toggle remain. */
   oceanU.uSSSStrength.value = F.sss ? P.sssStrength : 0.0;
-  oceanU.uFoamAmount.value  = F.foam ? P.foamAmount : 0.0;
+
+  /* ── Coupled weather (ocean/weather.js) ─────────────────────────────
+     Off by default. When on, the quantities that are physically CAUSED by
+     wind, fetch and rain stop being independent sliders and are derived
+     instead, so the scene can only ever be a sea state that exists: a
+     24 m/s storm cannot have glassy water and no whitecaps.
+
+     Only the *dependent* values are overridden — wind, fetch, rain and
+     clarity remain the user's causes to set. The multipliers below convert
+     a physical quantity into this renderer's existing 0..N art scale, and
+     each is anchored to the shipped default so `weatherCoupled` at the
+     default weather reproduces the shipped look rather than jumping. */
+  let foamAmount = P.foamAmount, sprayAmount = P.sprayAmount;
+  let rippleAmp = P.rippleAmp;
+  if (P.weatherCoupled){
+    const w = deriveWeather({ u10: P.windSpeed, fetchKm: P.fetch,
+                              rain: P.rain, cloud: P.cloudCover });
+    /* Whitecap coverage → foam shading amount. W is a true area fraction
+       (0.014 at the 11 m/s reference), the uniform is an art scale whose
+       shipped default is 0.90 at that same wind — hence the ratio. */
+    foamAmount = P.foamAmount * (w.whitecapFraction/0.0097);
+    /* Spindrift: Beaufort's own onset (force 7) and full-white (force 11)
+       anchors, already computed as a 0..1 ramp. */
+    sprayAmount = P.sprayAmount * (0.25 + 1.75*w.spray);
+    /* Rain ripple energy follows the momentum flux R·v_terminal, not the
+       rain rate: heavier rain means bigger AND faster drops. */
+    if (P.rain > 0) rippleAmp = P.rippleAmp * (0.4 + 0.6*w.rainMomentum);
+    WEATHER_STATE = w;
+  } else WEATHER_STATE = null;
+
+  WEATHER_OUT.foamAmount = foamAmount;
+  WEATHER_OUT.sprayAmount = sprayAmount;
+  WEATHER_OUT.rippleAmp = rippleAmp;
+  oceanU.uFoamAmount.value  = F.foam ? foamAmount : 0.0;
   oceanU.uShoreWidth.value  = P.shoreWidth;
   /* persistent shore foam trail (G13): strength follows P.shoreFoam and is
      gated by the foam toggle like the rest of the whitecap shading */
@@ -147,7 +191,7 @@ export function syncUniforms(t){
       oceanU.uMicro.value[i].set(d[0], d[1], k, s);
     }
   }
-  oceanU.uRippleAmp.value   = P.rippleAmp;
+  oceanU.uRippleAmp.value   = rippleAmp;   // coupled: rain momentum flux
   /* ripple sampling also sleeps when the field has decayed to zero */
   oceanU.uUseRip.value      = F.ripples && ripplesActive() ? 1.0 : 0.0;
   oceanU.uRip.value         = rippleTexture();

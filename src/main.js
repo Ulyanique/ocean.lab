@@ -42,7 +42,7 @@ import { taaJitter, taaResolve, taaResize } from './app/taa.js';
 
 /* target realloc + TAA history + cloud buffers always go together */
 function allocTargets(){ allocTargetsBase(); taaResize(); cloudsResize(); }
-import { syncUniforms, eyeAdaptation } from './app/uniformSync.js';
+import { syncUniforms, eyeAdaptation, WEATHER_OUT } from './app/uniformSync.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
 import { renderIBL } from './app/ibl.js';
 import { renderRays } from './app/rays.js';
@@ -339,7 +339,9 @@ function loop(now){
     sprayU.uTime.value = simTime;
     const wa = P.windDir * Math.PI / 180;
     sprayU.uWind.value.set(Math.cos(wa) * P.windSpeed, Math.sin(wa) * P.windSpeed);
-    sprayU.uAmount.value = P.sprayAmount;
+    /* WEATHER_OUT, not P.*: with «Связная погода» on, spindrift follows the
+       Beaufort onset ramp instead of the raw slider (see ocean/weather.js). */
+    sprayU.uAmount.value = WEATHER_OUT.sprayAmount;
     sprayU.uSunColor.value.copy(SUN.color);
     /* ambient dims with night so spray never glows in the dark */
     const na = 1 - SUN.night * 0.93;
