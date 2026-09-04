@@ -839,5 +839,121 @@ console.log('── U: coupled weather (wind → sea state)');
         frameErrors[0] && String(frameErrors[0].message));
 }
 
+/* ── V: precipitation — the rain knob is a physical rate (mm/h) that drives
+   ten subsystems through ONE state object (app/weather.js WX).  The numbers
+   are validated in tools/precip-check.mjs; here we guard the LIVE wiring:
+   every consumer must read WX (not stale P.rain scalings), the streak pool,
+   the ring injector, the specular roughness, the aerial extinction and the
+   sun dimming must all move with the slider, snow must switch the phase,
+   the presets must be self-consistent, the post-TAA rain layer must draw,
+   and no frame may throw at any rate. */
+console.log('── V: precipitation (rain rate → drops, rings, roughness, extinction, presets)');
+{
+  const { WX, WEATHER_PRESETS, applyWeatherPreset, takeThunder } = await import('../../src/app/weather.js');
+  const { rainU, rainMesh, RAIN_POOL_FLUX } = await import('../../src/app/rain.js');
+  const { F } = await import('../../src/config.js');
+  const rain0 = P.rain, temp0 = P.airTemp, wind0 = P.windSpeed, elev0 = P.sunElev;
+  P.sunElev = 40; P.airTemp = 18; F.ripples = true;
+
+  for (const R of [0, 0.3, 1, 5, 10, 20, 50, 100]){
+    P.rain = R; clearFrameErrors(); frames(4);
+    check('rain=' + R + ' mm/h frames clean', frameErrors.length === 0,
+          frameErrors[0] && String(frameErrors[0].message));
+  }
+  check('WMO class follows the slider', (P.rain = 0.3, frames(1), WX.rainClass) === 'drizzle'
+        && (P.rain = 5, frames(1), WX.rainClass) === 'moderate' && (P.rain = 100, frames(1), WX.rainClass) === 'violent');
+
+  P.rain = 0; frames(2);
+  check('dry: no extinction, sun undimmed, streak pool off, rain layer not composited',
+        SKY_U.uPrecipExt.value === 0 && WX.sunDim === 1 && rainMesh.visible === false
+        && oceanU.uRainMSS.value === 0 && finalPass.u.uRainOn.value === 0);
+  const specDry = oceanU.uMicro.value[2].w;
+
+  P.rain = 10; frames(2);
+  {
+    const rp = [...gl.__programs.values()].find(p => (p.fs || '').includes('vBack'));
+    check('rain streak program compiled', !!rp);
+    const before = gl.drawsOf('vBack').length; frames(2);
+    check('rain streak program draws while raining (post-TAA layer)', gl.drawsOf('vBack').length > before,
+          (gl.drawsOf('vBack').length - before) + ' draws / 2 frames');
+    check('rain layer is composited by finalPass (uRainOn = 1, uRain bound to T.rainRT)',
+          finalPass.u.uRainOn.value === 1 && finalPass.u.uRain.value === T.rainRT.texture);
+    check('T.rainRT shares the main depth buffer (occlusion by boat/island/water)',
+          T.rainRT.depthTexture === T.mainRT.depthTexture);
+  }
+  const ext10 = SKY_U.uPrecipExt.value, dim10 = WX.sunDim, mss10 = oceanU.uRainMSS.value;
+  check('10 mm/h: aerial extinction 1.5e-3 m⁻¹ (2.5 km visibility)', Math.abs(ext10 - 1.55e-3) < 2e-4, ext10.toExponential(2));
+  check('10 mm/h: sun through the 620 m rain column at 40° is dimmed to 0.15–0.35', dim10 > 0.15 && dim10 < 0.35, dim10.toFixed(3));
+  check('10 mm/h: streak pool density = visible flux / pool flux (1 764 / 7 000)',
+        rainMesh.visible === true && Math.abs(rainU.uDensity.value - Math.min(1, WX.dropFluxVisible / RAIN_POOL_FLUX)) < 1e-6,
+        rainU.uDensity.value.toFixed(3));
+  check('10 mm/h: ring-wave mss adds to the specular roughness', mss10 > 0.002 && mss10 < 0.003, mss10.toFixed(4));
+  check('10 mm/h: analytic capillary ripples are damped (rain calms the sea)',
+        oceanU.uMicro.value[2].w < specDry, specDry.toFixed(4) + ' → ' + oceanU.uMicro.value[2].w.toFixed(4));
+  check('rainbow lit through moderate rain (LWC-scaled, √sunDim)', SKY_U.uRainbow.value > 0.3 && SKY_U.uRainbow.value < 1.0, SKY_U.uRainbow.value.toFixed(3));
+
+  P.rain = 50; frames(2);
+  check('50 mm/h: everything monotone vs 10 mm/h',
+        SKY_U.uPrecipExt.value > ext10 && WX.sunDim < dim10 && oceanU.uRainMSS.value > mss10 && rainU.uDensity.value > 0.5,
+        `ext ${SKY_U.uPrecipExt.value.toExponential(2)} dim ${WX.sunDim.toFixed(3)} mss ${oceanU.uRainMSS.value.toFixed(4)} dens ${rainU.uDensity.value.toFixed(2)}`);
+  check('DSD slope uniform follows Marshall–Palmer (Λ = 4.1·50^−0.21 = 1.80 mm⁻¹)',
+        Math.abs(rainU.uLambda.value - 4.1 * Math.pow(50, -0.21)) < 1e-6, rainU.uLambda.value.toFixed(3));
+
+  /* ground wetness memory: soaks in ~10 s, dries over minutes (terrain reads SKY_U.uRainWet) */
+  const wet0 = WX.groundWet;
+  P.rain = 20; frames(60 * 20);
+  check('20 s of 20 mm/h wets the ground (uRainWet ≈ 0.85+)', WX.groundWet > 0.8 && SKY_U.uRainWet.value === WX.groundWet,
+        wet0.toFixed(2) + ' → ' + WX.groundWet.toFixed(3));
+  P.rain = 0; frames(60 * 60);
+  check('after 60 s dry the ground has only partly dried (τ = 4 min)', WX.groundWet > 0.5 && WX.groundWet < 0.85, WX.groundWet.toFixed(3));
+  WX.groundWet = 0;
+
+  /* phase change: cool the air below the Dai (2008) 50 % point */
+  P.rain = 2; P.airTemp = -3; frames(2);
+  check('−3 °C: snow fraction > 0.95, no rings, no rainbow, no ring-mss',
+        WX.snow > 0.95 && WX.ringFlux < 1 && SKY_U.uRainbow.value < 0.05 && oceanU.uRainMSS.value < 1e-4,
+        'snow ' + WX.snow.toFixed(3));
+  check('−3 °C: dry snow, visibility ≈ 0.63 km (Rasmussen 1999) vs 6.6 km for 2 mm/h rain',
+        WX.visibilityM > 500 && WX.visibilityM < 800, WX.visibilityM.toFixed(0) + ' m');
+  check('rain.js sees the phase (uSnow uniform)', rainU.uSnow.value > 0.95, rainU.uSnow.value.toFixed(3));
+  const visDry = WX.visibilityM;
+  P.airTemp = 0.5; frames(1);
+  check('+0.5 °C: wet snow is more transparent than dry and partly rain',
+        WX.visibilityM > visDry && WX.snow > 0.5 && WX.snow < 0.9, WX.visibilityM.toFixed(0) + ' m, snow ' + WX.snow.toFixed(2));
+  F.snow = false; frames(1);
+  check('F.snow=false forces liquid phase regardless of temperature', WX.snow === 0);
+  F.snow = true; P.airTemp = 18;
+
+  /* lightning: a Poisson process at ≥ 10 mm/h.  The harness is not in
+     repro mode, so flashes MAY fire — the invariants are bounds and
+     causality (thunder is queued for AFTER the flash, d/343 s later),
+     plus the kill switch. */
+  P.rain = 40; frames(600);
+  const cues = takeThunder(1e9);
+  check('lightning state bounded: flash ∈ [0,1], flashDir unit',
+        WX.flash >= 0 && WX.flash <= 1 && Math.abs(Math.hypot(...WX.flashDir) - 1) < 1e-6);
+  check('thunder cues (if any) have loudness in (0,1] — ' + cues.length + ' queued over 10 s at 40 mm/h',
+        cues.every(c => c.loud > 0 && c.loud <= 1 && Number.isFinite(c.at)));
+  F.lightning = false; WX.flash = 0; frames(600);
+  check('F.lightning=false: no flash and no thunder over 10 s', WX.flash === 0 && takeThunder(1e9).length === 0);
+  F.lightning = true;
+
+  /* presets are complete and self-consistent */
+  const names = Object.keys(WEATHER_PRESETS);
+  check('≥5 named weather presets', names.length >= 5, names.join(' | '));
+  let presetsOk = true, why = '';
+  for (const n of names){
+    applyWeatherPreset(n); clearFrameErrors(); frames(3);
+    if (frameErrors.length){ presetsOk = false; why = n + ': ' + String(frameErrors[0].message); break; }
+    if (!(P.rain >= 0 && Number.isFinite(P.airTemp) && Number.isFinite(P.windSpeed))){ presetsOk = false; why = n + ' non-finite'; break; }
+  }
+  check('every preset applies with clean frames and finite P', presetsOk, why);
+  const snowy = names.find(n => /Лофотен|снег/i.test(n));
+  if (snowy){ applyWeatherPreset(snowy); frames(2); check('snow preset actually snows', WX.snow > 0.9, snowy + ' → ' + WX.snow.toFixed(2)); }
+
+  P.rain = rain0; P.airTemp = temp0; P.windSpeed = wind0; P.sunElev = elev0; clearFrameErrors(); frames(4);
+  check('restored weather frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
+}
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);

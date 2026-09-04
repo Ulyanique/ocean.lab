@@ -45,8 +45,8 @@
       here so the wind and the foam cannot disagree.
 
    4. RAIN → VISIBILITY. Marshall–Palmer drop-size distribution (1948)
-      integrated for extinction gives the standard operational form
-          V ≈ 1.1 / R^0.63   (km, R in mm/h)
+      integrated for extinction (Koschmieder, Q_ext = 2) gives
+          V ≈ 10.7 / R^0.63   (km, R in mm/h)   [was 1.1: 10× error, fixed]
       Rain is a far weaker visibility obscurant than fog per unit of
       "weather", which is why heavy rain still leaves a visible horizon.
 
@@ -170,10 +170,19 @@ export function dropFallSpeed(diameterMm){
   const D = Math.max(0, diameterMm);
   return Math.max(0, 9.65 - 10.3*Math.exp(-0.6*D));
 }
-/* Rain visibility, km. Standard operational form of the MP integration. */
+/* Rain visibility, km.  Koschmieder V = 3.912/β with the Marshall–Palmer
+   extinction β = (π/4)·Q_ext·M₂ = 2π·N0/Λ³ (Q_ext = 2 for drops ≫ λ):
+   V ≈ 10.7·R^−0.63 km — 10.7 km at 1 mm/h, 2.5 km at 10, 0.9 km at 50,
+   matching the WMO No. 8 / Met Office visibility-in-rain tables.
+
+   CORRECTION 2026-09-04 (Гелиос): the first version used 1.1·R^−0.63,
+   a 10× error that put LIGHT rain at 1.1 km and a moderate 10 mm/h shower
+   at 260 m — fog values.  The test only asserted "> 50 m" so it passed.
+   tools/precip-check.mjs now cross-checks this fit against the DSD
+   integral in app/precip.js (two independent routes, ±25 %). */
 export function rainVisibility(rateMmH){
   const R = Math.max(1e-4, rateMmH);
-  return 1.1/Math.pow(R, 0.63);
+  return 10.7/Math.pow(R, 0.63);
 }
 
 /* ── The coupled state ─────────────────────────────────────────────────
