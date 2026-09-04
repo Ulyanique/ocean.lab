@@ -2,3 +2,6 @@ node_modules/
 dist/
 .DS_Store
 *.log
+tools/probe-out/
+tools/shaders-dump.json
+test-results/

@@ -58,12 +58,22 @@ vec3 applyRainbow(vec3 res, vec3 dir){
   /* Alexander's dark band 42.4°–50.4°: less light scattered our way */
   float alex = smoothstep(42.6, 44.0, ang)*smoothstep(50.4, 48.8, ang);
   res *= 1.0 - alex*gate*0.16;
-  /* secondary: reversed colours, ~43% as bright, wider */
+  /* Secondary: reversed colours, ~43% as bright, wider. Its 0.16 against
+     the primary's 0.36 is the correct 44% radiance ratio (two internal
+     reflections), so the relative brightness is right.
+
+     What was wrong is the THRESHOLD. Both bows were drawn at full strength
+     for any rain > 0, so a light shower produced a textbook double bow —
+     which reads as unnatural because in reality the secondary needs a
+     heavy, clean shower to be visible at all. Gate it on rain intensity
+     (uRainbow already carries rain/40) so the second arc only emerges in
+     genuinely heavy rain instead of appearing alongside the first. */
+  float bow2Gate = smoothstep(0.55, 1.0, uRainbow);
   vec3 bow2 = vec3(0.0);
   bow2.b += exp(-pow((ang - 50.60)/0.65, 2.0));
   bow2.g += exp(-pow((ang - 51.60)/0.65, 2.0));
   bow2.r += exp(-pow((ang - 52.70)/0.65, 2.0));
-  res += bow2*lum*gate*0.16;
+  res += bow2*lum*gate*0.16*bow2Gate;
   return res;
 }
 float rayleighPhase(float c){ return (3.0/(16.0*PI))*(1.0 + c*c); }
@@ -71,54 +81,169 @@ float hgPhase(float c, float g){
   float g2 = g*g;
   return (1.0/(4.0*PI))*((1.0-g2)/pow(max(1.0 - 2.0*g*c + g2, 1e-4), 1.5));
 }
+/* per-channel Henyey–Greenstein for the spectral aureole (G6).  Aerosol has a
+   weak Ångström wavelength dependence: shorter λ forward-scatters a little
+   less sharply (lower g), so the blue lobe is wider than the red one — the
+   circumsolar aureole is red at the core and blue at the rim. */
+vec3 hgPhase3(float c, vec3 g){
+  vec3 g2 = g*g;
+  return (1.0/(4.0*PI))*((vec3(1.0) - g2)/pow(max(vec3(1.0) - 2.0*g*c + g2, vec3(1e-4)), vec3(1.5)));
+}
 /* direct solar disc visibility:
    - dips with the sun through the refraction band (gone below ~-0.6°)
    - clipped by the sea horizon: directions below dir.y≈0 are ocean,
      so the disc physically sets INTO the water instead of shining
      through fog or the Snell window */
 float sunDiscVis(vec3 dir){
-  float up = sat((uSunDir.y + 0.010)/0.045);
+  /* Keyed to the TRUE sun (uSunTrue): below the horizon uSunDir is
+     crossfaded toward the moon, so the disc must vanish with the real
+     sun, not follow the moon across the twilight sky. */
+  float up = sat((uSunTrue.y + 0.010)/0.045);
   up = up*up*(3.0 - 2.0*up);
   float horizon = smoothstep(-0.0015, 0.0025, dir.y);
   /* at night the shading light IS the moon — suppress the solar disc,
      the moon is drawn by nightSky() with maria and phase instead */
   return up*horizon*(1.0 - uNight);
 }
+float sunDiscMask(float ct){
+  float sinR = sqrt(max(1.0 - SUN_COS*SUN_COS, 1e-8));
+  float aa = max(fwidth(ct)*0.7, uPixelAngle*sinR*0.45);
+  return smoothstep(SUN_COS - aa, SUN_COS + aa, ct);
+}
+/* Solar photosphere limb darkening.  The quadratic coefficients are a
+   broad-band camera approximation: the edge is dimmer, but never turns
+   into the soft gaussian blob produced by atmospheric glare or bloom. */
+float sunLimb(float ct){
+  float sinR2 = max(1.0 - SUN_COS*SUN_COS, 1e-8);
+  float r2 = (1.0 - ct*ct)/sinR2;
+  float mu = sqrt(sat(1.0 - r2));
+  float d = 1.0 - mu;
+  return 1.0 - 0.47*d - 0.23*d*d;
+}
+vec3 solarDisc(vec3 dir, float ct){
+  float mask = sunDiscMask(ct)*sunDiscVis(dir);
+  if (mask <= 0.0) return vec3(0.0);                    // skip limb work off-disc
+  /* Source radiance has its own HDR budget.  It must not inherit uSunE:
+     uSunE is hemispheric irradiance and collapses near the horizon, whereas
+     the photosphere remains a resolved high-radiance disc whose reddening
+     is already carried by uSolarColor. */
+  return uSolarColor*(64.0*sunLimb(ct)*mask)*uSkyGain;
+}
 /* cheap analytic gradient tuned to roughly match Preetham at mid elevations */
-vec3 skySimpleBase(vec3 dir){
+vec3 skySimpleBaseC(vec3 dir, float cloudOn){
   float h = sat(dir.y*0.5 + 0.5);
   vec3 horizon = vec3(0.62, 0.71, 0.78), zenith = vec3(0.11, 0.26, 0.48);
   vec3 c = mix(horizon, zenith, pow(h, 0.55));
   float sunAmt = pow(sat(dot(dir, uSunDir)), 8.0);
-  c += vec3(1.0, 0.75, 0.45)*sunAmt*0.55;
-  c += vec3(40.0)*smoothstep(SUN_COS, SUN_COS + 0.00006, dot(dir, uSunDir))*sunDiscVis(dir);
+  c += vec3(1.0, 0.75, 0.45)*sunAmt*0.55*uE0;   // follows the unified E0
   c *= (1.0 - uNight*0.96);      // gradient sky dims to near-black at night
-  return applyClouds(c*uSkyGain*sat(uSunDir.y*3.0 + 0.25), dir);
+  c = c*uSkyGain*sat(uSunDir.y*3.0 + 0.25);
+  /* Add the photosphere after scaling the atmospheric gradient. */
+  c += solarDisc(dir, dot(dir, uSunTrue));
+  return cloudOn < 0.5 ? c : applyClouds(c, dir);
 }
+vec3 skySimpleBase(vec3 dir){ return skySimpleBaseC(dir, 1.0); }
 /* sky WITHOUT the celestial compositor (stars/planets/moon).
    Use for ambient/diffuse terms — irradiance from point stars is
    physically negligible, and skipping the star loop there makes the
-   water shader several sky evaluations cheaper per pixel. */
-vec3 skyAmbient(vec3 dir){
-  if (uSkySimple > 0.5) return skySimpleBase(dir);
-  vec3 up = vec3(0.0,1.0,0.0);
-  float zen = acos(max(0.0, dot(up, dir)));
-  float inv = 1.0/(cos(zen) + 0.15*pow(max(93.885 - degrees(zen), 1e-3), -1.253));
-  vec3 Fex = exp(-(uBetaR*(RAY_ZENITH*inv) + uBetaM*(MIE_ZENITH*inv)));
-  float ct = dot(dir, uSunDir);
-  vec3 bR = uBetaR * rayleighPhase(ct*0.5 + 0.5);
-  vec3 bM = uBetaM * hgPhase(ct, uMieG);
-  vec3 tot = max(uBetaR + uBetaM, vec3(1e-9));
-  vec3 Lin = pow(uSunE*((bR+bM)/tot)*(1.0 - Fex), vec3(1.5));
-  Lin *= mix(vec3(1.0),
-             pow(uSunE*((bR+bM)/tot)*Fex, vec3(0.5)),
-             sat(pow(1.0 - dot(up, uSunDir), 5.0)));
-  vec3 L0 = 0.1*Fex;
-  L0 += (uSunE*19000.0*Fex) * smoothstep(SUN_COS, SUN_COS + 0.000018, ct)*sunDiscVis(dir);
-  vec3 res = min(((Lin + L0)*0.04 + vec3(0.0, 0.0003, 0.00075))*uSkyGain, vec3(600.0));
-  /* moonlit ambient floor so the night ocean is not pure black */
-  res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
-  return applyRainbow(applyClouds(applyTwilight(res, dir), dir), dir);
+   water shader several sky evaluations cheaper per pixel.
+   skyAmbientC(dir, 0) = the same sky with the analytic cloud deck
+   disabled — the volumetric backend composites its buffer instead. */
+vec3 skyAmbientC(vec3 dir, float cloudOn){
+  /* Single return point: ANGLE's HLSL lowering emits an X4000
+     "potentially uninitialized" warning for multi-return functions, and
+     the extra noise sits right next to real shader diagnostics. */
+  vec3 res = vec3(0.0);
+  if (uSkySimple > 0.5){
+    res = skySimpleBaseC(dir, cloudOn);
+  } else {
+    vec3 up = vec3(0.0,1.0,0.0);
+    float zen = acos(max(0.0, dot(up, dir)));
+    float inv = 1.0/(cos(zen) + 0.15*pow(max(93.885 - degrees(zen), 1e-3), -1.253));
+    vec3 Fex = exp(-(uBetaR*(RAY_ZENITH*inv) + uBetaM*(MIE_ZENITH*inv)));
+    float ct = dot(dir, uSunDir);
+    vec3 bR = uBetaR * rayleighPhase(ct*0.5 + 0.5);
+    /* Spectral aureole (G6): per-channel aerosol asymmetry g — red forward-
+       scatters sharpest, blue widest — so single scatter carries a real
+       red-core/blue-rim chromaticity around the sun.  uSpectral=0 falls back
+       to the shared scalar uMieG exactly. */
+    vec3 gS = clamp(vec3(uMieG + 0.05*uSpectral, uMieG, uMieG - 0.05*uSpectral), vec3(0.0), vec3(0.96));
+    vec3 bM = uBetaM * hgPhase3(ct, gS);
+    vec3 tot = max(uBetaR + uBetaM, vec3(1e-9));
+    /* in-scatter ∝ direct solar irradiance → scale by the unified E0
+       (uE0, uSunE are scalar factors — the product is a float scale) */
+    float E = uE0*uSunE;
+    /* Single-scattering radiance is linear in source irradiance.  The former
+       artistic pow(1.5) broadened the forward lobe into a giant exposure blob
+       and violated energy scaling as the sun-power control changed. */
+    vec3 Lin = E*((bR+bM)/tot)*(1.0 - Fex);
+    /* Multiple scattering (2nd order).  Single scatter leaves the anti-solar
+       sky a dark dip and mutes sunset colours.  Real higher-order scatter
+       smooths the hemisphere and shifts it toward the forward (sunward) lobe.
+       Cheap Hosek-Wilkie-style analytic shape — an isotropic floor plus a
+       mild forward lobe, weighted by the same (1 - Fex) path transmittance so
+       it is strongest along low slant paths — tinted by the extincted solar
+       spectrum (uMSColor: white at noon, orange-red at sunset) and scaled by
+       the unified solar energy E, so it vanishes at night. */
+    vec3 Lms = E*uMultiScatter*(0.55 + 0.45*sat(ct))*uMSColor*(vec3(1.0) - Fex);
+    /* Do not apply the old low-sun sqrt boost here.  It was not a scattering
+       order; at sunset it multiplied the whole Mie lobe into a 20° lamp-like
+       patch and partially neutralised the spectral extinction in Fex. */
+    vec3 L0 = 0.1*Fex;
+    /* Civil-twilight afterglow.  Once the disc sets, uE0 collapses to zero and
+       with it the whole in-scatter — yet the sky is still fed by tangent
+       sunlight that has traversed a very long, deeply reddened path.  Model it
+       as a warm Mie forward lobe hugging the horizon at the sun's AZIMUTH (the
+       true direction points below the horizon and would bury the lobe), tinted
+       by the extincted spectrum uTwilightColor and weighted by the slant
+       transmittance (1 - Fex) so it peaks at the waterline and fades with
+       altitude.  The energy uTwilightE is zero above +2°, so the daylight and
+       golden-hour skies are untouched. */
+    vec3 Ltw = vec3(0.0);
+    if (uTwilightE > 0.0){
+      /* uSunTrue (real sun, pre moon-crossfade): once the disc sets,
+         uSunDir is crossfaded toward the moon, so the afterglow must be
+         keyed to the TRUE azimuth or it points at the anti-solar sky. */
+      vec3  sunTw = normalize(vec3(uSunTrue.x, 0.0, uSunTrue.z));
+      float ctTw  = dot(dir, sunTw);
+      Ltw = uTwilightE*uTwilightColor*hgPhase(ctTw, uMieG)*(vec3(1.0) - Fex);
+    }
+    /* Keep atmospheric forward scatter and the geometric photosphere on
+       separate HDR budgets.  Preetham's analytic Mie lobe is singular enough
+       to make a many-degree white plateau when aimed at the Sun.  Compress
+       only that circumsolar lobe, colour-preservingly; the rest of the sky is
+       untouched and the 0.533° source is added afterwards. */
+    res = ((Lin + L0 + Lms + Ltw)*0.045 + vec3(0.0, 0.0003, 0.00075))*uSkyGain;
+    float aureole = 1.0 - smoothstep(0.0014, 0.090, max(1.0 - ct, 0.0));
+    float peak = max(res.r, max(res.g, res.b));
+    float start = mix(10.0, 3.0, aureole);
+    float roll = mix(6.0, 2.0, aureole);
+    if (peak > start){
+      float d = peak - start;
+      float newPeak = start + d/(1.0 + d/roll);
+      res *= newPeak/max(peak, 1e-6);
+    }
+    res += solarDisc(dir, dot(dir, uSunTrue));
+    /* moonlit ambient floor so the night ocean is not pure black */
+    res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
+    res = applyRainbow(applyTwilight(res, dir), dir);
+  }
+  return cloudOn < 0.5 ? res : applyClouds(res, dir);
+}
+vec3 skyAmbient(vec3 dir){ return skyAmbientC(dir, 1.0); }
+/* ── aerial perspective: shared spectral transmittance ─────────────────
+   T(d) = exp(-(β_R(λ) + β_M + marineHaze)·d) built from the SAME Rayleigh
+   and Mie coefficients the sky uses, plus a near-surface marine-haze term
+   (sea-salt aerosol + humidity) that is densest toward the waterline and
+   scaled by uHaze on the CPU (boosted through twilight).  The single-scatter
+   aerial-perspective blend of an object toward the sky radiance in its view
+   direction is col*T + skyDir*(1-T) — the same structure Bruneton's model
+   applies to distant geometry, but without a second full sky integration.
+   Height grading uses the view direction: horizontal (horizon) paths stay
+   inside the haze, steeply down/up paths leave it. */
+vec3 aerialT(vec3 dir, float d){
+  float h = 1.0 - sat((dir.y - 0.001)/0.06);   // 1 at/below the horizon → 0 above ~60 m
+  return exp(-(uBetaR + uBetaM + vec3(uHaze*h))*max(d, 0.0));
 }
 /* full sky = base + stars/planets/Milky Way/moon compositor */
 vec3 skyRadiance(vec3 dir){
@@ -129,7 +254,19 @@ vec3 skyRadiance(vec3 dir){
    stars to invisibility anyway, so the star loop is skipped there — the
    sharp primary term still reflects stars and the moon. */
 vec3 skyRough(vec3 dir, float r){
+  /* The full-sphere cache is final HDR sky radiance generated by the same
+     volume integrator as the visible cloud buffer. Hardware trilinear LOD is
+     both a real angular roughness filter and vastly cheaper than re-running
+     Preetham + procedural fallback clouds for every water fragment. */
+  if (uCloudMode > 0.5 && uSkyEnvReady > 0.5){
+    float lod = clamp(sat(r)*uSkyEnvMaxLod, 0.0, uSkyEnvMaxLod);
+    return textureLod(uSkyEnv, normalize(dir), lod).rgb;
+  }
+  float k = sat(r*3.0);
   vec3 a = skyAmbient(normalize(mix(dir, vec3(dir.x, abs(dir.y)+0.55, dir.z), sat(r*2.2))));
-  return mix(skyRadiance(dir), a, sat(r*3.0));
+  /* At this roughness point sources are below one pixel after convolution;
+     skipping the 32-entry star-cell loop is mathematically equivalent. */
+  if (k > 0.985) return a;
+  return mix(skyRadiance(dir), a, k);
 }
 `;

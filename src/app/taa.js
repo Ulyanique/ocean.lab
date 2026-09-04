@@ -66,6 +66,12 @@ export function taaResize(){
   first = true;
 }
 
+/* Index of the current TAA jitter sample (0..7). Other temporal passes
+   (e.g. the fog ray-march jitter) decorrelate against the SAME cycle so
+   their noise is averaged by the history instead of standing still —
+   and it stays deterministic, unlike a wall-clock seed. */
+export function taaFrameIndex(){ return frame % 8; }
+
 /* call AFTER updateCamera, BEFORE rendering: captures the unjittered
    view-proj for reprojection, then applies this frame's jitter */
 export function taaJitter(){
@@ -78,6 +84,9 @@ export function taaJitter(){
   /* NDC offset via the projection skew terms — sub-pixel amplitude */
   camera.projectionMatrix.elements[8] += (2 * j[0]) / T.RW;
   camera.projectionMatrix.elements[9] += (2 * j[1]) / T.RH;
+  /* Any screen-space ray reconstruction (volumetric clouds) must invert
+     the jittered projection, not the pre-jitter matrix cached by three.js. */
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 }
 
 /* call AFTER the water pass: resolves history, returns the texture the
@@ -96,4 +105,14 @@ export function taaResolve(){
   prevVP.copy(curVP);
   first = false;
   return histB.texture;               // the target just written
+}
+
+/* Render target backing the texture taaResolve() just returned.
+
+   Callers that need to composite INTO the resolved frame (the rain layer,
+   which must bypass the neighbourhood clamp) cannot assume mainRT: with TAA
+   on, the resolved image lives in the history buffer that was just written,
+   and mainRT still holds the unresolved jittered frame. */
+export function taaResolveTarget(){
+  return F.taa ? histB : T.mainRT;
 }

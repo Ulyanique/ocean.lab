@@ -2,7 +2,8 @@
    RENDERER, FLEXIBLE CAMERA CONTROLLER, PASS HELPERS, RT FACTORIES
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { C } from './config.js';
+import { C, REPRO_MODE } from './config.js';
+import { shaderWatch } from './app/shaderWatch.js';
 
 const boot    = document.getElementById('boot');
 const bootmsg = document.getElementById('bootmsg');
@@ -41,11 +42,23 @@ canvas.addEventListener('webglcontextlost', e => {
   d.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;' +
     'justify-content:center;background:#04070c;color:#9fb6c8;z-index:99;' +
     'font:15px/1.6 system-ui,sans-serif;text-align:center';
-  d.innerHTML = 'Графический контекст потерян (GPU-сброс).<br>Перезапуск…';
+  d.innerHTML = REPRO_MODE
+    ? 'Графический контекст потерян (GPU-сброс).'
+    : 'Графический контекст потерян (GPU-сброс).<br>Перезапуск…';
   document.body.appendChild(d);
-  setTimeout(() => location.reload(), 1200);
+  /* Reference mode must NOT reload: the measurement harness drives the page
+     over CDP, and a navigation destroys its execution context — the tool
+     then dies with an opaque "Execution context was destroyed" instead of
+     reporting the real cause (a lost GPU context, e.g. SwiftShader OOM).
+     Record the loss so status() can surface it as a normal error. */
+  if (REPRO_MODE) window.__OCEAN_CONTEXT_LOST__ = 'WebGL context lost (GPU reset)';
+  else setTimeout(() => location.reload(), 1200);
 });
-canvas.addEventListener('webglcontextrestored', () => location.reload());
+canvas.addEventListener('webglcontextrestored', () => { if (!REPRO_MODE) location.reload(); });
+
+/* a failing shader program would otherwise cost a silent black screen —
+   funnel the GLSL info log into the HUD watchdog instead */
+renderer.debug.onShaderError = (gl, program, vs, fs) => shaderWatch.onShaderError(gl, program, vs, fs);
 
 export function viewSize(){
   const vv = window.visualViewport;
@@ -302,7 +315,10 @@ export function makePass(fs, uniforms, opts){
   const scn = new THREE.Scene(); scn.add(mesh);
   return {
     mat, u: uniforms,
-    to(target){ renderer.setRenderTarget(target); renderer.render(scn, quadCam); }
+    to(target, activeCubeFace = 0, activeMipmapLevel = 0){
+      renderer.setRenderTarget(target, activeCubeFace, activeMipmapLevel);
+      renderer.render(scn, quadCam);
+    }
   };
 }
 

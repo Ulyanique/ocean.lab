@@ -12,19 +12,23 @@
      app/screenshot.js   F2 capture
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { P, F, Q, C, CASC } from './config.js';
+import { P, F, Q, C, CASC, B } from './config.js';
 import {
   renderer, camera, viewSize, updateCamera, setSplashHandler, hotkeys, ctl,
   step, bootDone
 } from './gfx.js';
-import { skyMesh, SUN } from './sky.js';
+import { skyMesh, skyMat, SUN } from './sky.js';
 import { updateAstro } from './astro.js';
 import { terrainMat, terrainMesh, rebuildTerrain } from './terrain.js';
 import { buoyMeshes } from './buoys.js';
-import { boatMeshes, boatU, boatState, updateBoat } from './boat.js';
-import { simulate, resRT, foamRT, clearFoam, probeHeight } from './ocean/sim.js';
+import { boatMeshes, boatU, boatState, BOAT_DIMENSIONS, updateBoat } from './boat.js';
+import { simulate, resRT, foamRT, clearFoam, probeHeight, waterDispTex, waterDerivTex } from './ocean/sim.js';
 import * as SIM from './ocean/sim.js';
+import { probePass } from './ocean/probe.js';
+import { webDisp, webDeriv, wgpuActive, initWater } from './webgpu/fftWater.js';
+import { initWebGPU, webgpuSupported } from './webgpu/device.js';
 import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './ocean/ripples.js';
+import { stepShore, shoreTexture, clearShore } from './ocean/shore.js';
 import { oceanU, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
 import { sprayMesh, sprayU } from './app/spray.js';
 import { rainMesh, rainU } from './app/rain.js';
@@ -34,19 +38,30 @@ import { initAudio, updateAudio } from './app/audio.js';
 import { blitPass, finalPass } from './post.js';
 import { buildUI, refreshUI, refreshAstroUI } from './ui.js';
 import { T, allocTargets as allocTargetsBase } from './app/targets.js';
-import { taaJitter, taaResolve, taaResize } from './app/taa.js';
+import { taaJitter, taaResolve, taaResize, taaResolveTarget } from './app/taa.js';
 
-/* target realloc + TAA history realloc always go together */
-function allocTargets(){ allocTargetsBase(); taaResize(); }
-import { syncUniforms, eyeAdaptation } from './app/uniformSync.js';
+/* target realloc + TAA history + cloud buffers always go together */
+function allocTargets(){ allocTargetsBase(); taaResize(); cloudsResize(); }
+import { syncUniforms, eyeAdaptation, WEATHER_OUT } from './app/uniformSync.js';
+import { measureExposure } from './app/exposure.js';
+import { dropFlux, ringWaveMSS } from './app/precip.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
+import { renderIBL } from './app/ibl.js';
 import { renderRays } from './app/rays.js';
+import { renderFog } from './app/fog.js';
 import { renderBloom } from './app/bloom.js';
 import { hudTick } from './app/hud.js';
+import { shaderWatch } from './app/shaderWatch.js';
 import { autoQualityTick } from './app/autoQuality.js';
-import { gpuFrameBegin, gpuFrameEnd } from './app/gpuTimer.js';
+import { gpuFrameBegin, gpuFrameEnd, gpuPassBegin, gpuPassEnd } from './app/gpuTimer.js';
 import { loadSettings, scheduleSave, resetSettings } from './app/persist.js';
+import { setOnSwitched, defineComponent } from './app/backends.js';
+import { renderClouds, cloudsResize } from './clouds.js';
 import { requestShot, grabIfPending } from './app/screenshot.js';
+import { random } from './app/random.js';
+import {
+  initRepro, reproFixedDt, reproStartTime, reproFrameBegin, reproFrameComplete
+} from './app/repro.js';
 
 /* ── static uniform wiring ───────────────────────────────────────────── */
 for (let c = 0; c < CASC; c++){
@@ -66,18 +81,72 @@ for (let c = 0; c < CASC; c++){
   boatU['uV' + c].value = resRT[c].textures[1];
 }
 
+/* ── water backend wiring: point every disp/deriv consumer at the active
+   implementation (WebGL2 FFT result vs the WebGPU compute handoff) ────── */
+function wireWater(){
+  const use = B.water === 'webgpu' && wgpuActive();
+  for (let c = 0; c < CASC; c++){
+    const d = use ? webDisp[c] : resRT[c].textures[0];
+    const v = use ? webDeriv[c] : resRT[c].textures[1];
+    oceanU['uD' + c].value = d; oceanU['uV' + c].value = v;
+    buoyMeshes.forEach(m => { m.material.uniforms['uD' + c].value = d; m.material.uniforms['uV' + c].value = v; });
+    boatU['uD' + c].value = d; boatU['uV' + c].value = v;
+    probePass.u['uD' + c].value = d;
+  }
+  terrainMat.uniforms.uDeriv1.value = use ? webDeriv[1] : resRT[1].textures[1];
+  terrainMat.uniforms.uDeriv2.value = use ? webDeriv[2] : resRT[2].textures[1];
+  sprayU.uD0.value = use ? webDisp[0] : resRT[0].textures[0];
+}
+
+/* register the water component in the backend registry. 'fft' is the
+   default (unchanged path); 'webgpu' is the compute backend. The hook
+   re-points the shared textures and forces a one-frame spectrum rebuild. */
+defineComponent('water',
+  { fft:   { label: 'WebGL2 FFT', hint: 'the reference 60-pass fragment pipeline' },
+    webgpu:{ label: 'WebGPU compute', hint: 'WGSL compute IFFT + CPU handoff (no WebGPU → auto-fallback)' } },
+  id => {
+    SIM.markDirty();
+    if (id === 'webgpu')
+      /* init is async: re-point the shared textures only once the device +
+         buffers are ready (wireWater with ok=false just keeps the fft RTs) */
+      initWater().then(ok => wireWater());
+    else
+      wireWater();
+  });
+wireWater();
+
 /* ── scenes ──────────────────────────────────────────────────────────── */
 const sceneA = new THREE.Scene();          // sky + island + buoys
 sceneA.add(skyMesh, terrainMesh, birdsMesh);
 buoyMeshes.forEach(b => sceneA.add(b));
 boatMeshes.forEach(b => sceneA.add(b));
 const sceneO = new THREE.Scene();          // water surface
-sceneO.add(oceanMesh, sprayMesh, rainMesh);
+sceneO.add(oceanMesh, sprayMesh);
+/* Rain lives in its own scene drawn AFTER the TAA resolve.
+
+   Streaks are ~1 px wide and travel many pixels per frame, so TAA's 3x3
+   neighbourhood clamp treats every one as an outlier against its sky
+   neighbours, rejects the history, and the 0.88 blend then keeps 88% of a
+   previous frame in which the streak was somewhere else. The net
+   contribution is ~12% at an inconsistent position, which averages to
+   nothing — which is why rain was invisible on screen (user-reported).
+   Compositing after the resolve keeps the streaks intact. */
+const sceneRain = new THREE.Scene();
+sceneRain.add(rainMesh);
 
 function syncSceneToggles(){
   terrainMesh.visible = F.island;
   buoyMeshes.forEach(b => { b.visible = F.buoys; });
   boatMeshes.forEach(b => { b.visible = F.boat; });
+}
+/* One extra water-only draw at the chosen reference frame. It reuses the
+   exact displaced surface shader but routes encoded normal+foam to colour. */
+function renderNormalFoam(target){
+  oceanU.uReproOutput.value = 1.0;
+  renderer.setRenderTarget(target);
+  renderer.clear(true, false, false);
+  renderer.render(oceanMesh, camera);
+  oceanU.uReproOutput.value = 0.0;
 }
 syncSceneToggles();
 
@@ -127,7 +196,14 @@ function scheduleTerrainRebuild(){
   clearTimeout(terrainTimer);
   terrainTimer = setTimeout(() => { rebuildTerrain(); }, 180);
 }
-const hadSaved = loadSettings();
+/* Reference mode owns all state and deliberately ignores localStorage. */
+const reproEnabled = initRepro();
+const hadSaved = reproEnabled ? false : loadSettings();
+if (reproEnabled){
+  boatState.angle = 1.90;
+  updateBoat(0, 0);
+  syncSceneToggles();
+}
 buildUI({
   onScaleChange: allocTargets,
   onMeshChange:  rebuildOceanMesh,
@@ -139,20 +215,58 @@ buildUI({
   onScreenshot: requestShot,
   onDemo: () => { demoActive() ? stopDemo() : startDemo(demoHooks); }
 });
+/* backend registry: any switch (UI or programmatic) persists + refreshes */
+setOnSwitched(() => { scheduleSave(); refreshUI(); });
 if (hadSaved){ SIM.markDirty(); syncSceneToggles(); scheduleTerrainRebuild(); }
 allocTargets();
-addEventListener('resize', allocTargets);
-if (window.visualViewport) visualViewport.addEventListener('resize', allocTargets);
+/* Debounced: allocTargets() disposes and reallocates sceneRT + mainRT +
+   depth + 5 bloom mips + 2 ray buffers + fog. Dragging a window edge, or a
+   mobile keyboard/address bar animating, fires resize continuously — one
+   full realloc storm per event caused hitches and driver-side heap
+   fragmentation. Same 180 ms treatment the terrain rebuild already gets. */
+let resizeTimer = 0;
+function scheduleAllocTargets(){
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(allocTargets, 180);
+}
+addEventListener('resize', scheduleAllocTargets);
+if (window.visualViewport) visualViewport.addEventListener('resize', scheduleAllocTargets);
+/* WebGPU water backend: bootstrap LAZILY — only if the user actually picked
+   'webgpu' (persisted). On the default 'fft' path we must NOT create a real
+   WebGPU device + compute pipelines at boot: on some GPU drivers a WebGPU
+   device created alongside an active WebGL2 context disturbs the WebGL2
+   context (loss → black canvas while the HTML UI stays alive). Switching to
+   'webgpu' in the UI triggers initWater() via the component hook below. */
+if (B.water === 'webgpu')
+  initWater().then(ok => { if (ok){ wireWater(); SIM.markDirty(); } });
 clearFoam();
 clearRipples();
+clearShore();
 
 /* ── main loop ───────────────────────────────────────────────────────── */
-let simTime = 0, last = performance.now();
+let simTime = reproStartTime(), last = performance.now();
 let waterY = 0, under = 0, ready = false, simAccum = 0, probeCounter = 0, wetLens = 0;
+
+/* surface a per-frame exception in the HUD (throttled) instead of letting it
+   silently skip the composite → black canvas with a live UI and no clue. */
+let _lastLoopErr = '', _lastLoopErrAt = 0;
+function loopErr(e){
+  const msg = (e && e.message) ? e.message : String(e);
+  const now = performance.now();
+  if (msg !== _lastLoopErr || now - _lastLoopErrAt > 2000){
+    _lastLoopErr = msg; _lastLoopErrAt = now;
+    const at = e && e.stack ? (e.stack.split('\n')[1] || '').trim() : '';
+    shaderWatch.reportJS(msg + (at ? '  @ ' + at : ''));
+  }
+}
 
 function loop(now){
   requestAnimationFrame(loop);
-  const dt = Math.min(0.05, Math.max(0.0005, (now - last) / 1000));
+  try {
+  shaderWatch.tick();
+  reproFrameBegin();
+  const realDt = Math.min(0.05, Math.max(0.0005, (now - last) / 1000));
+  const dt = reproFixedDt(realDt);
   last = now;
   const running = F.waves && !ctl.paused;
   if (running) simTime += dt * P.timeScale;
@@ -171,6 +285,7 @@ function loop(now){
   taaJitter();               // sub-pixel jitter for temporal supersampling
 
   gpuFrameBegin();
+  gpuPassBegin('simulation');
 
   /* ---- ocean simulation (throttleable via Q.simRate) ---- */
   if (running){
@@ -187,13 +302,20 @@ function loop(now){
      whenever the boat crosses the camera-following ripple domain */
   if (F.ripples && F.boat && !ctl.paused && running){
     const bdx = boatState.x - camera.position.x, bdz = boatState.z - camera.position.z;
-    if (bdx * bdx + bdz * bdz < 72 * 72 && Math.random() < dt * 14){
-      addDrop(boatState.x - boatState.fx * 5.5 + (Math.random() - 0.5) * 2,
-              boatState.z - boatState.fz * 5.5 + (Math.random() - 0.5) * 2,
-              0.9 + Math.random() * 0.8, 0.016 * Math.min(P.boatSpeed / 7, 2));
+    if (bdx * bdx + bdz * bdz < 72 * 72 && random() < dt * 14){
+      const stern = BOAT_DIMENSIONS.length*0.5 + 0.8;
+      addDrop(boatState.x - boatState.fx * stern + (random() - 0.5) * 2,
+              boatState.z - boatState.fz * stern + (random() - 0.5) * 2,
+              0.9 + random() * 0.8, 0.016 * Math.min(P.boatSpeed / 7, 2));
     }
   }
   if (F.ripples && !ctl.paused) stepRipples(dt * P.timeScale, camera.position.x, camera.position.z);
+  /* persistent shore swash (G13): the grid is fixed around the island, so it
+     runs whenever the island exists (open-water scenes skip the empty pass) */
+  if (F.island && !ctl.paused)
+    stepShore(dt * P.timeScale, simTime, waterDispTex(0), waterDispTex(1));
+  oceanU.uShore.value = shoreTexture();
+  terrainMat.uniforms.uShore.value = shoreTexture();
   for (let c = 0; c < CASC; c++) oceanU['uF' + c].value = foamRT[c][SIM.foamIdx].texture;
   oceanU.uRip.value = rippleTexture();
   oceanU.uRipCenter.value.copy(ripCenter);
@@ -204,12 +326,17 @@ function loop(now){
     boatU.uPos.value.set(boatState.x, boatState.z);
     boatU.uFwd.value.set(boatState.fx, boatState.fz);
     boatU.uCamPos.value.copy(camera.position);
+    /* forward speed drives the encounter frequency in the flotation model */
+    boatU.uSpeed.value = P.boatSpeed;
     /* outward heel on the circle: tan φ = a_c/g = U²/(R·g), softened */
-    boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed / (330 * 9.81)) * 2.2;
+    boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed /
+                                   (boatState.radius * 9.81)) * 2.2;
     oceanU.uWakeAmp.value = P.wakeAmp;
     oceanU.uBoatPhase.value = boatState.angle;
+    oceanU.uBoatR.value = boatState.radius;
     oceanU.uBoatU.value = Math.max(P.boatSpeed, 2.0);
   } else oceanU.uWakeAmp.value = 0;
+  gpuPassEnd();
 
   /* ---- spray particles (stateless GPU pool, one draw call) ----
      visible for wind-torn crests (wind > 4) OR the boat's bow spray */
@@ -218,19 +345,25 @@ function loop(now){
   if (sprayMesh.visible){
     sprayU.uBoat.value.set(boatState.x, boatState.z, boatState.fx, boatState.fz);
     sprayU.uBoatSpeed.value = F.boat ? P.boatSpeed : 0;
-    sprayU.uD0.value = resRT[0].textures[0];
+    sprayU.uD0.value = waterDispTex(0);
     sprayU.uF0.value = foamRT[0][SIM.foamIdx].texture;
     sprayU.uF1.value = foamRT[1][SIM.foamIdx].texture;
     sprayU.uCamPos.value.copy(camera.position);
     sprayU.uTime.value = simTime;
     const wa = P.windDir * Math.PI / 180;
     sprayU.uWind.value.set(Math.cos(wa) * P.windSpeed, Math.sin(wa) * P.windSpeed);
-    sprayU.uAmount.value = P.sprayAmount;
+    /* WEATHER_OUT, not P.*: with «Связная погода» on, spindrift follows the
+       Beaufort onset ramp instead of the raw slider (see ocean/weather.js). */
+    sprayU.uAmount.value = WEATHER_OUT.sprayAmount;
     sprayU.uSunColor.value.copy(SUN.color);
     /* ambient dims with night so spray never glows in the dark */
     const na = 1 - SUN.night * 0.93;
     sprayU.uAmbient.value.set(0.30 * na, 0.40 * na, 0.52 * na);
     sprayU.uPixRatio.value = T.RH / 1080;
+    /* Perspective scale in pixels per metre at 1 m: a droplet of real
+       diameter D at distance d covers uFocalPx*D/d pixels, exactly like
+       every other object in the frame. */
+    sprayU.uFocalPx.value = T.RH / (2*Math.tan(camera.fov*Math.PI/360));
   }
 
   /* ---- seabirds: procedural flock near the island shore, day only ---- */
@@ -251,7 +384,13 @@ function loop(now){
     rainU.uTime.value = simTime;
     const ra = P.windDir * Math.PI / 180;
     rainU.uWind.value.set(Math.cos(ra) * P.windSpeed, Math.sin(ra) * P.windSpeed);
-    rainU.uDensity.value = Math.min(1, P.rain / 80);
+    /* Streak density from the actual drop flux (app/precip.js), not a
+       linear guess. The Marshall-Palmer flux of visible drops (D >= 0.8 mm,
+       below which a drop is invisible against the sky) grows roughly as
+       R^0.55, not as R: at 5 mm/h the true relative density is 0.17 where
+       the old min(1, R/80) said 0.06 — nearly 3x too sparse for light rain,
+       which is exactly the regime that reads as "drizzle" on screen. */
+    rainU.uDensity.value = Math.min(1, dropFlux(P.rain, 0.8)/dropFlux(80, 0.8));
     const rna = 1 - SUN.night * 0.9;
     rainU.uAmbient.value.set(0.38 * rna, 0.43 * rna, 0.50 * rna);
   }
@@ -279,17 +418,31 @@ function loop(now){
     shoreDist: F.island ? Math.max(0, Math.hypot(camera.position.x, camera.position.z) - 260) : 1e5
   });
 
+  gpuPassBegin('atmosphere');
+  /* ---- volumetric cloud buffers (before zenith + scene: both read them) ----
+     Runs every frame so the camera can orbit through the deck; uses the
+     TAA-jittered camera for reprojection consistency. */
+  renderClouds(simTime);
+
   /* ---- 1×1 zenith ambient cache (shared by the water shader) ---- */
   renderZenith();
   oceanU.uZenith.value = zenithRT.texture;
 
+  /* ---- IBL probe cubes for the island / boat / buoys (after the cloud
+     buffers, before the scene pass that consumes them) ---- */
+  if (F.island || F.boat || F.buoys) renderIBL();
+  gpuPassEnd();
+
+  gpuPassBegin('opaque-scene');
   /* ---- scene pass (sky + optional island / buoys) ---- */
   skyMesh.position.copy(camera.position);
   skyMesh.updateMatrixWorld(true);
   renderer.setRenderTarget(T.sceneRT);
   renderer.clear(true, true, false);
   renderer.render(sceneA, camera);
+  gpuPassEnd();
 
+  gpuPassBegin('water');
   /* ---- water pass: blit colour+depth, then draw the surface ---- */
   renderer.setRenderTarget(T.mainRT);
   renderer.clear(true, true, false);
@@ -301,10 +454,33 @@ function loop(now){
   oceanU.uNear.value = camera.near; oceanU.uFar.value = camera.far;
   renderer.setRenderTarget(T.mainRT);
   renderer.render(sceneO, camera);
+  gpuPassEnd();
 
+  gpuPassBegin('post');
   /* ---- post chain ---- */
   const sceneTex = taaResolve();       // TAA history (or mainRT when off)
+  /* Composite rain over the resolved frame, into the same target the rest
+     of the post chain reads, so bloom and exposure still see it. */
+  if (rainMesh.visible){
+    /* NOT mainRT: with TAA on the resolved image is in the history buffer
+       just written, while mainRT still holds the unresolved jittered frame. */
+    renderer.setRenderTarget(taaResolveTarget());
+    renderer.autoClear = false;
+    renderer.render(sceneRain, camera);
+    renderer.autoClear = true;
+  }
   renderRays(under, sceneTex);
+  skyMat.uniforms.uUnderSky.value = under;
+  skyMat.uniforms.uUnderBody.value.copy(finalPass.u.uUWColor.value).multiplyScalar(0.55);
+  const fogOn = renderFog(under, simTime);
+  /* Measured auto-exposure (app/exposure.js): log-average metering of what
+     will actually be composited (scene ⊕ fog). Entirely GPU-resident — no
+     readback, no stall — so the gain is available the same frame. */
+  const adaptTex = measureExposure(sceneTex, T.RW, T.RH, dt, T.fogRT.texture, fogOn);
+  finalPass.u.uAdapt.value = adaptTex;
+  finalPass.u.uAEOn.value = adaptTex ? 1.0 : 0.0;
+  finalPass.u.uProjInv.value.copy(camera.projectionMatrixInverse);
+  finalPass.u.uViewInv.value.copy(camera.matrixWorld);
   const nBloom = renderBloom(sceneTex);
 
   finalPass.u.uScene.value = sceneTex;
@@ -312,10 +488,13 @@ function loop(now){
   finalPass.u.uBloomStr.value = nBloom > 0 ? P.bloom : 0.0;
   finalPass.u.uDepth.value = T.mainRT.depthTexture;
   finalPass.u.uRays.value  = T.raysRTA.texture;
+  finalPass.u.uFog.value   = T.fogRT.texture;
   finalPass.u.uTexel.value.set(1 / T.RW, 1 / T.RH);
   finalPass.u.uNear.value = camera.near; finalPass.u.uFar.value = camera.far;
   finalPass.to(null);
+  gpuPassEnd();
 
+  reproFrameComplete({ sceneTexture:sceneTex, finalPass, renderNormalFoam });
   gpuFrameEnd();
   grabIfPending();
 
@@ -327,12 +506,16 @@ function loop(now){
   });
 
   if (!ready){ ready = true; bootDone(); }
+  } catch (e){ loopErr(e); }
 }
 
 step('compiling shaders…');
 requestAnimationFrame(loop);
 
+/* Surface EVERY uncaught error (not just pre-first-frame) in the #sherr HUD
+   strip, so a black canvas with a live UI is never a silent mystery. */
 addEventListener('error', e => {
+  shaderWatch.reportJS(e.message || (e.error && e.error.message) || String(e));
   if (!ready){
     const errBox = document.getElementById('err');
     if (errBox){
@@ -340,4 +523,7 @@ addEventListener('error', e => {
       errBox.innerHTML = 'Startup failed:<br><code style="color:#ffb">' + (e.message || e) + '</code>';
     }
   }
+});
+addEventListener('unhandledrejection', e => {
+  shaderWatch.reportJS('unhandled promise: ' + ((e.reason && e.reason.message) || e.reason));
 });

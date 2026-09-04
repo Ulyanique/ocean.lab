@@ -49,9 +49,25 @@ float dirSpectrum(float th, float w, float wp){
   float c = cos(th);
   return mix((2.0/PI)*c*c*step(0.0, c), cos2s(th, s), uSpread);
 }
-/* narrow Gaussian swell spectrum around wp, variance = Hs²/16 */
+/* Gaussian swell spectrum around wp, variance = Hs²/16.
+
+   Bandwidth matters visually far more than it looks. A swell that is narrow
+   in frequency stays phase-coherent over a long distance, and coherent means
+   endless parallel ridges — the "corduroy" the user reported, plus visible
+   repetition at the cascade tile.
+
+   The relative bandwidth sets the coherence length: σ_k = 2·w_p·σ_w/g, and
+   the train decorrelates over ~1/σ_k. The old σ_w = 0.045·w_p gave, at the
+   default Tp = 11.5 s, σ_k = 0.0027 /m and a coherence length of 365 m —
+   half the 768 m cascade-0 tile, so the swell never broke into groups
+   anywhere in view.
+
+   Measured ocean swell runs σ_w/w_p ≈ 0.10–0.15 (a JONSWAP-like peak that
+   has dispersed over its travel), which puts the coherence length at
+   110–160 m: groups every few wavelengths, which is what a real swell looks
+   like from a boat. 0.11 sits in the middle of that band. */
 float swellSpectrum(float w){
-  float sg = max(uSwWp*0.045, 0.008);
+  float sg = max(uSwWp*0.11, 0.008);
   float g  = exp(-(w - uSwWp)*(w - uSwWp)/(2.0*sg*sg));
   return (uSwHs*uSwHs/16.0)*g/(sg*2.5066282746);
 }
