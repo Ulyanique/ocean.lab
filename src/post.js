@@ -87,9 +87,10 @@ void main(){
   vec3 c = (tap(vec2(-0.5,-0.5)) + tap(vec2(0.5,-0.5))
           + tap(vec2(-0.5, 0.5)) + tap(vec2(0.5, 0.5)))*0.25;
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
-  /* keep only bright transmission through the surface (Snell window, sun);
-     scale threshold with uSunVis so underwater beams stay continuous */
-  vec3 b = c*smoothstep(0.12*min(uSunVis, 1.0) + 0.05, 1.5, lum);
+  /* keep only direct solar disc / intense beam transmission through the surface;
+     ordinary wave crests (lum < 1.0) must NOT trigger 2D radial stalactites */
+  float thresh = 0.85*min(uSunVis, 1.0) + 0.35;
+  vec3 b = c*smoothstep(thresh, thresh + 2.0, lum);
   float dist = length((uSunUV - vUv)*vec2(uAspect, 1.0));
   float fall = exp(-dist*0.8);
   oC = vec4(b*uTint*(fall*uSunVis*uStrength*2.2), 1.0);

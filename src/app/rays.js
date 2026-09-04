@@ -33,7 +33,7 @@ export function renderRays(under, sceneTex){
     const uy = Math.min(0.95, Math.max(0.05, _sunPt.y * 0.5 + 0.5));
     raysPrePass.u.uSunUV.value.set(ux, uy);
   }
-  const vis = front ? Math.min(1, 1.2 - _sunView.z) : Math.max(0, 1 + _sunView.z * 2) * 0.3;
+  const vis = front ? Math.min(1, 1.2 - _sunView.z) : 0.0;
   raysPrePass.u.uSunVis.value = vis * Math.max(0, Math.min(1, SUN.dir.y * 8 + 0.35));
   if (under){
     /* shafts through the Snell window: the actual sun colour, spectrally
