@@ -303,7 +303,10 @@ void main(){
   /* cloud shadows: drifting dark patches — every direct-sun term dims */
   float cShad = cloudShadow(vW.xz, uCamPos.xz);
   vec3 sunC = uSunColor*cShad;
-  vec3 inScat = uScatter*(sunC*0.30 + zenAmb*0.75);
+  /* Filter direct sunlight through water absorption so warm sunset rays
+     become golden-blue in water instead of turning into olive-green gunk */
+  vec3 sunInWater = sunC * exp(-uAbsorb * 1.8);
+  vec3 inScat = uScatter*(zenAmb*1.1 + sunInWater*0.12);
   vec3 behind = vec3(0.0);
   vec3 refracted;
   if (uUseRefract > 0.5){

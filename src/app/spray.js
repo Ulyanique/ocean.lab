@@ -94,12 +94,12 @@ void main(){
   vec3 p0 = vec3(sp.x + disp.x, disp.y + 0.15, sp.y + disp.z);
   vec3 p = p0 + vel*age + vec3(0.0, -4.905, 0.0)*age*age;
   /* fade in fast, out slow; die below the surface */
-  vA = gate*smoothstep(0.0, 0.08, ph)*(1.0 - smoothstep(0.55, 1.0, ph));
+  vA = gate*smoothstep(0.0, 0.10, ph)*(1.0 - smoothstep(0.50, 1.0, ph));
   if (p.y < disp.y - 0.5) vA = 0.0;
   vec4 mv = viewMatrix*vec4(p, 1.0);
   gl_Position = projectionMatrix*mv;
-  float d = max(-mv.z, 0.5);
-  gl_PointSize = clamp(uPixRatio*(26.0 + 30.0*h21(vec2(id, 2.2)))/d, 1.0, 22.0);
+  float d = max(-mv.z, 0.8);
+  gl_PointSize = clamp(uPixRatio*(10.0 + 12.0*h21(vec2(id, 2.2)))/d, 1.0, 10.0);
   if (vA < 0.004) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);   // clip away
 }`,
   fragmentShader: `${GL_HEAD}
@@ -110,9 +110,9 @@ void main(){
   vec2 q = gl_PointCoord - 0.5;
   float r2 = dot(q, q);
   if (r2 > 0.25) discard;
-  float soft = exp(-r2*14.0);
-  vec3 col = (uAmbient*1.15 + uSunColor*0.22)*1.05;
-  oC = vec4(col, vA*soft*0.55);
+  float soft = exp(-r2*22.0);
+  vec3 col = (uAmbient*1.1 + uSunColor*0.20)*1.02;
+  oC = vec4(col, vA*soft*0.35);
 }`
 });
 
