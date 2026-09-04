@@ -306,46 +306,63 @@ vec3 causticRGB(vec3 wp){
 }
 
 void main(){
-  vec3 N = normalize(vN);
-  float dn = fbm(vW.xz*0.55, 4) - fbm(vW.xz*0.55 + vec2(0.7), 4);
-  N = normalize(N + vec3(dn, 0.0, -dn)*0.28);
+  vec3 geomN = normalize(vN);
 
-  float slope = 1.0 - sat(N.y);
-  /* static waterline wetness + the persistent swash memory (G13): the sand
-     stays dark where the receding wave just covered it, then dries. */
+  /* Triplanar procedural normal perturbation: creates sharp rocky cliff relief,
+     sand ripples, and vegetation micro-textures instead of flat shaded slopes */
+  vec3 wAbsN = pow(abs(geomN), vec3(4.0));
+  vec3 triW = wAbsN / (wAbsN.x + wAbsN.y + wAbsN.z);
+
+  float nXY1 = fbm(vW.xy*0.28, 4), nXY2 = fbm(vW.xy*0.75 + vec2(1.7, 3.2), 3);
+  vec3 normXY = vec3(nXY1 - nXY2, 0.5, nXY2 - nXY1);
+
+  float nZY1 = fbm(vW.zy*0.28, 4), nZY2 = fbm(vW.zy*0.75 + vec2(2.4, 0.9), 3);
+  vec3 normZY = vec3(0.5, nZY1 - nZY2, nZY2 - nZY1);
+
+  float nXZ1 = fbm(vW.xz*0.22, 4), nXZ2 = fbm(vW.xz*0.65 + vec2(0.3, 1.1), 3);
+  vec3 normXZ = vec3(nXZ1 - nXZ2, 0.8, nXZ2 - nXZ1);
+
+  vec3 triBump = normalize(normZY*triW.x + normXZ*triW.y + normXY*triW.z);
+  vec3 N = normalize(geomN + triBump*0.45);
+
+  float slope = 1.0 - sat(geomN.y);
+  /* static waterline wetness + persistent swash memory (G13) */
   float wet   = max(1.0 - smoothstep(-0.4, 2.2, vW.y), vShoreWet);
 
   vec3 sand       = vec3(0.78, 0.70, 0.55)*(0.85 + 0.30*fbm(vW.xz*0.11, 4));
-  vec3 wetSand    = vec3(0.40, 0.35, 0.28);
-  vec3 rock       = vec3(0.30, 0.29, 0.28)*(0.7 + 0.6*fbm(vW.xz*0.06, 4));
-  vec3 palmJungle = vec3(0.12, 0.32, 0.08)*(0.75 + 0.50*fbm(vW.xz*0.18, 4));
-  vec3 alpineMoss = vec3(0.24, 0.30, 0.16)*(0.80 + 0.40*fbm(vW.xz*0.08, 3));
-  vec3 grass      = mix(palmJungle, alpineMoss, smoothstep(12.0, 35.0, vW.y));
+  vec3 wetSand    = vec3(0.38, 0.32, 0.25);
+  vec3 basaltRock = vec3(0.22, 0.22, 0.24)*(0.6 + 0.8*fbm(vW.xz*0.08, 5));
+  vec3 palmJungle = mix(vec3(0.08, 0.28, 0.06), vec3(0.18, 0.42, 0.10), fbm(vW.xz*0.15, 4));
+  vec3 alpineGrass= mix(vec3(0.20, 0.32, 0.12), vec3(0.32, 0.44, 0.16), fbm(vW.xz*0.08, 3));
+  vec3 grass      = mix(palmJungle, alpineGrass, smoothstep(12.0, 35.0, vW.y));
 
   vec3 alb = mix(sand, wetSand, wet*0.75);
-  float rockWeight = smoothstep(0.22, 0.52, slope);
-  float grassWeight = smoothstep(2.5, 14.0, vW.y)*(1.0 - smoothstep(0.30, 0.62, slope));
-  alb = mix(alb, rock, rockWeight);
+  float rockWeight = smoothstep(0.20, 0.48, slope);
+  float grassWeight = smoothstep(2.0, 12.0, vW.y)*(1.0 - smoothstep(0.28, 0.58, slope));
+  alb = mix(alb, basaltRock, rockWeight);
   alb = mix(alb, grass, grassWeight);
+
+  /* Mountain peak snow caps */
+  float snowWeight = smoothstep(26.0, 46.0, vW.y + fbm(vW.xz*0.06, 3)*5.0) * smoothstep(0.35, 0.90, N.y);
+  vec3 snowColor = vec3(0.95, 0.97, 1.0) * (0.9 + 0.1*fbm(vW.xz*0.2, 3));
+  alb = mix(alb, snowColor, snowWeight);
 
   vec3 sunL   = uSunColor*cloudShadow(vW.xz, uCamPos.xz);
   float ndl   = sat(dot(N, uSunDir));
-  /* ambient = true hemisphere integral of the live sky (IBL cube) —
-     normal-dependent, includes the sea bounce for downward normals */
   vec3  amb   = texture(uIrrad, N).rgb * uIrradK;
   vec3  col   = alb*(sunL*ndl + amb);
 
   /* Subsurface Foliage Scattering: leaves glow translucent emerald green when backlit by the sun */
   float backLitLeaf = sat(dot(-N, uSunDir));
-  vec3 leafSSS = vec3(0.18, 0.45, 0.06) * backLitLeaf * grassWeight * sunL;
-  col += leafSSS * 0.35;
+  vec3 leafSSS = vec3(0.18, 0.48, 0.08) * backLitLeaf * grassWeight * sunL;
+  col += leafSSS * 0.45;
 
   /* Volcanic rock specular sheen on steep cliffs */
   vec3 V = normalize(uCamPos - vW);
   vec3 H = normalize(uSunDir + V);
-  col += sunL * pow(sat(dot(N, H)), 32.0) * rockWeight * 0.12 * vec3(0.7, 0.72, 0.75);
+  col += sunL * pow(sat(dot(N, H)), 48.0) * rockWeight * 0.18 * vec3(0.72, 0.75, 0.80);
 
-  /* ── swash mirror: the receding wave leaves a millimetre film of water
+  /* Swash mirror film */
      on the flat sand just above the waterline that reflects the sky like
      glass — the thing that makes beach shots photographic. The film
      breathes with a slow surf-timed cycle and only lives on gentle
