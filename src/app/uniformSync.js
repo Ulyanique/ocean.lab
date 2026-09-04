@@ -11,6 +11,7 @@ import { jerlovAt } from '../ocean/jerlov.js';
 import { deriveWeather } from '../ocean/weather.js';
 import { raysPrePass, finalPass } from '../post.js';
 import { updateStorm, prewarmStorm } from './storm.js';
+import { ringWaveMSS, rainDampingFactor } from './precip.js';
 import { T } from './targets.js';
 
 /* Shipped absorption defaults (config.js). Used only to detect whether the
@@ -93,6 +94,10 @@ export function syncUniforms(t){
   SKY_U.uFlash.value = storm.flash;
   oceanU.uFlash.value = storm.flash;
   oceanU.uRainN.value = Math.min(1, P.rain / 55);
+  /* measured rain micro-physics (app/precip.js): ring MSS budget and the
+     Tsimplis damping of the micro band (k≈12 m⁻¹ representative) */
+  oceanU.uRainMSS.value  = ringWaveMSS(P.rain);
+  oceanU.uRainDamp.value = rainDampingFactor(P.rain, 12, P.windSpeed);
   const cp = camera.position;
   skyMat.uniforms.uCamPos.value.copy(cp);
   if (F.island){

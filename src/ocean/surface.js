@@ -79,6 +79,16 @@ export const oceanU = mix2(SKY_U, {
               wind-wave damping and splash speckle below. */
   uFlash:{ value: 0.0 },
   uRainN:{ value: 0.0 },
+  /* rain micro-physics (app/precip.js, wired in uniformSync):
+     uRainMSS  — ring-ripple mean-square-slope budget (Bliven et al. 1997,
+                 anchored 0.012 at 50 mm/h) — scales the ring amplitude;
+     uRainDamp — steady-state damping of the ~12 m⁻¹ micro band
+                 (Tsimplis & Thorpe 1989 eddy viscosity vs Plant 1982 wind
+                 growth) — the honest factor is 0.93..0.99, NOT a big flat
+                 attenuation: rain pocks the sea with rings, it does not
+                 flatten it within seconds. */
+  uRainMSS:{ value: 0.0 },
+  uRainDamp:{ value: 1.0 },
   /* sub-grid capillary ripples (see FS micro-ripple block) */
   uWindSpeed:{ value: P.windSpeed },
   uMicro:{ value: [ new THREE.Vector4(), new THREE.Vector4(),
@@ -178,7 +188,7 @@ uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uFoamColor;
 uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
               uSSSStrength,uRefract,uUseRefract,uDispersion,uSSR,uUnderwater,uGlitter,uUseRip,uSurf,
-              uShoreFoam,uWindSpeed,uRainN${REPRO_MODE ? ',uReproOutput' : ''};
+              uShoreFoam,uWindSpeed,uRainN,uRainMSS,uRainDamp${REPRO_MODE ? ',uReproOutput' : ''};
 uniform vec4 uMicro[4];    /* (dirx, dirz, k 1/m, slope) — sub-grid capillary ripples */
 uniform int uCasc, uSSRSteps;
 uniform vec2 uResolution;
@@ -264,7 +274,7 @@ void main(){
        spectrum itself stays the JONSWAP reference. */
   vec2 ms = vec2(0.0);
   float rainFade = (1.0 - smoothstep(50.0, 200.0, dist))*uRainN;
-  float mu = (0.35 + 0.085*max(0.0, uWindSpeed - 3.0))*(1.0 - 0.30*rainFade)
+  float mu = (0.35 + 0.085*max(0.0, uWindSpeed - 3.0))*uRainDamp
              *(1.0 - smoothstep(40.0, 280.0, dist))
              *(0.3 + 0.7*vShoal);
   for (int i = 0; i < 4; i++){
@@ -286,8 +296,9 @@ void main(){
     float dd = length(lp);
     float ph = fract(uTime*6.5 + r1*7.0);        // drop phase, staggered
     float ring = sin((dd - ph)*38.0)*exp(-dd*9.0)*exp(-ph*3.5);
-    N = normalize(N + vec3(lp.x/max(dd, 1e-3)*ring*rainFade*0.09, 0.0,
-                           lp.y/max(dd, 1e-3)*ring*rainFade*0.09));
+    float amp = 0.09*min(uRainMSS/0.012, 2.0);   // physical MSS budget
+    N = normalize(N + vec3(lp.x/max(dd, 1e-3)*ring*rainFade*amp, 0.0,
+                           lp.y/max(dd, 1e-3)*ring*rainFade*amp));
   }
   float facing = dot(V, N);
 
