@@ -26,6 +26,27 @@
 | 13 | [owenyuwono/poseidon](https://github.com/owenyuwono/poseidon) | 278 | Оптика воды, пена по Reinhard & Gao 2023, измерительная культура (pxprobe/imgdiff), Neutral-тонмап. | Порог, обозначенный в ROADMAP. Его измерительный подход мы переняли и развили. |
 | 14 | [achrefelouafi/WaterThreeJS](https://github.com/achrefelouafi/WaterThreeJS) | 86 | Лучшие облака среди аналогов, берег (сухой/мокрый песок), подводка. | Чек-лист по облакам и берегу. Слабость — Gerstner, а не FFT. |
 
+### 1а. Дождь, снег, молнии, погода в реальном времени (добавлено 2026-09-04, проход «Осадки», Гелиос)
+
+| # | Репозиторий / работа | Что там сильного | Что берём / почему нет |
+|---|---|---|---|
+| 15 | [akella/ParticleRainEffect](https://github.com/akella/ParticleRainEffect) | Three.js, инстансный дождь-частицы, статья на Codrops. | Подтверждение бюджета: десятки тысяч инстансов — дёшево. Их дождь не имеет ветра и размера капли; наш `rain.js` берёт D и v из DSD. |
+| 16 | [9min/3d-rain-effect](https://github.com/9min/3d-rain-effect) / [redstapler tutorial](https://redstapler.co/three-js-realistic-rain-tutorial/) | Самый тиражируемый рецепт «реалистичного дождя» в three.js: 15 000 точек + `PointLight` для вспышки молнии. | Идея вспышки как освещения сцены взята, но в виде свечения неба **за облаками** (`uFlash` в `sky/core.js`), а не точечного источника. |
+| 17 | [sctlcd/threejs-rain-storm](https://github.com/sctlcd/threejs-rain-storm) | Гроза: дождь + облака-спрайты + вспышки, Vite. | Чек-лист «что должно быть в грозе»; у них нет грома с задержкой d/343 с. |
+| 18 | [rauschermate/react-weather-effects](https://github.com/rauschermate/react-weather-effects) | Пакет «дождь/снег/туман/молния» с подтипами (drizzle/storm). | Ровно то, чего мы избегаем: «интенсивность 0..1». У нас — мм/ч с выводимой видимостью, шероховатостью, звуком. |
+| 19 | [NordicBeaver/rain-shader](https://github.com/NordicBeaver/rain-shader), [codrops/RainEffect](https://github.com/codrops/RainEffect), [SardineFish/raindrop-fx](https://github.com/SardineFish/raindrop-fx) | Капли на стекле: карта капель → преломление, слияние, «гравитация» 2400 px/с². | Линза у нас уже есть (`wetLens`); 2D-гравитацию в пикселях не берём. |
+| 20 | [WorkingClassDuck/Water-Ripple-Shader](https://github.com/WorkingClassDuck/Water-Ripple-Shader), [Benchamon/WaterRippleShader](https://github.com/Benchamon/WaterRippleShader) | Unity: кольца дождя как спрайт-лист нормалей / деформация меша при ударе. | Подтверждает, что кольца — это нормали, а не геометрия. У нас волновое уравнение в `ripples.js` + физический поток капель ≥ 2 мм. |
+| 21 | [Token-Gremlin/natural-disasters](https://github.com/Token-Gremlin/natural-disasters) (повторно) | Ураганы, цунами, дождь-частицы, молнии-спрайты. | Их слабость — ни одной физической единицы у погоды. Наши `WEATHER_PRESETS` — 5 локаций с U10/мм/ч/°C. |
+| 22 | [todoval/CloudsShader](https://github.com/todoval/CloudsShader), [Mr-222/Unity_Volumetric_Rendering](https://github.com/Mr-222/Unity_Volumetric_Rendering) | Объёмные облака Unity с коэффициентом поглощения и depth-aware upsampling. | Depth-aware апсемплинг у нас уже в `finalPass` для тумана; их «absorption coefficient» как отдельная ручка — у нас выводится из LWC (sunDim). |
+| 23 | Tatarchuk & Isidoro 2006, ATI ToyShop ([EG NPH06](https://diglib.eg.org/handle/10.2312/NPH.NPH06.061-073)) | Каноническая работа по дождю в реальном времени: подсветка штрихов, всплески, мокрые материалы через нормаль + Френеля. | Взяли подсветку штрихов и потемнение мокрого песка (`uRainWet`). Не взяли image-space дождь. |
+| 24 | Garg & Nayar 2006, *Photorealistic rendering of rain streaks* (SIGGRAPH) | Капля — линза 165°, яркость штриха ∝ 1/длине, база текстур с колебаниями. | Воплощено: радианс = среднее окружения, `streakK ∝ 1/√speed`. Базу не берём. |
+| 25 | Unreal Engine «Translucency after TAA» / Frostbite (Andersson SIGGRAPH 2011) | Быстрые тонкие частицы рисуются после temporal AA, иначе клэмп истории их стирает. | **Взято и подтверждено измерением**: до выноса в `T.rainRT` три захвата при 60 мм/ч давали rmse 0.0003 к сухому кадру. |
+| 26 | [01a056eb `src/app/weather.js`](../src/app/weather.js) (соседняя ветка) | Профили Open-Meteo, плавные переходы. | Именованные пресеты-локации взяли; сетевые запросы в рендер и «дождь 0..1» — нет. |
+| 27 | [01a068a8 `src/ocean/weather.js`](../src/ocean/weather.js) (Кассиопея, влито) | Ветер+разгон → Hs/Tp (JONSWAP/CEM), барашки Монахана с потолком, Бофорт. | Влито целиком. Найдена и исправлена ошибка ×10 в видимости (1.1 → 10.7·R^−0.63), закрыта перекрёстным тестом. |
+
+Итого обойдено **27 репозиториев/работ** по океану, небу, облакам, плавучести и
+осадкам; для каждого заполнена графа «что берём».
+
 ---
 
 ## 2. Публикации, на которых стоит код

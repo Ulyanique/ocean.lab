@@ -52,7 +52,13 @@ import * as THREE from 'three';
 import { GL_HEAD } from '../shaders/head.js';
 import { mpLambda, dropFlux, AU_V0, AU_P } from './precip.js';
 
-export const RAIN_N = 4000;              // drops (2 vertices each)
+/* Pool size.  First Chromium capture at 60 mm/h with 4 000 drops in a
+   12 m × 16 m cylinder gave 0.4 drops/m³ — a few lonely streaks against
+   1 145 real drops ≥ 0.8 mm per m³ (N0/Λ·e^−0.8Λ at Λ = 1.74).  16 000
+   drops in an 8 m × 10 m cylinder is ~9/m³ (24 000): a 130× sub-sample but a
+   readable veil.  32 000 line vertices cost < 0.1 ms; the fill cost is
+   what matters and 1-px lines are nearly free. */
+export const RAIN_N = 24000;             // drops (2 vertices each)
 /* drops m⁻² s⁻¹ represented at uDensity = 1: a violent 100 mm/h shaft
    (6 990 visible drops m⁻² s⁻¹) still fits at density 1 */
 export const RAIN_POOL_FLUX = 7000;
@@ -117,10 +123,10 @@ void main(){
      and a 1/60 s shutter only resolves drops within a few metres anyway
      (an 8 cm streak at 5 m is ~5 px at 640 px / 58°).  So the pool is a
      REPRESENTATIVE SUB-SAMPLE concentrated where streaks are resolvable:
-     a 12 m radius, 16 m tall cylinder around the camera.  The relative
+     an 8 m radius, 10 m tall cylinder around the camera.  The relative
      statistics (D, v, flux ratios between rates) are exact; the absolute
      count is a display budget, not a physical claim. */
-  const float H = 16.0, RAD = 12.0, S = 18.0;   // cylinder height/radius, segment length (m)
+  const float H = 10.0, RAD = 8.0, S = 12.0;    // cylinder height/radius, segment length (m)
   /* each drop lives on a short segment of length S along its own velocity
      vector, threaded through a random point of the cylinder and re-rolled
      every cycle — dense around the viewer at any wind, trajectory exact */
@@ -148,13 +154,13 @@ void main(){
      drops than our pool (see the spawn-volume note), so each rendered
      streak REPRESENTS a bundle of unresolved neighbours: coverage × a
      representation gain, capped at 0.5 for the nearest, fading out by
-     ~18 m where the column's contribution is already carried by the
+     ~12 m where the column's contribution is already carried by the
      aerial extinction (uPrecipExt).  Faster drops dilute the light over
      longer lines: ∝ 1/√speed (the bundle grows with swept volume). */
   float footprint = d*uPixelM;                                 // m per pixel at this depth
   float cover = min(1.0, (D*1e-3)/max(footprint, 1e-3));
   float streakK = mix(clamp(sqrt(6.0/max(speed, 1.0)), 0.3, 1.0), 1.0, uSnow);
-  vA = (1.0 - tip*0.8)*smoothstep(18.0, 2.0, d)*min(0.5, cover*2.2)*streakK;
+  vA = (1.0 - tip*0.8)*smoothstep(12.0, 1.5, d)*min(0.5, cover*2.2)*streakK;
   vBack = 1.0;
   gl_Position = projectionMatrix*mv;
 }`,
