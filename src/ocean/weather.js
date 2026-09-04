@@ -170,20 +170,46 @@ export function dropFallSpeed(diameterMm){
   const D = Math.max(0, diameterMm);
   return Math.max(0, 9.65 - 10.3*Math.exp(-0.6*D));
 }
-/* Rain visibility, km.  Koschmieder V = 3.912/β with the Marshall–Palmer
-   extinction β = (π/4)·Q_ext·M₂ = 2π·N0/Λ³ (Q_ext = 2 for drops ≫ λ):
-   V ≈ 10.7·R^−0.63 km — 10.7 km at 1 mm/h, 2.5 km at 10, 0.9 km at 50,
-   matching the WMO No. 8 / Met Office visibility-in-rain tables.
+/* ── Rain visibility, km ───────────────────────────────────────────────
+   Derived, not fitted by eye. Koschmieder V = 3.912/β, with the extinction
+   coefficient obtained by integrating the Marshall–Palmer distribution
+   N(D) = N₀·exp(−ΛD) over the geometric cross-section:
 
-   CORRECTION 2026-09-04 (Гелиос): the first version used 1.1·R^−0.63,
-   a 10× error that put LIGHT rain at 1.1 km and a moderate 10 mm/h shower
-   at 260 m — fog values.  The test only asserted "> 50 m" so it passed.
-   tools/precip-check.mjs now cross-checks this fit against the DSD
-   integral in app/precip.js (two independent routes, ±25 %). */
+       β = ∫ (π/4)·Q_ext·D²·N(D) dD
+         = (π/2)·N₀·∫ D²·e^(−ΛD) dD          (Q_ext → 2 for D ≫ λ_light)
+         = π·N₀/Λ³
+
+   With N₀ = 8000 mm⁻¹m⁻³ and Λ = 4.1·R^(−0.21) mm⁻¹ this evaluates to
+
+       V ≈ 10.7 · R^(−0.63)   km
+
+   giving 10.7 km at 1 mm/h, 2.5 km at 10 mm/h and 0.9 km at 50 mm/h, which
+   is what the WMO No. 8 and Met Office visibility-in-rain tables report.
+
+   CORRECTION (2026-09-04): this shipped as 1.1·R^(−0.63) — a factor-of-ten
+   error that put LIGHT rain at 1.1 km and a moderate 10 mm/h shower at
+   260 m, i.e. fog. Caught by arena/01a068aa (Гелиос) and confirmed in 01a068a8 by
+   integrating the DSD independently (see tools/weather-check.mjs, which now
+   cross-checks the closed form against a numerical integration instead of
+   the useless "> 50 m" bound that let the error through). */
+export const RAIN_VIS_K = 10.7, RAIN_VIS_P = 0.63;
 export function rainVisibility(rateMmH){
   const R = Math.max(1e-4, rateMmH);
-  return 10.7/Math.pow(R, 0.63);
+  return RAIN_VIS_K/Math.pow(R, RAIN_VIS_P);
 }
+
+/* Numerical twin of the above: integrate the Marshall–Palmer DSD directly.
+   Kept so the closed form can never drift from the distribution it claims
+   to come from — the test asserts the two agree. */
+export function rainVisibilityFromDSD(rateMmH, N0 = 8000){
+  const R = Math.max(1e-4, rateMmH);
+  const lam = 4.1*Math.pow(R, -0.21);          // mm^-1
+  /* ∫₀^∞ D²e^(−ΛD) dD = 2/Λ³, so β = (π/2)·N₀·2/Λ³ in mm²/m³ */
+  const betaMm2 = (Math.PI/2)*N0*(2/Math.pow(lam, 3));
+  const beta = betaMm2*1e-6;                   // mm²/m³ → m²/m³ = 1/m
+  return (KOSCHMIEDER_C/beta)/1000;            // m → km
+}
+export const KOSCHMIEDER_C = 3.912;            // ln(1/0.02), 2% contrast
 
 /* ── The coupled state ─────────────────────────────────────────────────
    Given the four causes, derive everything the renderer needs. All outputs
@@ -212,7 +238,16 @@ export function deriveWeather({ u10 = 11, fetchKm = 210, rain = 0, cloud = 0.28 
   /* Visibility: rain and the wind-driven haze compete; take the more
      restrictive. Sea haze rises with wind because of lofted spray. */
   const visRain = rain > 0 ? rainVisibility(rain) : Infinity;
-  const visHaze = 60/(1 + 0.06*U*U);        // km, empirical marine haze trend
+  /* Wind-driven obscuration is SPRAY, so it must be keyed to the spindrift
+     onset, not to wind speed as such. The previous curve, 60/(1+0.06·U²),
+     reported 7.3 km at a moderate 11 m/s breeze — but Beaufort force 6 is a
+     clear day with excellent visibility; nothing is being lofted yet. Real
+     marine air runs 20–50 km until spray starts tearing off the crests at
+     force 7 (13.9 m/s), after which visibility collapses fast: force 9
+     "spray may affect visibility", force 11 "visibility is affected"
+     seriously. Anchoring to the same `spray` ramp used for the spindrift
+     particles keeps the two from disagreeing. */
+  const visHaze = 45/(1 + 21*spray);        // km: 45 clear → ~2 in full spindrift
   const visibilityKm = Math.min(visRain, visHaze);
 
   return {

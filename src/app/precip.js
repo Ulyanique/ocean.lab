@@ -89,11 +89,25 @@ export function dsdMoment(n, rateMmH){
   return MP_N0 * gamma(n + 1) / Math.pow(L, n + 1);
 }
 
+/* Physical terminal-velocity ceiling.  Gunn & Kinzer (1949) measured the
+   fall speed asymptote of the largest stable raindrops at ≈9.65 m/s; the
+   Atlas et al. (1973) exponential fit v = 9.65 − 10.3·e^(−0.6D) approaches
+   it from below and never exceeds it. */
+export const V_TERMINAL_MAX = 9.65;
+
 /* Terminal fall speed of a drop of diameter D mm, m/s.  Clamped to the
    6 mm break-up limit (Pruppacher & Klett ch. 10: drops above ~5–6 mm
-   are hydrodynamically unstable and shatter). */
+   are hydrodynamically unstable and shatter).
+
+   The Atlas–Ulbrich POWER law is only a fit over 0.5 ≤ D ≤ 5 mm and, being
+   unbounded, runs away past it: it returns 11.1 m/s at D = 5 mm and
+   12.5 m/s at the 6 mm clamp, both above the measured 9.65 m/s asymptote —
+   i.e. faster than any raindrop can physically fall. Inside the fitted band
+   it is the better fit (within ~8% of Gunn–Kinzer over 1–4 mm), so keep it
+   there and cap it at the measured ceiling rather than swapping the fit. */
 export function terminalVelocity(Dmm){
-  return AU_V0 * Math.pow(Math.min(Math.max(Dmm, 0), 6), AU_P);
+  const D = Math.min(Math.max(Dmm, 0), 6);
+  return Math.min(AU_V0 * Math.pow(D, AU_P), V_TERMINAL_MAX);
 }
 
 /* Rain rate re-integrated from the DSD, mm/h — the closure check.

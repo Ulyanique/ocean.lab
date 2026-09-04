@@ -44,12 +44,12 @@ import { taaJitter, taaResolve, taaResize } from './app/taa.js';
 /* target realloc + TAA history + cloud buffers always go together */
 function allocTargets(){ allocTargetsBase(); taaResize(); cloudsResize(); }
 import { syncUniforms, eyeAdaptation, WEATHER_OUT } from './app/uniformSync.js';
+import { measureExposure } from './app/exposure.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
 import { renderIBL } from './app/ibl.js';
 import { renderRays } from './app/rays.js';
 import { renderFog } from './app/fog.js';
 import { renderBloom } from './app/bloom.js';
-import { measureExposure } from './app/exposure.js';
 import { hudTick } from './app/hud.js';
 import { shaderWatch } from './app/shaderWatch.js';
 import { autoQualityTick } from './app/autoQuality.js';

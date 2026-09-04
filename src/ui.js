@@ -180,6 +180,12 @@ export function buildUI(hooks){
        published relations in ocean/weather.js, instead of letting them be
        set independently. See docs/WEATHER-2026-09-04.md. */
     check(b, P, 'weatherCoupled', 'Связная погода (физика)');
+    /* Marine thermodynamics: with coupling on these three drive sea fog via
+       the dew-point criterion (ocean/seafog.js) instead of the fog slider. */
+    slider(b, P, 'humidity', 'Влажность',            5, 100, 1,   ' %');
+    slider(b, P, 'seaTemp',  'Температура воды',    -2, 32, 0.5, ' °C');
+    /* airTemp lives in the «Погода» group below — one slider, two consumers
+       (sea fog dew point + precipitation phase). */
     slider(b, P, 'depth', 'Глубина', 3, 3000, 1, ' м', { dirty: true, dig: 0 });
     slider(b, P, 'swell', 'Свелл', 0, 1, 0.01, '', { dirty: true });
     slider(b, P, 'spread', 'Направленность', 0, 1, 0.01, '', { dirty: true });
@@ -223,7 +229,7 @@ export function buildUI(hooks){
       applyWeatherPreset(name); markDirty(); refreshUI();
     }));
     slider(b, P, 'rain', 'Осадки', 0, 100, 0.5, ' мм/ч', { dig: 1 });
-    slider(b, P, 'airTemp', 'Температура воздуха', -15, 40, 0.5, ' °C', { dig: 1 });
+    slider(b, P, 'airTemp', 'Температура воздуха', -30, 45, 0.5, ' °C', { dig: 1 });
     check(b, F, 'snow', 'Снег при отрицательной температуре');
     check(b, F, 'lightning', 'Молнии при ливне (≥10 мм/ч)');
     const wx = document.createElement('div'); wx.className = 'note';
@@ -288,6 +294,16 @@ export function buildUI(hooks){
   }, true);
 
   group('Солнце и небо', b => {
+    /* Elevation floor is -15°, not lower, and that bound is load-bearing.
+       Below about -15° the scene enters a state that does not exist in
+       nature as rendered: SUN.night saturates to 1.0 at -8.5° and the eye
+       adaptation (uniformSync `day = smoothstep(-15, 12, elev)`) reaches 0
+       at -15°, yet the Mie term keeps painting a lit orange sky with a
+       visible disc because turbidity is independent of elevation. Sky and
+       exposure then disagree — the sky says dusk, the meter says night —
+       and the frame fills with orange haze that reads as a dust storm.
+       A user report at -29° showed exactly that. Keep the slider inside
+       the range where the two agree. */
     slider(b, P, 'sunElev', 'Высота солнца', -15, 89, 0.1, '°', { dig: 1 });
     slider(b, P, 'sunAzim', 'Азимут', 0, 360, 1, '°', { dig: 0 });
     slider(b, P, 'turbidity', 'Мутность', 1, 12, 0.05, '');

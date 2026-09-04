@@ -148,6 +148,15 @@ export const P = {
      existing presets and hand-authored looks behave exactly as before; the
      UI exposes it as «Связная погода». See docs/WEATHER-2026-09-04.md. */
   weatherCoupled: false,
+  /* Marine thermodynamics — the causes sea fog derives from (ocean/seafog.js).
+     Defaults are a mild temperate coast: 17 °C air at 75% RH over a 16 °C sea,
+     which sits just short of saturation and therefore renders clear.
+     ONE air temperature serves both sea fog (dew point) and precipitation
+     phase (app/weather.js, Dai 2008) — it is the same 2 m air. */
+  airTemp: 17.0, humidity: 75.0, seaTemp: 16.0,
+  // measured auto-exposure (app/exposure.js): log-average luminance metering
+  // on top of the solar-elevation heuristic; key = mid-grey target multiplier
+  autoExposure: true, autoExposureKey: 1.0,
   windSpeed: 11.0, windDir: 38.0, fetch: 210.0 /*km*/, depth: 420.0,
   swell: 0.72, spread: 0.62, shortWaves: 0.0075, amplitude: 1.0, choppiness: 1.30,
   h2Strength: 1.0, timeScale: 1.0,
@@ -163,8 +172,9 @@ export const P = {
   // interaction (ripple physics)
   // weather (app/weather.js): rain rate in mm/h liquid equivalent (WMO
   // classes: drizzle < 0.5, light < 2.5, moderate < 10, heavy < 50, violent
-  // ≥ 50).  airTemp (°C at 2 m) sets the rain/snow phase and snow wetness.
-  rain: 0.0, airTemp: 18.0,
+  // ≥ 50).  P.airTemp (declared above with the sea-fog thermodynamics)
+  // sets the rain/snow phase and snow wetness.
+  rain: 0.0,
   splashStrength: 1.4, rippleAmp: 1.0, rainbowGain: 1.0, wetLens: 1.0,
   volume: 0.7,
   // sky / sun

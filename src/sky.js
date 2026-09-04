@@ -56,6 +56,23 @@ const CLOUD_MEAN_Y = CLOUD_SLAB.base + CLOUD_SLAB.height*0.5;
 const CLOUD_RAYLEIGH_COLUMN = 8.4e3 * Math.exp(-CLOUD_MEAN_Y/8.4e3);
 const CLOUD_MIE_COLUMN = 1.25e3 * Math.exp(-CLOUD_MEAN_Y/1.25e3);
 
+/* Lowest solar elevation the renderer is coherent at.
+
+   Below roughly -15° the subsystems stop agreeing: SUN.night has already
+   saturated to 1.0 at -8.5°, the eye adaptation in uniformSync reaches full
+   night at -15° (`smoothstep(-15, 12, elev)`), but the Mie term is driven by
+   turbidity alone and keeps painting a lit, orange sky with a visible solar
+   disc. The result is a frame lit as dusk and metered as night — an orange
+   haze over everything that reads as a dust storm (reported by a user at
+   -29°, with the sun disc still drawn well below the horizon).
+
+   The real fix is to make the sky itself extinguish the disc and the Mie
+   glow continuously with depth below the horizon; until that is done, clamp
+   here so a preset, a restored session or a stale slider cannot reach the
+   incoherent region. Clamped in updateSun rather than only in the UI because
+   the UI bound is advisory — P is also written by presets and persistence. */
+export const SUN_ELEV_MIN = -15.0;
+
 export function updateSun(){
   /* real ephemeris drives the sliders when ASTRO is on */
   if (ASTRO.enabled){
@@ -63,6 +80,11 @@ export function updateSun(){
     P.sunAzim = astroNow.sunAz;
     P.moonPhase = astroNow.moonPhase;
   }
+  /* Real ephemerides legitimately put the sun at -60° at local midnight, and
+     that is fine: with ASTRO on, the night path (moon, stars, Purkinje) is
+     what should be showing. The clamp exists for the MANUAL slider, where a
+     value past the coherent range produces the dust-storm frame. */
+  if (!ASTRO.enabled && P.sunElev < SUN_ELEV_MIN) P.sunElev = SUN_ELEV_MIN;
   const el = P.sunElev * Math.PI / 180, az = P.sunAzim * Math.PI / 180;
   SUN.dir.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).normalize();
   SUN.trueDir.copy(SUN.dir);                 // kept before any moon crossfade

@@ -196,7 +196,14 @@ export function syncUniforms(t){
       oceanU.uMicro.value[i].set(d[0], d[1], k, s * rainDampingFactor(WX.rain, k, P.windSpeed));
     }
   }
-  oceanU.uRainMSS.value = WX.ringMSS;
+  /* Rain frosting: the impact-ring field adds mean-square slope, widening
+     the specular lobe (app/precip.js ringWaveMSS, anchored to Tsimplis'
+     measured ring spectrum). Both twins arrived at this independently
+     (01a068a8 b33fbac wrote ringWaveMSS(P.rain) here); we keep the
+     per-frame WX.ringMSS from app/weather.js because it already carries
+     the snow gate (snowflakes do not ring) and F.rain, so a single source
+     of truth drives the surface, the HUD and the harness check. */
+  oceanU.uRainMSS.value = F.ripples ? WX.ringMSS : 0.0;
   oceanU.uRippleAmp.value   = rippleAmp;   // coupled: rain momentum flux
   /* ripple sampling also sleeps when the field has decayed to zero */
   oceanU.uUseRip.value      = F.ripples && ripplesActive() ? 1.0 : 0.0;
@@ -218,19 +225,32 @@ export function syncUniforms(t){
   finalPass.u.uUWDensity.value = 0.030 * (aMean/aRef);
   finalPass.u.uUWAbsorb.value  = aMean;
   finalPass.u.uSnow.value      = P.marineSnow;
-  /* Measured exposure replaces the elevation heuristic's level once a frame
-     has been metered; the heuristic keeps only its glare response (looking
-     into the sun) since the metering window clips the disc.  P.exposure
-     stays a per-scene creative offset relative to its 0.82 default. */
+  /* Measured exposure (app/exposure.js) supersedes the elevation heuristic's
+     LEVEL once a frame has been metered; the heuristic keeps its glare
+     response (looking into the sun), since the metering window deliberately
+     clips the solar disc so a single bright object cannot drive the whole
+     frame dark. The heuristic also supplies the bounds: a night sky must not
+     be metered up to daylight, and a white-out must not be metered down.
+     P.exposure stays a per-scene creative offset relative to its 0.82
+     default. */
   const heur = P.exposure * adaptGain;
-  finalPass.u.uExposure.value = heur;
-  /* metered level (app/exposure.js) is applied in the final pass as
-     clamp(key/2^EV, heur/3, heur·2)·(1 − 0.45·glare): the heuristic still
-     provides the night floor (a starless sky must not be metered up to
-     daylight) and the daytime ceiling; P.exposure stays a per-scene
-     creative offset relative to its 0.82 default */
-  finalPass.u.uAEKey.value = 0.18*P.autoExposureKey*(P.exposure/0.82);
-  finalPass.u.uAEBounds.value.set(heur/3.0, heur*2.0, 1.0 - 0.45*glare);
+  finalPass.u.uExposure.value  = heur;
+  finalPass.u.uAEKey.value     = 0.18*P.autoExposureKey*(P.exposure/0.82);
+  /* Night must not be metered UP. At night almost the whole frame is near
+     black, so log2(Y) pins to EV_MIN and the meter asks for ~46x gain; the
+     old ceiling of heur*2.0 let it take a full doubling. That lifts the
+     tone curve's toe and collapses the star field: the Yale catalogue
+     spans 384x in flux between Sirius and magnitude 5, but after a 2x lift
+     the mag 4-5 crowd (1117 of the 1630 stars) rises to the same visual
+     level as the bright ones — which is exactly the flat "semolina" sky in
+     the user's night captures.
+
+     A real night sky is DARK with a few bright points. So the upper bound
+     is pulled toward 1.0 (no lift at all) as SUN.night goes to 1, leaving
+     the heuristic's own level in charge. The lower bound is left alone:
+     metering down a night frame is still legitimate. */
+  const aeCeil = 2.0 - 1.0*SUN.night;      // 2.0 by day → 1.0 at full night
+  finalPass.u.uAEBounds.value.set(heur/3.0, heur*aeCeil, 1.0 - 0.45*glare);
   /* scotopic factor: rods dominate in deep night, cones return in
      moonlight — scale Purkinje by night depth and moon absence */
   const moonLift = 0.35 * Math.max(0, Math.min(1, SUN.moonDir.y * 3)) * P.moonPhase;

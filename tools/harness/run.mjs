@@ -955,5 +955,208 @@ console.log('── V: precipitation (rain rate → drops, rings, roughness, ext
   check('restored weather frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
 }
 
+/* ── V2: sea fog from condensation physics
+   seafog-check.mjs validates the thermodynamics numerically; this asserts
+   the WIRING — that the dew-point criterion actually reaches the fog pass,
+   and that the whole temperature/humidity envelope renders. */
+console.log('── V2: sea fog (dew-point criterion)');
+{
+  const fogMod = await import('../../src/app/fog.js');
+  const a0 = P.airTemp, h0 = P.humidity, s0 = P.seaTemp;
+  const w0 = P.windSpeed, c0 = P.weatherCoupled;
+
+  P.weatherCoupled = true;
+  /* warm humid air over a cold sea inside the wind window → fog */
+  P.airTemp = 18; P.humidity = 96; P.seaTemp = 12; P.windSpeed = 7;
+  clearFrameErrors(); frames(4);
+  const foggy = fogMod.SEAFOG_STATE;
+  check('humid air over cold water is diagnosed as fog',
+        foggy && foggy.extinction > 0 && foggy.type === 'advection',
+        foggy && `${foggy.type} σ=${foggy.extinction.toFixed(4)}`);
+  check('foggy frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+
+  /* the SAME air in a gale must be clear — the property a slider gets wrong */
+  P.windSpeed = 22; clearFrameErrors(); frames(4);
+  check('the same air in a gale is clear (turbulence mixes it out)',
+        fogMod.SEAFOG_STATE.extinction === 0,
+        'σ=' + fogMod.SEAFOG_STATE.extinction);
+  check('gale frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+
+  /* warm tropical sea cannot fog however humid */
+  P.airTemp = 29; P.humidity = 99; P.seaTemp = 28; P.windSpeed = 7; frames(3);
+  check('tropical water makes no sea fog',
+        fogMod.SEAFOG_STATE.extinction === 0);
+
+  /* dry air cannot fog however cold the sea */
+  P.airTemp = 18; P.humidity = 30; P.seaTemp = 4; frames(3);
+  check('dry air over cold water stays clear',
+        fogMod.SEAFOG_STATE.extinction === 0);
+
+  /* envelope sweep: every combination must render */
+  for (const [t, h, sst] of [[-10, 80, 2], [5, 95, 3], [20, 60, 18],
+                             [30, 99, 29], [12, 99, 8]]){
+    P.airTemp = t; P.humidity = h; P.seaTemp = sst;
+    clearFrameErrors(); frames(2);
+    check(`envelope T=${t} RH=${h} SST=${sst} frames clean`,
+          frameErrors.length === 0,
+          frameErrors[0] && String(frameErrors[0].message));
+  }
+
+  P.weatherCoupled = false; frames(2);
+  check('coupling off restores the slider-driven fog',
+        fogMod.SEAFOG_STATE === null);
+
+  P.airTemp = a0; P.humidity = h0; P.seaTemp = s0;
+  P.windSpeed = w0; P.weatherCoupled = c0;
+  clearFrameErrors(); frames(3);
+  check('restored fog frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
+/* ── W: precipitation microphysics is actually WIRED
+   Adopted from 01a068a8 b33fbac ("the module was validated and never
+   imported").  Our wiring differs — the pool density is normalised by the
+   pool's own representable flux (RAIN_POOL_FLUX, app/rain.js) rather than
+   by flux(80 mm/h), and the specular frosting is the per-frame WX.ringMSS
+   (snow-gated) instead of ringWaveMSS(P.rain) — so the assertions compare
+   against OUR formulas, but the intent is identical: uniforms must move
+   exactly as the maths says, not merely "somewhere". */
+console.log('── W: precipitation wiring (drop flux → uniforms)');
+{
+  const precip = await import('../../src/app/precip.js');
+  const { rainU, RAIN_POOL_FLUX } = await import('../../src/app/rain.js');
+  const { F } = await import('../../src/config.js');
+  const r0 = P.rain, c0 = P.weatherCoupled, t0 = P.airTemp, rp0 = F.ripples;
+  P.airTemp = 20; F.ripples = true;
+
+  /* Streak density must follow the DSD flux, not a linear ramp. */
+  P.weatherCoupled = true;
+  P.rain = 5; clearFrameErrors(); frames(3);
+  const d5 = rainU.uDensity.value;
+  P.rain = 50; frames(3);
+  const d50 = rainU.uDensity.value;
+  check('rain streak density follows the drop flux',
+        d5 > 0 && d50 > d5, `R=5 → ${d5.toFixed(3)}, R=50 → ${d50.toFixed(3)}`);
+  /* The distinguishing property: flux grows sublinearly in R (≈R^0.55),
+     so light rain is denser than a linear ramp would make it. */
+  check('density is sublinear in rain rate (not the old min(1, R/80))',
+        d5/d50 > (5/50)*1.5, `d5/d50 = ${(d5/d50).toFixed(3)} vs linear 0.100`);
+  check('density matches precip.dropFlux / RAIN_POOL_FLUX exactly',
+        Math.abs(d50 - Math.min(1, precip.dropFlux(50, 0.8)/RAIN_POOL_FLUX)) < 1e-9,
+        `${d50.toFixed(4)} vs ${Math.min(1, precip.dropFlux(50, 0.8)/RAIN_POOL_FLUX).toFixed(4)}`);
+
+  /* Rain frosting must reach the ocean shader. */
+  P.rain = 0; frames(2);
+  const mss0 = oceanU.uRainMSS.value;
+  P.rain = 50; frames(2);
+  const mss50 = oceanU.uRainMSS.value;
+  check('rain adds mean-square slope to the water', mss50 > mss0,
+        `${mss0.toFixed(5)} → ${mss50.toFixed(5)}`);
+  check('the frosting matches precip.ringWaveMSS (liquid phase)',
+        Math.abs(mss50 - precip.ringWaveMSS(50)) < 1e-9,
+        `${mss50.toFixed(5)} vs ${precip.ringWaveMSS(50).toFixed(5)}`);
+  /* snow does not ring: the same rate at −10 °C must not frost the water */
+  P.airTemp = -10; frames(3);
+  check('snowfall leaves the specular lobe unfrosted', oceanU.uRainMSS.value < 0.1*mss50,
+        `${oceanU.uRainMSS.value.toFixed(5)} at −10 °C`);
+  P.airTemp = 20;
+
+  /* F.ripples off must leave the shipped look untouched. */
+  F.ripples = false; frames(2);
+  check('F.ripples=false leaves the water unfrosted', oceanU.uRainMSS.value === 0);
+  F.ripples = true;
+
+  /* Whole rain range renders. */
+  for (const r of [0, 1, 10, 50, 150]){
+    P.rain = r; clearFrameErrors(); frames(2);
+    check('rain sweep R=' + r + ' mm/h frames clean', frameErrors.length === 0,
+          frameErrors[0] && String(frameErrors[0].message));
+  }
+
+  P.rain = r0; P.weatherCoupled = c0; P.airTemp = t0; F.ripples = rp0; clearFrameErrors(); frames(3);
+  check('restored rain frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
+/* ── X: night must not be metered up
+   The Yale catalogue spans 384x in flux between Sirius and magnitude 5, but
+   at night nearly the whole frame is black, so log2(Y) pins to EV_MIN and
+   the meter asks for ~46x gain. If the ceiling allows a lift, the tone
+   curve's toe rises and the 1117 mag-4/5 stars reach the same visual level
+   as the bright ones — the flat "semolina" sky in the GPU captures. */
+console.log('── X: night exposure ceiling (star dynamic range)');
+{
+  const { SUN } = await import('../../src/sky.js');
+  const e0 = P.sunElev, n0 = P.nightAmount;
+
+  P.sunElev = 45; frames(3);
+  const dayCeil = finalPass.u.uAEBounds.value.y / finalPass.u.uExposure.value;
+  P.sunElev = -30; P.nightAmount = 1.0; frames(3);
+  const nightCeil = finalPass.u.uAEBounds.value.y / finalPass.u.uExposure.value;
+
+  check('daylight may still be metered up', dayCeil > 1.8,
+        'ceiling x' + dayCeil.toFixed(2));
+  check('night is NOT metered up (no toe lift, stars keep their range)',
+        nightCeil <= 1.05, 'ceiling x' + nightCeil.toFixed(2) +
+        ' at SUN.night=' + SUN.night.toFixed(2));
+  check('the ceiling falls monotonically as night deepens',
+        nightCeil < dayCeil, `${dayCeil.toFixed(2)} → ${nightCeil.toFixed(2)}`);
+  /* metering DOWN a night frame stays legitimate */
+  check('the lower bound is untouched at night',
+        finalPass.u.uAEBounds.value.x < finalPass.u.uExposure.value);
+
+  P.sunElev = e0; P.nightAmount = n0; clearFrameErrors(); frames(3);
+  check('restored exposure frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
+/* ── Y: the manual sun slider cannot reach the incoherent region
+   User report: dragging elevation to -29 deg produced a bright orange
+   "dust storm" with a visible sun disc below the horizon. Cause: SUN.night
+   saturates at -8.5, eye adaptation bottoms out at -15, but the Mie term is
+   driven by turbidity alone and keeps lighting the sky. Sky says dusk, the
+   meter says night, and the frame fills with orange haze. */
+console.log('── Y: solar elevation coherence clamp');
+{
+  const { updateSun, SUN, SUN_ELEV_MIN } = await import('../../src/sky.js');
+  const { ASTRO } = await import('../../src/config.js');
+  const e0 = P.sunElev, a0 = ASTRO.enabled;
+
+  ASTRO.enabled = false;
+  P.sunElev = -29; updateSun();
+  const clamped = P.sunElev;
+  check('a manual -29 deg is clamped into the coherent range',
+        clamped >= SUN_ELEV_MIN, 'sunElev = ' + clamped);
+  check('the clamp lands exactly on the coherence floor',
+        Math.abs(clamped - SUN_ELEV_MIN) < 1e-9, String(clamped));
+  /* the clamped sun must still be BELOW the horizon: -15 deg is night, not
+     a sunrise. Derive from the clamped value rather than SUN.dir, which a
+     later updateSun() in frames() may have rewritten from the ephemeris. */
+  check('the clamped elevation is genuinely below the horizon', clamped < 0,
+        clamped + ' deg');
+  check('night is fully engaged at the floor',
+        (() => { const t = Math.min(1, Math.max(0, (-clamped - 0.5)/8.0));
+                 return t*t*(3 - 2*t) > 0.99; })());
+
+  /* normal values must pass through untouched */
+  P.sunElev = 35; updateSun();
+  check('ordinary daytime elevations are untouched', Math.abs(P.sunElev - 35) < 1e-9);
+  P.sunElev = -5; updateSun();
+  check('civil twilight is still reachable', Math.abs(P.sunElev + 5) < 1e-9);
+
+  /* real ephemerides must NOT be clamped: -60 deg at midnight is correct */
+  ASTRO.enabled = true;
+  clearFrameErrors(); frames(3);
+  check('ephemeris frames clean with the clamp in place', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+
+  ASTRO.enabled = a0; P.sunElev = e0; updateSun();
+  clearFrameErrors(); frames(3);
+  check('restored sun frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);

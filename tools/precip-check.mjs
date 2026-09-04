@@ -11,7 +11,7 @@
    Usage: node tools/precip-check.mjs        (part of `npm test`)
    ══════════════════════════════════════════════════════════════════════ */
 import {
-  gamma, mpLambda, terminalVelocity, rainRateFromDSD, dropFlux,
+  gamma, mpLambda, terminalVelocity, rainRateFromDSD, dropFlux, V_TERMINAL_MAX,
   liquidWaterContent, meanFallSpeed, rainExtinction, snowExtinction,
   visibility, ringWaveMSS, coxMunkMSS, rainEddyViscosity, rainDampingFactor,
   beaufort, precipSummary, MP_N0, KOSCHMIEDER, snowFraction, rainClassOf
@@ -36,6 +36,19 @@ check('Λ(100 mm/h) = 1.56 mm⁻¹ → mean drop 0.64 mm (Λ = 4.1·R^−0.21)',
 check('v(1 mm) = 3.78 m/s, v(3 mm) = 7.9 m/s (Gunn & Kinzer fit)',
       near(terminalVelocity(1), 3.778, 1e-6) && near(terminalVelocity(3), 7.88, 0.01),
       terminalVelocity(3).toFixed(2));
+/* The Atlas-Ulbrich power law is a FIT over 0.5-5 mm and is unbounded: at
+   5 mm it returns 11.1 m/s and at the 6 mm break-up clamp 12.5 m/s, both
+   above the 9.65 m/s asymptote Gunn & Kinzer actually measured. No raindrop
+   falls that fast; the fit must be capped, not extrapolated. */
+check('fall speed never exceeds the measured 9.65 m/s asymptote',
+      [5, 5.5, 6, 8, 20].every(d => terminalVelocity(d) <= V_TERMINAL_MAX + 1e-9),
+      'v(6mm) = ' + terminalVelocity(6).toFixed(2) + ' m/s');
+check('the cap does not disturb the fitted 0.5-4 mm range',
+      near(terminalVelocity(0.5), 3.778*Math.pow(0.5, 0.67), 1e-9) &&
+      near(terminalVelocity(4), 3.778*Math.pow(4, 0.67), 1e-9));
+check('fall speed is monotonic and non-negative',
+      [0, 0.5, 1, 2, 3, 4, 5, 6].every((d, i, a) =>
+        i === 0 || terminalVelocity(d) >= terminalVelocity(a[i-1])));
 /* the closure: R recomputed from ∫D³vN dD must reproduce the input R.
    Uijlenhoet (2001, HESS 5:615) shows the M–P/A–U pair is NOT exactly
    self-consistent — the classic fits over-estimate R by ~8–16 % (his
