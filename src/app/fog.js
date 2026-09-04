@@ -53,18 +53,17 @@ export function renderFog(under, simTime){
   /* Direct sun when the disc is up; once it sets (SUN.color → 0) blend to
      the warm tangent-twilight source so the bank keeps its low sun-lit glow
      instead of dropping to a cold ambient-only wall. */
-  _fogSun.copy(SUN.color).addScaledVector(SUN.twilightColor, SUN.twilightI);
+  _fogSun.copy(SUN.color).addScaledVector(SUN.twilightColor, SUN.twilightI * 0.25);
   fogPass.u.uSunColor.value.copy(_fogSun);
-  /* ambient: the sky light the bank reflects — blue-grey by day, warm
-     toward the horizon at twilight, faint moonlit blue at night.  Sized to
-     the horizon-sky radiance so the bank reads as mist, not a dark wall. */
+  /* ambient: natural sea fog is cool pearl-grey / slate blue (white Mie
+     scattering of the sky dome), not yellow-orange dust storm. */
   const day  = Math.min(1, Math.max(0, (el - 4)/10));
   const warm = Math.min(1, Math.max(0, 1.0 - Math.abs(el)/10)) * (1 - SUN.night);
   const ngt  = 1 - day;
   _amb.set(
-    0.32*day + 0.85*warm + 0.02*ngt,
-    0.40*day + 0.52*warm + 0.026*ngt,
-    0.58*day + 0.28*warm + 0.05*ngt);
+    0.35*day + 0.42*warm + 0.02*ngt,
+    0.42*day + 0.46*warm + 0.026*ngt,
+    0.52*day + 0.54*warm + 0.05*ngt);
   fogPass.u.uAmbient.value.copy(_amb);
   fogPass.u.uDensity.value = sigma0;
   fogPass.u.uFalloff.value = P.fogFalloff;

@@ -176,12 +176,9 @@ void main(){
     return;
   }
 
-  /* Aperiodic hash jitter breaks marching banding.  Adding a temporal frame
-     offset allows TAA to smoothly anti-alias raymarch steps across frames. */
-  vec3 h3 = vec3(gl_FragCoord.xy, mod(uTime*60.0, 64.0));
-  h3 = fract(h3*0.1031);
-  h3 += dot(h3, h3.zyx + 31.32);
-  float jit = fract((h3.x + h3.y)*h3.z);
+  /* Interleaved Gradient Noise: smooth, ordered dither for raymarching */
+  float ign = fract(52.9829189*fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float jit = fract(ign + mod(uTime*7.0, 1.0));
   float dt = uMaxDist/uSteps;
   vec3 acc = vec3(0.0);
   float T = 1.0;
@@ -300,9 +297,9 @@ void main(){
        Outside Snell's window (up < 0.35) Total Internal Reflection blocks
        direct sky glow so the horizon underwater darkens with depth. */
     float up = sat(worldRayDir(vUv).y);
-    float snellGate = smoothstep(0.15, 0.55, up);
-    vec3 fog = uUWColor*(0.18 + 1.20*snellGate);
-    fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.55);   // deeper = darker overall
+    float snellGate = smoothstep(0.18, 0.60, up);
+    vec3 fog = uUWColor*(0.10 + 1.25*snellGate);
+    fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.65);   // deeper = darker overall
     col = mix(col, fog, sat(f));
     if (uRaysOn > 0.5) col += texture(uRays, vUv).rgb * snellGate;
     /* marine snow: drifting suspended particles, two parallax layers */
@@ -319,13 +316,18 @@ void main(){
   }
   /* crepuscular rays above water (underwater branch adds its own) */
   if (uUnder < 0.5 && uRaysOn > 0.5) col += texture(uRays, vUv).rgb;
-  /* volumetric low marine fog: transmittance attenuates the resolved scene,
-     the in-scatter (RGB) adds the spectrally lit bank */
+  /* volumetric low marine fog: 4-tap box filter removes dither dither grain */
   if (uUnder < 0.5 && uFogOn > 0.5){
-    vec4 fg = texture(uFog, vUv);
+    vec2 off = uTexel * 0.75;
+    vec4 fg = (texture(uFog, vUv)
+             + texture(uFog, vUv + vec2( off.x,  off.y))
+             + texture(uFog, vUv + vec2(-off.x,  off.y))
+             + texture(uFog, vUv + vec2( off.x, -off.y))
+             + texture(uFog, vUv + vec2(-off.x, -off.y))) * 0.20;
     col = col*fg.a + fg.rgb;
   }
-  if (uBloomStr > 0.0001) col += texture(uBloom, vUv).rgb*uBloomStr;
+  float bloomM = (uUnder > 0.5) ? snellGate * 0.15 : 1.0;
+  if (uBloomStr > 0.0001) col += texture(uBloom, vUv).rgb*uBloomStr*bloomM;
   col *= uExposure;
 
   /* ── scotopic vision (Purkinje): at night the rods take over — they
