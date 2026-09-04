@@ -42,7 +42,7 @@ import { taaJitter, taaResolve, taaResize } from './app/taa.js';
 
 /* target realloc + TAA history + cloud buffers always go together */
 function allocTargets(){ allocTargetsBase(); taaResize(); cloudsResize(); }
-import { syncUniforms, eyeAdaptation } from './app/uniformSync.js';
+import { syncUniforms, eyeAdaptation, WEATHER_OUT } from './app/uniformSync.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
 import { renderIBL } from './app/ibl.js';
 import { renderRays } from './app/rays.js';
@@ -359,7 +359,9 @@ function loop(now){
     sprayU.uTime.value = simTime;
     const wa = P.windDir * Math.PI / 180;
     sprayU.uWind.value.set(Math.cos(wa) * P.windSpeed, Math.sin(wa) * P.windSpeed);
-    sprayU.uAmount.value = P.sprayAmount;
+    /* WEATHER_OUT, not P.*: with «Связная погода» on, spindrift follows the
+       Beaufort onset ramp instead of the raw slider (see ocean/weather.js). */
+    sprayU.uAmount.value = WEATHER_OUT.sprayAmount;
     sprayU.uSunColor.value.copy(SUN.color);
     /* ambient dims with night so spray never glows in the dark */
     const na = 1 - SUN.night * 0.93;
@@ -398,6 +400,13 @@ function loop(now){
   const wasUnder = under;
   under = camera.position.y < waterY - 0.06 ? 1 : 0;
   oceanU.uUnderwater.value = under;
+  /* Night branch of the water shader: uNight gates specular roughness/energy
+     and absorption scaling (surface.js FS).  oceanU inherits the uniform via
+     mix2(SKY_U, …), but write it explicitly each frame so the two cannot
+     silently desynchronise — the neighbouring branch's night water was dead
+     code precisely because this write was missing there.  Harness scenario
+     guards it (see tools/harness/run.mjs). */
+  oceanU.uNight.value = SUN.night;
   finalPass.u.uUnder.value = under;
   finalPass.u.uCamDepth.value = under ? Math.max(0, waterY - camera.position.y) : 0;
   /* wet lens: droplets cling to the camera for ~3 s after surfacing */

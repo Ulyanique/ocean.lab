@@ -138,6 +138,12 @@ export const C = {
 /* ── P : physical / visual parameters ────────────────────────────────── */
 export const P = {
   // spectrum (JONSWAP + TMA + Donelan-Banner spreading, gravity-capillary dispersion)
+  /* When true, the dependent weather quantities (spray, foam coverage,
+     visibility, rain ripple energy) are DERIVED from wind + fetch + rain by
+     ocean/weather.js instead of being set independently. Off by default so
+     existing presets and hand-authored looks behave exactly as before; the
+     UI exposes it as «Связная погода». See docs/WEATHER-2026-09-04.md. */
+  weatherCoupled: false,
   windSpeed: 11.0, windDir: 38.0, fetch: 210.0 /*km*/, depth: 420.0,
   swell: 0.72, spread: 0.62, shortWaves: 0.0075, amplitude: 1.0, choppiness: 1.30,
   h2Strength: 1.0, timeScale: 1.0,

@@ -736,5 +736,116 @@ console.log('── S: persistent shore swash (G13)');
         frameErrors[0] && String(frameErrors[0].message));
 }
 
+/* ── T: water optics — the clarity slider drives measured Jerlov absorption
+   Regression guard: syncUniforms() is the ONE function that runs every frame
+   and touches every uniform, so a stale local there (an `inv` left behind by
+   an edit, say) throws 60x a second, freezes the sim at frame 0 and blacks
+   the canvas — while every static/string check still passes. Sweep the
+   slider across its whole range and assert live frames stay clean, and that
+   blue absorption moves while red (the water molecule itself) stays put. */
+console.log('── T: water optics (measured Jerlov absorption)');
+{
+  const { jerlovAt, JERLOV_TYPES } = await import('../../src/ocean/jerlov.js');
+  const clarity0 = P.clarity;
+  check('jerlov table exposes the measured types',
+        JERLOV_TYPES.length >= 5 && JERLOV_TYPES.some(t => t.id === 'I')
+                                 && JERLOV_TYPES.some(t => t.id === '1C'));
+  check('clarity maps clear→coastal across the slider',
+        jerlovAt(2.0).type === 'I' && jerlovAt(0.4).type === '1C',
+        jerlovAt(2.0).type + ' … ' + jerlovAt(0.4).type);
+  for (const c of [2.0, 1.4, 1.0, 0.7, 0.4, 0.15]){
+    P.clarity = c; clearFrameErrors(); frames(4);
+    check('clarity=' + c + ' frames clean', frameErrors.length === 0,
+          frameErrors[0] && String(frameErrors[0].message));
+  }
+  P.clarity = 2.0; frames(2); const aClear = oceanU.uAbsorb.value.z;
+  P.clarity = 0.4; frames(2); const aMurky = oceanU.uAbsorb.value.z;
+  check('blue absorption rises as the water gets murkier', aMurky > aClear*2,
+        aClear.toFixed(4) + ' → ' + aMurky.toFixed(4));
+  P.clarity = 2.0; frames(2); const rClear = oceanU.uAbsorb.value.x;
+  P.clarity = 0.4; frames(2); const rMurky = oceanU.uAbsorb.value.x;
+  check('red absorption barely moves (it is the water molecule, not CDOM)',
+        Math.abs(rMurky/rClear - 1) < 0.10,
+        rClear.toFixed(3) + ' → ' + rMurky.toFixed(3));
+  P.clarity = clarity0; clearFrameErrors(); frames(4);
+  check('restored clarity frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
+/* ── U: coupled weather drives the live pipeline
+   weather-check.mjs validates the physics numerically; this asserts the
+   wiring — that turning coupling on actually changes the uniforms the
+   renderer reads, and that every sea state from calm to hurricane renders
+   without throwing. */
+console.log('── U: coupled weather (wind → sea state)');
+{
+  const { WEATHER_OUT, WEATHER_STATE } = await import('../../src/app/uniformSync.js');
+  const w0 = P.windSpeed, f0 = P.fetch, r0 = P.rain, c0 = P.weatherCoupled;
+
+  P.weatherCoupled = false; frames(2);
+  check('coupling off leaves the raw sliders untouched',
+        Math.abs(WEATHER_OUT.foamAmount - P.foamAmount) < 1e-9 &&
+        Math.abs(WEATHER_OUT.sprayAmount - P.sprayAmount) < 1e-9);
+
+  P.weatherCoupled = true;
+  P.windSpeed = 3; P.rain = 0; clearFrameErrors(); frames(3);
+  const calmFoam = WEATHER_OUT.foamAmount, calmSpray = WEATHER_OUT.sprayAmount;
+  check('calm frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+
+  P.windSpeed = 26; clearFrameErrors(); frames(3);
+  const stormFoam = WEATHER_OUT.foamAmount, stormSpray = WEATHER_OUT.sprayAmount;
+  check('storm frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  check('wind drives foam coverage', stormFoam > calmFoam*20,
+        calmFoam.toFixed(4) + ' → ' + stormFoam.toFixed(3));
+  check('wind drives spindrift', stormSpray > calmSpray*3,
+        calmSpray.toFixed(3) + ' → ' + stormSpray.toFixed(3));
+  check('the ocean uniform actually receives the coupled foam',
+        Math.abs(oceanU.uFoamAmount.value - stormFoam) < 1e-6);
+
+  P.windSpeed = 11; P.rain = 30; clearFrameErrors(); frames(3);
+  const wetRipple = oceanU.uRippleAmp.value;
+  P.rain = 2; frames(3);
+  const dryRipple = oceanU.uRippleAmp.value;
+  check('heavier rain raises ripple energy via the momentum flux',
+        wetRipple > dryRipple, dryRipple.toFixed(3) + ' → ' + wetRipple.toFixed(3));
+
+  for (const u of [0, 5, 12, 20, 28, 40]){
+    P.windSpeed = u; clearFrameErrors(); frames(2);
+    check('wind ' + u + ' m/s renders clean', frameErrors.length === 0,
+          frameErrors[0] && String(frameErrors[0].message));
+  }
+
+  P.windSpeed = w0; P.fetch = f0; P.rain = r0; P.weatherCoupled = c0;
+  clearFrameErrors(); frames(3);
+  check('restored weather frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
+/* ── V: night-water wiring — uNight reaches the ocean shader
+   Guard against the neighbouring branch's B1 bug: their oceanU had no uNight
+   entry while the FS read it, silently zeroing every night-water branch.  Our
+   oceanU inherits it via mix2(SKY_U, …) AND main.js writes it per-frame; this
+   asserts the uniform actually tracks SUN.night live, so the branch cannot
+   die unnoticed. */
+console.log('── V: night-water wiring (uNight reaches the ocean shader)');
+{
+  const el0 = P.sunElev, nm0 = P.nightAmount;
+  P.sunElev = -12; P.nightAmount = 1.0;
+  clearFrameErrors(); frames(3);
+  check('night frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  check('oceanU.uNight tracks SUN.night at night',
+        Math.abs(oceanU.uNight.value - SUN.night) < 1e-6 && SUN.night > 0.5,
+        'uNight=' + oceanU.uNight.value.toFixed(3) + ' SUN.night=' + SUN.night.toFixed(3));
+  P.sunElev = 17; frames(3);
+  check('oceanU.uNight returns to day', oceanU.uNight.value < 0.01,
+        'uNight=' + oceanU.uNight.value.toFixed(4));
+  P.sunElev = el0; P.nightAmount = nm0; clearFrameErrors(); frames(2);
+  check('restored day frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);
