@@ -362,7 +362,7 @@ void main(){
   vec3 H = normalize(uSunDir + V);
   col += sunL * pow(sat(dot(N, H)), 48.0) * rockWeight * 0.18 * vec3(0.72, 0.75, 0.80);
 
-  /* Swash mirror film */
+  /* Swash mirror film: the receding wave leaves a millimetre film of water
      on the flat sand just above the waterline that reflects the sky like
      glass — the thing that makes beach shots photographic. The film
      breathes with a slow surf-timed cycle and only lives on gentle
