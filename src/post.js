@@ -89,7 +89,12 @@ void main(){
   /* under water, pixels at the far plane are sky leaking past the ocean
      grid rim (the composite turns them into water body): they must not
      seed the light shafts as a bright "Snell window" band */
-  if (uUnder > 0.5 && texture(uDepth, vUv).r >= 0.99999) c = vec3(0.0);
+  if (uUnder > 0.5){
+    if (texture(uDepth, vUv).r >= 0.99999) c = vec3(0.0);
+    float distToSun = length((uSunUV - vUv)*vec2(uAspect, 1.0));
+    float snellCore = smoothstep(0.50, 0.12, distToSun);
+    c *= snellCore;
+  }
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
   /* keep only bright transmission through the surface (Snell window, sun) */
   vec3 b = c*smoothstep(0.30, 1.5, lum);
