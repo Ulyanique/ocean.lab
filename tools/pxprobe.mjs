@@ -105,6 +105,7 @@ let failed=false;
 try{
   browser=await launchBrowser();
   for(const id of ids){
+    try{
     const page=await browser.newPage({viewport:{width,height}});
     const errors=[];
     page.on('pageerror',e=>errors.push('pageerror: '+e.message));
@@ -139,7 +140,8 @@ try{
       skySpectral:await page.evaluate(()=>window.__OCEAN_REPRO__.skySpectral()),
       shorePersistence:await page.evaluate(()=>window.__OCEAN_REPRO__.shorePersistence()),
       shoreMemory:await page.evaluate(()=>window.__OCEAN_REPRO__.shoreMemory()),
-      waveAsymmetry:await page.evaluate(()=>window.__OCEAN_REPRO__.waveAsymmetry())
+      waveAsymmetry:await page.evaluate(()=>window.__OCEAN_REPRO__.waveAsymmetry()),
+      waterSkyRatio:await page.evaluate(()=>window.__OCEAN_REPRO__.waterSkyRatio())
     };
     for(const kind of ['ldr','hdr','depth','height','normalFoam','cloud','fog']){
       metrics.buffers[kind]=await page.evaluate(k=>window.__OCEAN_REPRO__.metrics(k),kind);
@@ -165,10 +167,20 @@ try{
     console.log(`   sky spectral: core R/B ${f3(sp.coreRB)} vs rim ${f3(sp.rimRB)} (core/rim ${f3(sp.aureoleCoreRimRB)}, aureole/far ${f3(sp.aureoleToFarSkyRB)}, spectral=${sp.spectralSky}${sp.measurable===false?', sun not measurable in frame':''})`);
     const sh=metrics.shorePersistence;
     console.log(`   shore: foam ${sh.shorelineMeanFoam.toFixed(3)} / mid ${sh.midWaterMeanFoam.toFixed(3)} / open ${sh.openWaterMeanFoam.toFixed(3)} (shore/open ${f3(sh.shorelineToOpenWater)}, ${sh.validPixels} px)`);
+    const wsr=metrics.waterSkyRatio;
+    if(wsr) console.log(`   water/sky luminance ${f3(wsr.waterToSky)} (water p50 ${f3(wsr.waterMedian)}, sky p50 ${f3(wsr.skyMedian)}, ${wsr.waterPixels} water px)`);
     const sm=metrics.shoreMemory;
     console.log(`   swash memory: foam cover ${(sm.foamCoverage*100).toFixed(2)}% (max ${sm.maxFoam.toFixed(3)}), wet cover ${(sm.wetCoverage*100).toFixed(2)}% (max ${sm.maxWet.toFixed(3)})`);
     if(errors.length){failed=true;console.error('   browser errors:',errors.slice(0,5));}
     await page.close();
+    }catch(e){
+      /* One scene failing (GPU context loss, timeout, a navigation that kills
+         the execution context) must not abandon the scenes still queued —
+         especially under --all, where a late crash used to discard every
+         capture that had not been written yet. Report and continue. */
+      failed=true;
+      console.error(`   FAILED ${id}: ${e && e.message ? e.message : e}`);
+    }
   }
 }finally{
   if(browser) await browser.close();

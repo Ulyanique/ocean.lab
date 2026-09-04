@@ -207,8 +207,18 @@ buildUI({
 setOnSwitched(() => { scheduleSave(); refreshUI(); });
 if (hadSaved){ SIM.markDirty(); syncSceneToggles(); scheduleTerrainRebuild(); }
 allocTargets();
-addEventListener('resize', allocTargets);
-if (window.visualViewport) visualViewport.addEventListener('resize', allocTargets);
+/* Debounced: allocTargets() disposes and reallocates sceneRT + mainRT +
+   depth + 5 bloom mips + 2 ray buffers + fog. Dragging a window edge, or a
+   mobile keyboard/address bar animating, fires resize continuously — one
+   full realloc storm per event caused hitches and driver-side heap
+   fragmentation. Same 180 ms treatment the terrain rebuild already gets. */
+let resizeTimer = 0;
+function scheduleAllocTargets(){
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(allocTargets, 180);
+}
+addEventListener('resize', scheduleAllocTargets);
+if (window.visualViewport) visualViewport.addEventListener('resize', scheduleAllocTargets);
 /* WebGPU water backend: bootstrap LAZILY — only if the user actually picked
    'webgpu' (persisted). On the default 'fft' path we must NOT create a real
    WebGPU device + compute pipelines at boot: on some GPU drivers a WebGPU
@@ -304,6 +314,8 @@ function loop(now){
     boatU.uPos.value.set(boatState.x, boatState.z);
     boatU.uFwd.value.set(boatState.fx, boatState.fz);
     boatU.uCamPos.value.copy(camera.position);
+    /* forward speed drives the encounter frequency in the flotation model */
+    boatU.uSpeed.value = P.boatSpeed;
     /* outward heel on the circle: tan φ = a_c/g = U²/(R·g), softened */
     boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed /
                                    (boatState.radius * 9.81)) * 2.2;

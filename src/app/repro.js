@@ -478,7 +478,11 @@ function cpuProfile(){
 }
 function status(){
   return {
-    enabled:REPRO_MODE, ready:captured, error:captureError,
+    /* A lost GPU context can never produce the capture — report it as a
+       normal error so the harness fails fast with the real reason instead
+       of waiting out its timeout. */
+    enabled:REPRO_MODE, ready:captured,
+    error:captureError || (typeof window !== 'undefined' && window.__OCEAN_CONTEXT_LOST__) || '',
     scene:sceneId, label:scene.label, frame, captureFrame, seed,
     fixedDt:REPRO_FIXED_DT, simulationTime:scene.time,
     width:T.RW, height:T.RH,
@@ -803,6 +807,44 @@ function shoreMemory(){
   };
 }
 
+/* Water-vs-sky luminance ratio (HDR, split by the height-buffer mask).
+   Physically the sea reflects only ~2-6% at most view angles over a dark,
+   absorbing body, so open water sits WELL BELOW the sky it reflects;
+   references land around 0.2-0.5. A ratio near or above 1 means something
+   is injecting energy into the surface (an unbounded SSS lobe, fog
+   in-scatter that ignores the sky radiance it should be capped by).
+
+   Mask convention — the one thing to get right here: heightPass writes
+   alpha = 1 for RENDERED GEOMETRY (water/terrain) and 0 for sky/far plane.
+   Reading it the other way round inverts the ratio and turns a healthy
+   0.34 into an alarming 3.7. */
+function waterSkyRatio(){
+  const hdr = snapshotBuffers.get('hdr');
+  const hgt = snapshotBuffers.get('height');
+  if (!hdr || !hgt) throw new Error('hdr/height buffers are not ready');
+  const hd = hdr.data, ht = hgt.data;
+  const water = [], sky = [];
+  for (let i = 0; i < hd.length; i += 4){
+    const Y = 0.2126*finite(hd[i]) + 0.7152*finite(hd[i+1]) + 0.0722*finite(hd[i+2]);
+    if (!Number.isFinite(Y)) continue;
+    (ht[i + 3] >= 0.5 ? water : sky).push(Y);
+  }
+  const pct = (a, q) => {
+    if (!a.length) return 0;
+    const s = a.slice().sort((x, y) => x - y);
+    return s[Math.min(s.length - 1, Math.max(0, Math.round(q*(s.length - 1))))];
+  };
+  const w50 = pct(water, 0.5), s50 = pct(sky, 0.5);
+  return {
+    source:'HDR luminance, split by the height-buffer mask (alpha=1 → geometry)',
+    waterMedian:w50, waterP99:pct(water, 0.99),
+    skyMedian:s50, skyP99:pct(sky, 0.99),
+    /* 0 when either side is absent (e.g. the night view holds no water) */
+    waterToSky:(water.length && sky.length && s50 > 1e-9) ? w50/s50 : 0,
+    waterPixels:water.length, skyPixels:sky.length
+  };
+}
+
 function installApi(){
   window.__OCEAN_REPRO__ = Object.freeze({
     status,
@@ -814,6 +856,7 @@ function installApi(){
     shorePersistence,
     shoreMemory,
     waveAsymmetry,
+    waterSkyRatio,
     pixel
   });
 }

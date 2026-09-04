@@ -209,7 +209,12 @@ const rw0 = T.RW;
 env.win.visualViewport.width = 1280; env.win.visualViewport.height = 720;
 env.win.dispatch('resize');
 check('resize handled without errors', frameErrors.length === 0 && true, frameErrors[0] && String(frameErrors[0].message));
-check('targets realloced', T.RW !== rw0, `RW ${rw0} → ${T.RW}`);
+/* The realloc is debounced (180 ms) so that dragging a window edge does not
+   dispose+recreate the whole target set on every event — wait it out before
+   asserting, and confirm it had NOT fired synchronously. */
+check('targets not realloced synchronously (resize is debounced)', T.RW === rw0, `RW ${rw0} → ${T.RW}`);
+await new Promise(r => setTimeout(r, 260));
+check('targets realloced after the debounce', T.RW !== rw0, `RW ${rw0} → ${T.RW}`);
 clearFrameErrors();
 frames(10);
 check('post-resize frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
@@ -639,6 +644,16 @@ console.log('── Q: second-order Stokes nonlinearity (H2, G12)');
   check('fft keeps the Jacobian on the linear field (h, not ht)',
         fftSrc.includes('cmul(h,  vec2(kn.y, -kn.x))') &&
         fftSrc.includes('cmul(h,  vec2(k.x*k.x/kl, k.y*k.y/kl))'));
+  /* Pack2 = Dy + i·dDx/dz carries TWO different fields through one complex
+     IFFT: the real half is the height (ht, with the Stokes harmonic), the
+     imaginary half is a Jacobian term and must stay linear (h). A cmul() on
+     ht builds both halves from ht and leaks h2 into dDx/dz, biasing λmin. */
+  check('fft: dDx/dz half of Pack2 stays linear (no h2 leak via cmul(ht))',
+        fftSrc.includes('vec2(ht.x - kxz*h.y, ht.y + kxz*h.x)') &&
+        !/cmul\(ht,\s*vec2\(1\.0/.test(fftSrc));
+  check('wgsl: dDx/dz half of Pack2 stays linear too',
+        WGSL_SPEC.includes('vec2<f32>(ht.x - kxz*h.y, ht.y + kxz*h.x)') &&
+        !/cmul\(ht,\s*vec2<f32>\(1\.0/.test(WGSL_SPEC));
   /* toggling the strength is crash-free on the live pipeline */
   P.h2Strength = 0.0; clearFrameErrors(); frames(5);
   check('h2=0 frames clean (linear ocean)', frameErrors.length === 0,
@@ -719,6 +734,52 @@ console.log('── S: persistent shore swash (G13)');
         frameErrors[0] && String(frameErrors[0].message));
   P.shoreFoam = 1.0; clearFrameErrors(); frames(5);
   check('shoreFoam=1 frames clean (restored)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
+/* ── T: water optics — the clarity slider drives measured Jerlov absorption
+   Regression guard: syncUniforms() is the ONE function that runs every frame
+   and touches every uniform, so a stale local there (an `inv` left behind by
+   an edit, say) throws 60x a second, freezes the sim at frame 0 and blacks
+   the canvas — while every static/string check still passes. The harness ran
+   syncUniforms only at the default clarity, so that path went untested.
+   Sweep the slider across its whole range and assert live frames stay clean. */
+console.log('── T: water optics (measured Jerlov absorption)');
+{
+  const { jerlovAt, JERLOV_TYPES } = await import('../../src/ocean/jerlov.js');
+  const clarity0 = P.clarity;
+
+  /* the model itself is validated numerically in tools/jerlov-check.mjs;
+     here we only guard the LIVE per-frame path */
+  check('jerlov table exposes the measured types',
+        JERLOV_TYPES.length >= 5 && JERLOV_TYPES.some(t => t.id === 'I')
+                                 && JERLOV_TYPES.some(t => t.id === '1C'));
+  check('clarity maps clear→coastal across the slider',
+        jerlovAt(2.0).type === 'I' && jerlovAt(0.4).type === '1C',
+        jerlovAt(2.0).type + ' … ' + jerlovAt(0.4).type);
+
+  for (const c of [2.0, 1.4, 1.0, 0.7, 0.4, 0.15]){
+    P.clarity = c; clearFrameErrors(); frames(4);
+    check('clarity=' + c + ' frames clean', frameErrors.length === 0,
+          frameErrors[0] && String(frameErrors[0].message));
+  }
+
+  /* the surface uniform must actually track the model, not sit frozen */
+  P.clarity = 2.0; frames(2);
+  const aClear = oceanU.uAbsorb.value.z;
+  P.clarity = 0.4; frames(2);
+  const aMurky = oceanU.uAbsorb.value.z;
+  check('blue absorption rises as the water gets murkier', aMurky > aClear*2,
+        aClear.toFixed(4) + ' → ' + aMurky.toFixed(4));
+  /* red is water itself: it must stay put while blue moves a lot */
+  P.clarity = 2.0; frames(2); const rClear = oceanU.uAbsorb.value.x;
+  P.clarity = 0.4; frames(2); const rMurky = oceanU.uAbsorb.value.x;
+  check('red absorption barely moves (it is the water molecule, not CDOM)',
+        Math.abs(rMurky/rClear - 1) < 0.10,
+        rClear.toFixed(3) + ' → ' + rMurky.toFixed(3));
+
+  P.clarity = clarity0; clearFrameErrors(); frames(4);
+  check('restored clarity frames clean', frameErrors.length === 0,
         frameErrors[0] && String(frameErrors[0].message));
 }
 

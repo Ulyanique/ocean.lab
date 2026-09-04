@@ -1,4 +1,5 @@
-import { deflateSync } from 'node:zlib';
+import { readFileSync as readFileSyncNode, existsSync as fsExistsSync } from 'node:fs';
+import { deflateSync, inflateSync } from 'node:zlib';
 
 let crcTable = null;
 function crc32(buf){
@@ -136,4 +137,67 @@ export function compareRgba(a,b,width,height){
     ssim:blockSsim(a,b,width,height),
     diff
   };
+}
+
+/* Minimal PNG reader, the exact inverse of encodePngRgba above.
+
+   Golden baselines are stored as PNG rather than raw .rgba because a raw
+   640x360 RGBA buffer is 921,600 bytes that git cannot delta-compress —
+   four scenes cost 4.8 MB of permanently incompressible history, and every
+   re-promotion adds another full copy. The PNG of the same frame is ~275 kB
+   and is what a reviewer can actually look at in the diff.
+
+   Only the subset this project writes is supported: 8-bit RGBA, no
+   interlace, filter type 0 on every row. Anything else throws rather than
+   silently returning wrong pixels. */
+export function decodePngRgba(buf){
+  if (buf.length < 8 || buf.readUInt32BE(0) !== 0x89504e47)
+    throw new Error('not a PNG');
+  let pos = 8, width = 0, height = 0, bitDepth = 0, colorType = 0, interlace = 0;
+  const idat = [];
+  while (pos < buf.length){
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString('ascii', pos + 4, pos + 8);
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === 'IHDR'){
+      width = data.readUInt32BE(0); height = data.readUInt32BE(4);
+      bitDepth = data[8]; colorType = data[9]; interlace = data[12];
+    } else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    pos += 12 + len;
+  }
+  if (bitDepth !== 8 || colorType !== 6)
+    throw new Error(`unsupported PNG (bitDepth ${bitDepth}, colorType ${colorType}); expected 8-bit RGBA`);
+  if (interlace !== 0) throw new Error('interlaced PNG is not supported');
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = width*4;
+  const out = new Uint8Array(width*height*4);
+  for (let y = 0; y < height; y++){
+    const filter = raw[y*(stride + 1)];
+    if (filter !== 0)
+      throw new Error(`unsupported PNG row filter ${filter}; encodePngRgba only writes 0`);
+    const src = y*(stride + 1) + 1;
+    out.set(raw.subarray(src, src + stride), y*stride);
+  }
+  return { data: out, width, height };
+}
+
+/* Read a golden baseline, accepting either the compressed PNG (preferred,
+   committed) or a legacy raw .rgba dump. Returns bottom-left order to match
+   what pxprobe captures straight from WebGL. */
+export function readGoldenRgba(pathNoExt){
+  const png = pathNoExt + '.ldr.png';
+  const rgba = pathNoExt + '.ldr.rgba';
+  if (fsExistsSync(png)){
+    const { data, width, height } = decodePngRgba(readFileSyncNode(png));
+    /* encodePngRgba flipped bottom-left -> top-left; undo that so the
+       comparison happens in capture order. */
+    const out = new Uint8Array(data.length);
+    const stride = width*4;
+    for (let y = 0; y < height; y++)
+      out.set(data.subarray(y*stride, y*stride + stride), (height - 1 - y)*stride);
+    return { data: out, width, height };
+  }
+  const b = readFileSyncNode(rgba);
+  return { data: new Uint8Array(b.buffer, b.byteOffset, b.byteLength), width: 0, height: 0 };
 }

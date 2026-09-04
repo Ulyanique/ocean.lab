@@ -42,7 +42,19 @@ void main(){
   vec2  ht = h + h2;                 // height with the 2nd harmonic
   vec2  kn = k/kl;
   // Pack1 = Dx + i·Dz | Pack2 = Dy + i·dDx/dz | Pack3 = dDy/dx + i·dDy/dz | Pack4 = dDx/dx + i·dDz/dz
-  o0 = vec4( cmul(h,  vec2(kn.y, -kn.x)), cmul(ht, vec2(1.0, k.x*k.y/kl)) );
+  /* Packing rule: two real fields with spectra A and B travel through one
+     complex IFFT as F = A + i·B (the real output carries A, the imaginary
+     output carries B).  A and B must therefore be assembled INDEPENDENTLY.
+     Pack2 mixes fields from different sources — the height carries the 2nd
+     Stokes harmonic (ht) while the displacement-Jacobian term dDx/dz must
+     stay on the LINEAR field (h), exactly like the other three Jacobian
+     channels in Pack4.  A single complex multiply of ht by (1, kxky/kl) forms
+     ht + i·(kxky/kl)·ht, which silently leaks h2 into the Jacobian and biases the
+     λmin whitecap criterion.  Deriving BOTH halves from ht with a single
+     complex multiply is the trap; build the two halves separately. */
+  float kxz = k.x*k.y/kl;
+  o0 = vec4( cmul(h,  vec2(kn.y, -kn.x)),
+             vec2(ht.x - kxz*h.y, ht.y + kxz*h.x) );   // Dy + i·dDx/dz
   o1 = vec4( cmul(ht, vec2(-k.y, k.x)),   cmul(h,  vec2(k.x*k.x/kl, k.y*k.y/kl)) );
 }`, { uH0:{value:null}, uN:{value:N}, uL:{value:1}, uTime:{value:0}, uDepth:{value:1},
       uH2:{value:1} });
