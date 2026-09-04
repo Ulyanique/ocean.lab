@@ -68,6 +68,7 @@ export const oceanU = mix2(SKY_U, {
   uGlitter:{ value: 1.0 },
   /* sub-grid capillary ripples (see FS micro-ripple block) */
   uWindSpeed:{ value: P.windSpeed },
+  uRainMSS:{ value: 0.0 },   // rain ring-wave mean-square slope (app/weather.js)
   uMicro:{ value: [ new THREE.Vector4(), new THREE.Vector4(),
                     new THREE.Vector4(), new THREE.Vector4() ] },
   /* interactive ripple field */
@@ -157,7 +158,7 @@ uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uFoamColor;
 uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
               uSSSStrength,uRefract,uUseRefract,uDispersion,uSSR,uUnderwater,uGlitter,uUseRip,uSurf,
-              uShoreFoam,uWindSpeed${REPRO_MODE ? ',uReproOutput' : ''};
+              uShoreFoam,uWindSpeed,uRainMSS${REPRO_MODE ? ',uReproOutput' : ''};
 uniform vec4 uMicro[4];    /* (dirx, dirz, k 1/m, slope) — sub-grid capillary ripples */
 uniform int uCasc, uSSRSteps;
 uniform vec2 uResolution;
@@ -260,6 +261,11 @@ void main(){
   /* microfacet roughness rises as we lose cascades to distance --------- */
   float lodBoost = (uCasc > 2) ? 0.0 : 0.05;      // fewer cascades ⇒ rougher micro-scale
   float rough = clamp(0.008 + lodBoost + 0.115*(1.0 - n2) + 0.075*(1.0 - n1), 0.006, 0.32);
+  /* rain: the ring-wave field of millions of impacts (λ 2–20 cm, far
+     below the ripple texel) adds its mean-square slope to the specular
+     lobe — Bliven 1997 / Balasubramaniam & Ruf 2020; 50 mm/h ≈ 0.012,
+     40 % of the clean Cox–Munk mss at 5 m/s.  α² = 2·mss (Beckmann/GGX). */
+  rough = clamp(sqrt(rough*rough + 2.0*uRainMSS), rough, 0.42);
 
   /* ---- foam: whitecaps (Jacobian) + ambient breakup + shoreline ------ */
   float foam = 0.0;

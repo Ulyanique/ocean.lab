@@ -50,6 +50,7 @@ export function initAudio(){
     L.sea  = layer(buf, 'lowpass', 220, 0.6);
     L.surf = layer(buf, 'bandpass', 950, 0.7);
     L.rain = layer(buf, 'highpass', 2400, 0.5);
+    L.buf = buf;
     ready = true;
   } catch (e) { /* no audio available — stay silent */ }
 }
@@ -97,6 +98,36 @@ export function updateAudio(dt, s){
     set(L.surf.gain.gain, shore * (0.05 + burst * burst * 0.16) * (0.4 + w), 0.35);
   } else set(L.surf.gain.gain, 0);
 
-  /* rain: dense hiss follows the knob */
-  set(L.rain.gain.gain, Math.min(s.rain / 80, 1) * 0.22);
+  /* rain: the sound of rain on water is the sum of individual impact
+     "pings" — Nystuen (1986, JASA 79:972) showed the underwater noise
+     level tracks the NUMBER of drops (dominated by 0.8–1.2 mm drops, each
+     ringing a bubble at 13–16 kHz), so the level follows the drop FLUX,
+     not the rain rate.  4 780 drops m⁻² s⁻¹ (50 mm/h) is a wall of hiss;
+     284 (1 mm/h) a patter.  Snow is silent (Nystuen: snowfall noise is
+     30 dB below rain). */
+  const flux = s.rainFlux ?? (s.rain * 100);
+  set(L.rain.gain.gain, Math.min(flux / 5000, 1) * 0.24 * (1 - (s.snow || 0)));
+
+  /* thunder cues queued by app/weather.js (arrival delayed by d/343 s) */
+  if (s.thunder && s.thunder.length) for (const t of s.thunder) triggerThunder(t.loud);
+}
+
+/* One thunder clap.  A close strike is a broadband crack followed by a
+   rumble; with distance the high frequencies are absorbed first (ISO
+   9613-1: ~1 dB/100 m at 4 kHz vs 0.1 at 500 Hz) and the 1–2 s of
+   channel-length delay spread smears the crack into a 3–6 s roll.
+   `loud` (0..1, 1 = 1 km) sets the low-pass corner and the envelope. */
+export function triggerThunder(loud = 0.5){
+  if (!ready || !L.buf) return;
+  const src = ctx.createBufferSource();
+  src.buffer = L.buf; src.playbackRate.value = 0.35 + 0.15 * Math.random();
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass'; lp.frequency.value = 120 + 900 * loud * loud; lp.Q.value = 0.7;
+  const g = ctx.createGain();
+  const t0 = ctx.currentTime, dur = 2.5 + 3.5 * (1 - loud);
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(0.5 * loud + 0.08, t0 + 0.05 + 0.3 * (1 - loud));
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  src.connect(lp); lp.connect(g); g.connect(master);
+  src.start(t0); src.stop(t0 + dur + 0.1);
 }

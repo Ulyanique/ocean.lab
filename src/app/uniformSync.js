@@ -9,6 +9,8 @@ import { rippleTexture, ripCenter, ripplesActive } from '../ocean/ripples.js';
 import { oceanU, oceanMat } from '../ocean/surface.js';
 import { jerlovAt } from '../ocean/jerlov.js';
 import { deriveWeather } from '../ocean/weather.js';
+import { WX } from './weather.js';
+import { rainDampingFactor } from './precip.js';
 import { raysPrePass, finalPass } from '../post.js';
 import { T } from './targets.js';
 
@@ -185,11 +187,15 @@ export function syncUniforms(t){
                    [r(0.14),   31.4, 0.034],
                    [r(-0.10),  62.8, 0.020],
                    [r(Math.PI/2), 34.9, 0.012] ];
+    /* "rain calms the sea": the rain-induced eddy viscosity (Tsimplis 1992)
+       damps exactly this 10–45 cm band; each analytic ripple's steady
+       slope is reduced by 1/(1 + 2ν_E k²/γ_w) — see app/precip.js */
     for (let i = 0; i < 4; i++){
       const [d, k, s] = defs[i];
-      oceanU.uMicro.value[i].set(d[0], d[1], k, s);
+      oceanU.uMicro.value[i].set(d[0], d[1], k, s * rainDampingFactor(WX.rain, k, P.windSpeed));
     }
   }
+  oceanU.uRainMSS.value = WX.ringMSS;
   oceanU.uRippleAmp.value   = rippleAmp;   // coupled: rain momentum flux
   /* ripple sampling also sleeps when the field has decayed to zero */
   oceanU.uUseRip.value      = F.ripples && ripplesActive() ? 1.0 : 0.0;

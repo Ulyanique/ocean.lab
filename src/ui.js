@@ -6,6 +6,7 @@ import { P, F, Q, C, ISL, ASTRO, B, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from
 import { astroNow } from './astro.js';
 import { markDirty } from './ocean/sim.js';
 import { listBackends, setBackend } from './app/backends.js';
+import { WEATHER_PRESETS, applyWeatherPreset, WX } from './app/weather.js';
 
 const uiRoot = document.getElementById('ui');
 const REFRESH = [];
@@ -214,9 +215,30 @@ export function buildUI(hooks){
     slider(b, P, 'swellSpread', 'Ширина', 0.03, 0.6, 0.01, '', { dirty: true });
   }, true);
 
+  /* Precipitation (app/weather.js + app/precip.js): the rain slider is a
+     WMO rain rate in mm/h; air temperature sets the rain/snow phase.  The
+     location presets are meteorological states, not looks. */
+  group('Погода', b => {
+    Object.keys(WEATHER_PRESETS).forEach(name => buttonRow(b, name, () => {
+      applyWeatherPreset(name); markDirty(); refreshUI();
+    }));
+    slider(b, P, 'rain', 'Осадки', 0, 100, 0.5, ' мм/ч', { dig: 1 });
+    slider(b, P, 'airTemp', 'Температура воздуха', -15, 40, 0.5, ' °C', { dig: 1 });
+    check(b, F, 'snow', 'Снег при отрицательной температуре');
+    check(b, F, 'lightning', 'Молнии при ливне (≥10 мм/ч)');
+    const wx = document.createElement('div'); wx.className = 'note';
+    const fmtWx = () => {
+      const v = WX.visibilityM;
+      const vis = v === Infinity ? '∞' : (v >= 1000 ? (v/1000).toFixed(1) + ' км' : v.toFixed(0) + ' м');
+      wx.textContent = `класс ВМО: ${WX.rainClass}${WX.snow > 0.5 ? ' (снег)' : WX.snow > 0.1 ? ' (мокрый снег)' : ''}`
+        + ` · видимость ${vis} · Бофорт ${WX.beaufort}`
+        + (WX.rain > 0 ? ` · капли ≥0.8 мм: ${WX.dropFluxVisible.toFixed(0)} /м²·с · v ${WX.fallSpeed.toFixed(1)} м/с` : '');
+    };
+    REFRESH.push(fmtWx); setInterval(fmtWx, 500);
+    b.appendChild(wx);
+  }, true);
+
   group('Взаимодействие', b => {
-    slider(b, P, 'rain', 'Дождь', 0, 200, 1, ' /с', { dig: 0 });
-    slider(b, P, 'lightning', 'Молнии', 0, 1, 0.05, '');
     slider(b, P, 'splashStrength', 'Сила всплеска', 0.2, 4, 0.05, '');
     slider(b, P, 'rippleAmp', 'Видимость ряби', 0, 3, 0.05, '');
     const n = document.createElement('div'); n.className = 'note';

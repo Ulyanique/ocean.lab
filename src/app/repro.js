@@ -7,6 +7,8 @@
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { P, F, Q, C, B, ASTRO, QS, REPRO_MODE } from '../config.js';
+import { WX } from './weather.js';
+import { rainU, rainMesh } from './rain.js';
 import { camera, ctl, renderer, makePass } from '../gfx.js';
 import { T } from './targets.js';
 import { GL_HEAD } from '../shaders/head.js';
@@ -203,6 +205,12 @@ export function initRepro(){
   if (fsQ !== null) P.foamStrength = clamp(parseFloat(fsQ) || 0, 0, 8);
   /* ?wind= dials U10 on an open-ocean scene so the foam coverage can be
      swept against the Monahan law without a bespoke scene per wind. */
+  /* ?rain=mm/h and ?airTemp=°C A/B the precipitation stack on any scene
+     (streaks, rings, uPrecipExt, sun dimming, snow phase) */
+  const rainQ = QS.get('rain');
+  if (rainQ !== null) P.rain = clamp(parseFloat(rainQ) || 0, 0, 300);
+  const tQ = QS.get('airTemp');
+  if (tQ !== null) P.airTemp = clamp(parseFloat(tQ) || 0, -30, 45);
   const windQ = QS.get('wind');
   if (windQ !== null) P.windSpeed = clamp(parseFloat(windQ) || 0, 3, 30);
   /* A/B the second-order (Stokes H2) nonlinearity: ?h2=0 linear ocean,
@@ -224,9 +232,6 @@ export function initRepro(){
      ?shore=1 shipped, ?shore=2 stress-test. */
   const shoreQ = QS.get('shore');
   if (shoreQ !== null) P.shoreFoam = clamp(parseFloat(shoreQ) || 0, 0, 3);
-  /* A/B the lightning flash: ?lightning=0 off, ?lightning=0.7 storm. */
-  const lightningQ = QS.get('lightning');
-  if (lightningQ !== null) P.lightning = clamp(parseFloat(lightningQ) || 0, 0, 1);
   Object.assign(B, { water:'fft', clouds:'raymarch', tonemap:'neutral' });
   /* A/B the tone mapper deterministically: ?tonemap=agx rebuilds the final
      composite shader the same way the UI switch does. setBackend assigns
@@ -833,7 +838,11 @@ function installApi(){
     shoreMemory,
     waveAsymmetry,
     waterSkyRatio,
-    pixel
+    pixel,
+    /* live weather state for the probes (WX is plain data; rain pool
+       density/visibility tell whether the streak pass is even drawing) */
+    weather:() => ({ ...WX, thunderQueue: WX.thunderQueue.length,
+                     rainDensity: rainU.uDensity.value, rainVisible: rainMesh.visible })
   });
 }
 

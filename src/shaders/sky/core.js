@@ -127,7 +127,6 @@ vec3 skySimpleBaseC(vec3 dir, float cloudOn){
   float sunAmt = pow(sat(dot(dir, uSunDir)), 8.0);
   c += vec3(1.0, 0.75, 0.45)*sunAmt*0.55*uE0;   // follows the unified E0
   c *= (1.0 - uNight*0.96);      // gradient sky dims to near-black at night
-  c += vec3(0.75, 0.85, 1.0)*uFlash*0.9;        // lightning: broadband flash
   c = c*uSkyGain*sat(uSunDir.y*3.0 + 0.25);
   /* Add the photosphere after scaling the atmospheric gradient. */
   c += solarDisc(dir, dot(dir, uSunTrue));
@@ -217,13 +216,22 @@ vec3 skyAmbientC(vec3 dir, float cloudOn){
     res += solarDisc(dir, dot(dir, uSunTrue));
     /* moonlit ambient floor so the night ocean is not pure black */
     res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
-    /* lightning flash: a broadband ambient lift of the whole dome, slightly
-       forward-biased toward the storm cell, so the flash reads as scattered
-       light from above rather than a flat exposure change. */
-    res += vec3(0.85, 0.92, 1.05)*uFlash*uSkyGain*(0.5 + 0.5*sat(ct + 0.6));
     res = applyRainbow(applyTwilight(res, dir), dir);
   }
-  return cloudOn < 0.5 ? res : applyClouds(res, dir);
+  res = cloudOn < 0.5 ? res : applyClouds(res, dir);
+  /* Lightning glow (app/weather.js): a distant flash lights the cloud
+     base and the rain column between — the whole sky brightens a little,
+     the sector toward the flash a lot, strongest near the horizon where
+     the channel is.  Colour ~6 500 K bluish-white (Uman 1987: the return
+     stroke is a 30 000 K plasma seen through air).  Additive after the
+     clouds: the flash is *behind/inside* them and they are what glows. */
+  if (uFlash > 0.001){
+    float cf = max(dot(dir, uFlashDir), 0.0);
+    float lobe = pow(cf, 6.0);
+    float horizonHug = 1.0 - sat(dir.y*2.5);
+    res += uFlash*(0.15 + 2.4*lobe*horizonHug)*vec3(0.80, 0.88, 1.0)*uSkyGain;
+  }
+  return res;
 }
 vec3 skyAmbient(vec3 dir){ return skyAmbientC(dir, 1.0); }
 /* ── aerial perspective: shared spectral transmittance ─────────────────
@@ -238,7 +246,8 @@ vec3 skyAmbient(vec3 dir){ return skyAmbientC(dir, 1.0); }
    inside the haze, steeply down/up paths leave it. */
 vec3 aerialT(vec3 dir, float d){
   float h = 1.0 - sat((dir.y - 0.001)/0.06);   // 1 at/below the horizon → 0 above ~60 m
-  return exp(-(uBetaR + uBetaM + vec3(uHaze*h))*max(d, 0.0));
+  /* rain/snow fill the whole column below the cloud base: no height grading */
+  return exp(-(uBetaR + uBetaM + vec3(uHaze*h + uPrecipExt))*max(d, 0.0));
 }
 /* full sky = base + stars/planets/Milky Way/moon compositor */
 vec3 skyRadiance(vec3 dir){

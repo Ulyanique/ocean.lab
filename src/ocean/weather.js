@@ -50,7 +50,7 @@
 
    4. RAIN → VISIBILITY. Marshall–Palmer drop-size distribution (1948)
       integrated for extinction gives the standard operational form
-          V ≈ 1.1 / R^0.63   (km, R in mm/h)
+          V ≈ 10.7 / R^0.63  (km, R in mm/h)
       Rain is a far weaker visibility obscurant than fog per unit of
       "weather", which is why heavy rain still leaves a visible horizon.
 
@@ -177,7 +177,7 @@ export function dropFallSpeed(diameterMm){
 /* Rain visibility, km. Standard operational form of the MP integration. */
 export function rainVisibility(rateMmH){
   const R = Math.max(1e-4, rateMmH);
-  return 1.1/Math.pow(R, 0.63);
+  return 10.7/Math.pow(R, 0.63);
 }
 
 /* ── The coupled state ─────────────────────────────────────────────────

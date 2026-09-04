@@ -60,7 +60,7 @@ const SCENES = [
   {
     title: 'Муссон и радуга', dur: 14, fov: 60,
     set: { P: { windSpeed: 15, fetch: 320, choppiness: 1.5, swellHs: 1.4, swellPeriod: 10,
-                rain: 60, rainbowGain: 1.3, sunElev: 35, sunAzim: 140,
+                rain: 8, airTemp: 27, rainbowGain: 1.3, sunElev: 35, sunAzim: 140, /* 8 mm/h moderate shower: where real bows are brightest */
                 turbidity: 5.0, cloudCover: 0.55, exposure: 0.78 } },
     cam(e, o){
       o.pos.set(lerp(420, 380, e), lerp(14, 20, e), lerp(-160, -60, e));

@@ -209,7 +209,7 @@ check('key uniforms finite', nanOk);
 
 console.log('── I: unified solar E0 (sky, water, clouds in lockstep)');
 const { SUN, refreshSkyUniforms } = await import('../../src/sky.js');   // SKY_U already imported above
-const { P, SUN_POWER_REF } = await import('../../src/config.js');
+const { P, F, SUN_POWER_REF } = await import('../../src/config.js');
 check(`E0 = 1.0 at shipped defaults (sunPower ${SUN_POWER_REF}, el 17°)`,
       Math.abs(SUN.E0 - 1.0) < 1e-6, 'E0=' + SUN.E0);
 P.sunPower = SUN_POWER_REF*2; refreshSkyUniforms(false, P.cloudCover, 0);
@@ -232,31 +232,59 @@ clearFrameErrors();
 frames(5);
 check('post-E0 frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
 
-console.log('── K: lightning flash (sky + surface coherent lift)');
-/* CPU→uniform wiring: the flash scalar must reach the sky dome (uFlash) and
-   lift SUN.color (shared by water/clouds/hull direct light). */
+console.log('── K: precipitation + lightning wiring (WX → sky, sun, terrain)');
+/* CPU→uniform wiring: the per-frame WX state (app/weather.js) must reach
+   the sky dome (uFlash + direction, uPrecipExt, uRainWet) and dim the
+   direct sun through the rain column (sunDim). */
+const { WX, updateWeather, takeThunder } = await import('../../src/app/weather.js');
 const baseY = SUN.color.y;
-SUN.flash = 0.6;
+WX.flash = 0.6; WX.flashDir = [0.2, 0.3, 0.9];
 refreshSkyUniforms(false, P.cloudCover, 0);
-check('uFlash follows SUN.flash', SKY_U.uFlash.value === 0.6, '' + SKY_U.uFlash.value);
-check('SUN.color lifted by the flash', SUN.color.y > baseY * 1.5,
-  `${baseY.toFixed(2)} → ${SUN.color.y.toFixed(2)}`);
-SUN.flash = 0;
+check('uFlash follows WX.flash', SKY_U.uFlash.value === 0.6, '' + SKY_U.uFlash.value);
+check('uFlashDir follows WX.flashDir',
+      SKY_U.uFlashDir.value.x === 0.2 && SKY_U.uFlashDir.value.y === 0.3 && SKY_U.uFlashDir.value.z === 0.9,
+      SKY_U.uFlashDir.value.toArray().map(v => v.toFixed(2)).join(','));
+/* rain column dims the sun and is carried into the sky uniforms */
+P.rain = 10; P.airTemp = 24; F.lightning = true;
+updateWeather(1 / 60, 0);
+check('10 mm/h → sunDim ≈ 0.034 (620 m base / sin 17°, β = 1.6e-3)',
+      Math.abs(WX.sunDim - 0.034) < 0.02, 'sunDim=' + WX.sunDim.toFixed(3));
+check('10 mm/h → extinction ≈ 1.6e-3 m⁻¹', Math.abs(WX.extinction - 1.6e-3) < 0.4e-3,
+      'β=' + WX.extinction.toExponential(2));
 refreshSkyUniforms(false, P.cloudCover, 0);
-check('flash off → uFlash 0 and SUN.color restored',
-      SKY_U.uFlash.value === 0 && Math.abs(SUN.color.y - baseY) < 1e-9,
-      `uFlash=${SKY_U.uFlash.value}, y=${SUN.color.y.toFixed(4)}`);
-/* full-loop trigger: the storm knob fires a stroke that decays, and stays
-   finite; off → zero. */
-P.lightning = 1.0;
-let sawFlash = 0;
-for (let i = 0; i < 120; i++){ env.win.__pumpFrame(16.67); sawFlash = Math.max(sawFlash, SUN.flash); }
-check('stroke fires and decays within [0,1]', finite(SUN.flash) && sawFlash > 0.5 && sawFlash <= 1.0,
-  `peak=${sawFlash.toFixed(3)}, now=${SUN.flash.toFixed(3)}`);
-P.lightning = 0.0;
-env.win.__pumpFrame(16.67);
-check('lightning off → flash = 0', SUN.flash === 0, '' + SUN.flash);
+check('uPrecipExt follows WX.extinction', SKY_U.uPrecipExt.value === WX.extinction, '' + SKY_U.uPrecipExt.value);
+check('uRainWet follows WX.groundWet', SKY_U.uRainWet.value === WX.groundWet, '' + SKY_U.uRainWet.value);
+check('direct sun dimmed through the shaft', SUN.color.y < baseY * 0.9,
+      `${baseY.toFixed(2)} → ${SUN.color.y.toFixed(2)}`);
+/* lightning: a convective shaft (R ≥ 10 mm/h) fires a flash that decays
+   within [0.6, 1.0] and queues thunder arriving after the d/343 s delay;
+   stratiform rain (R < 10) fires nothing.  A single big dt step makes the
+   Poisson trigger deterministic instead of timing-flaky. */
+P.rain = 25; WX.flash = 0;
+updateWeather(10, 0);                                    // 10 s of convective rain
+check('convective rain fires a flash in (0.6, 1.0]', WX.flash > 0.6 && WX.flash <= 1.0,
+      'flash=' + WX.flash.toFixed(3));
+check('thunder queued on the flash', WX.thunderQueue.length === 1,
+      'queue=' + WX.thunderQueue.length);
+const dueEarly = takeThunder(0).length, dueLate = takeThunder(60).length;
+check('thunder arrives after the d/343 s travel (not instantly)',
+      dueEarly === 0 && dueLate === 1, `early=${dueEarly}, late=${dueLate}`);
+updateWeather(1, 60);
+check('flash decays over ~120 ms', WX.flash < 0.6, 'flash=' + WX.flash.toFixed(3));
+P.rain = 5; WX.flash = 0;
+updateWeather(10, 0);
+check('stratiform rain fires no lightning', WX.flash === 0 && WX.thunderQueue.length === 0,
+      'flash=' + WX.flash + ', queue=' + WX.thunderQueue.length);
+/* restore */
+P.rain = 0; P.airTemp = 18; F.lightning = true; WX.flash = 0; WX.flashDir = [0, 0.3, 1];
+updateWeather(1 / 60, 100);
+refreshSkyUniforms(false, P.cloudCover, 0);
+check('restored: no rain → sunDim 1, no extinction',
+      WX.sunDim === 1 && WX.extinction === 0 && SKY_U.uPrecipExt.value === 0,
+      `sunDim=${WX.sunDim}, β=${WX.extinction}`);
 clearFrameErrors();
+frames(5);
+check('post-weather frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
 
 console.log('── J: micro-ripple normals (sub-grid capillary tail)');
 const { oceanU, oceanMat } = await import('../../src/ocean/surface.js');

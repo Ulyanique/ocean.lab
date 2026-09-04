@@ -306,6 +306,11 @@ void main(){
   /* static waterline wetness + the persistent swash memory (G13): the sand
      stays dark where the receding wave just covered it, then dries. */
   float wet   = max(1.0 - smoothstep(-0.4, 2.2, vW.y), vShoreWet);
+  /* rain wets the whole island (app/weather.js groundWet via SKY_U): a wet
+     porous surface darkens because water fills the air gaps between grains
+     and the refractive-index step falls (Twomey, Bohren & Mergenthaler
+     1986: wet sand albedo ≈ 0.5–0.6 of dry).  Rock and grass darken less. */
+  wet = max(wet, uRainWet*0.85);
 
   vec3 sand    = vec3(0.78, 0.70, 0.55)*(0.85 + 0.30*fbm(vW.xz*0.11, 4));
   vec3 wetSand = vec3(0.40, 0.35, 0.28);

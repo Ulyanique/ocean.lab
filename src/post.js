@@ -219,10 +219,10 @@ function tonemapGLSL(id){ return TONEMAP_GLSL[id] || TONEMAP_GLSL.neutral; }
 export function finalPassFS(tonemapId){
 return `${GL_HEAD}${GL_DEPTH}
 in vec2 vUv;
-uniform sampler2D uScene, uBloom, uDepth, uRays, uFog;
+uniform sampler2D uScene, uBloom, uDepth, uRays, uFog, uRain;
 uniform vec2 uTexel;
 uniform float uExposure, uBloomStr, uUnder, uUWDensity, uTime, uVignette, uGrain, uRaysOn;
-uniform float uFogOn;
+uniform float uFogOn, uRainOn;
 uniform float uNightVision;    // scotopic factor: Purkinje shift + rod desaturation
 uniform float uCamDepth;       // camera depth below the surface, m
 uniform float uUWAbsorb;       // mean water absorption for depth grading
@@ -315,6 +315,14 @@ void main(){
     vec4 fg = texture(uFog, vUv);
     col = col*fg.a + fg.rgb;
   }
+  /* precipitation streaks (app/rain.js): premultiplied layer drawn after
+     TAA so the neighbourhood clamp cannot erase them; composited after
+     the fog because the streaks that survive the 18 m fade are between
+     the viewer and the bank */
+  if (uUnder < 0.5 && uRainOn > 0.5){
+    vec4 rn = texture(uRain, vUv);
+    col = col*(1.0 - rn.a) + rn.rgb;
+  }
   if (uBloomStr > 0.0001) col += texture(uBloom, vUv).rgb*uBloomStr;
   col *= uExposure;
 
@@ -340,7 +348,7 @@ void main(){
 
 export const finalPass = makePass(finalPassFS(B.tonemap), {
   uScene:{ value: null }, uBloom:{ value: null }, uDepth:{ value: null }, uRays:{ value: null },
-  uFog:{ value: null },
+  uFog:{ value: null }, uRain:{ value: null }, uRainOn:{ value: 0 },
   uTexel:{ value: new THREE.Vector2() }, uExposure:{ value: 1 }, uBloomStr:{ value: 0.4 },
   uUnder:{ value: 0 }, uUWDensity:{ value: 0.035 }, uTime:{ value: 0 }, uVignette:{ value: 0.34 },
   uGrain:{ value: 1 }, uRaysOn:{ value: 0 }, uFogOn:{ value: 0 }, uNightVision:{ value: 0 },

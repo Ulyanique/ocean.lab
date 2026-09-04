@@ -32,6 +32,15 @@ uniform float uSkyGain;
    aerial-perspective transmittance so water/terrain haze is consistent with
    the sky's Rayleigh/Mie coefficients. */
 uniform float uHaze;
+/* Precipitation extinction (m^-1), app/weather.js: rain/snow fill the whole
+   column under the cloud base, so unlike the marine haze it has NO height
+   grading.  10 mm/h → 1.6e-3 (2.5 km visibility); dry snow 2 mm/h → 6e-3. */
+uniform float uPrecipExt;
+uniform float uRainWet;        // 0..1 ground wetness memory (terrain darkening)
+/* lightning: flash intensity (decays over ~120 ms) and direction to the
+   flash on the horizon — a broad sky glow, not a bolt (bolts are ~10 ms) */
+uniform float uFlash;
+uniform vec3  uFlashDir;
 /* Multiple scattering (2nd order): strength + normalized warm tint.  Single
    scattering leaves the anti-solar sky a dark dip and mutes sunsets; this
    analytic floor+lobe fills it and warms the hemisphere toward the sun. */
@@ -68,7 +77,6 @@ uniform vec4  uPlanets[4];     // xyz = world dir, w = linear flux (0 = hidden)
 uniform float uStarsCat;       // catalog star brightness (0 = off)
 uniform float uStarsProc;      // procedural star brightness (0 = off)
 uniform float uRainbow;        // rainbow strength (follows the rain knob)
-uniform float uFlash;          // lightning flash 0..1: broadband sky + surface lift
 uniform vec2  uViewport;       // main HDR target size, exact screen-space cloud UV
 uniform float uPixelAngle;     // vertical radians per pixel (celestial antialiasing)
 const float RAY_ZENITH = 8.4e3;

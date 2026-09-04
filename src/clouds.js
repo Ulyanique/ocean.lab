@@ -49,6 +49,7 @@ import { GL_CLOUD_LAYER_UNIFORMS, GL_CLOUD_UNIFORMS, GL_CLOUD_NOISE,
          GL_CLOUD_RESOLVE } from './shaders/clouds.js';
 import { P, B, Q, CLOUD_SLAB, SUN_POWER_REF } from './config.js';
 import { SUN, SKY_U } from './sky.js';
+import { WX } from './app/weather.js';
 import { T } from './app/targets.js';
 import { defineComponent } from './app/backends.js';
 
@@ -286,15 +287,15 @@ export function renderClouds(t){
   u.uHazeColor.value.set((1.0 + (0.60 - 1.0)*k)*skyLight,
                          (0.62 + (0.74 - 0.62)*k)*skyLight,
                          (0.42 + (0.90 - 0.42)*k)*skyLight);
-  /* lightning flash lights the cloud DECK diffusely (the flash is inside the
-     cloud layer), not just the beam: lift both the scattered-sky fill and the
-     multiply-scattered ambient tint by the same envelope that drives the
-     sky dome and SUN.color, so an overcast storm brightens coherently. */
-  if (SUN.flash > 1e-4){
-    const fl = 1.0 + SUN.flash * 2.5;
-    u.uFogColor.value.multiplyScalar(fl);
-    u.uHazeColor.value.multiplyScalar(fl);
-  }
+  /* rain darkens the deck from below: the precipitating cloud is thick
+     (large LWC) and the rain shaft under it absorbs the up-welling sea
+     light the base is lit by.  Nimbostratus bases measure 1/4–1/3 of the
+     luminance of a fair-weather stratocumulus base (Hulburt 1941; WMO
+     Cloud Atlas: "dark grey, uniform base").  Scale the ambient fill by
+     the same rain-column transmittance the sea-level sun gets.  A lightning
+     flash (WX.flash) lives INSIDE the layer, so it lifts the deck diffusely
+     with the same envelope the sky dome and SUN.color use. */
+  u.uAmbient.value = 0.72*(0.35 + 0.65*WX.sunDim)*(1.0 + WX.flash*2.5);
   /* Meteorological cover: zero is genuinely clear; the last quarter of
      the control closes into stratus so 100% never leaks sun pinholes. */
   u.uCoverage.value = Math.min(0.98, Math.max(0, P.cloudCover)*0.98);

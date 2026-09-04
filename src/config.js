@@ -57,7 +57,9 @@ export const F = {
   starsCat:  true,          // real stars: Yale catalog + analytic bright ones
   starsProc: false,         // procedural star layer (extra faint fill)
   taa:       true,          // temporal antialiasing (jitter + history)
-  spray:     true           // wind-torn spray particles off breaking crests
+  spray:     true,          // wind-torn spray particles off breaking crests
+  snow:      true,          // precipitation phase follows P.airTemp (app/weather.js, Dai 2008)
+  lightning: true           // convective-rain lightning flashes + thunder cue (app/weather.js)
 };
 
 /* ── B : backends — active implementation of each switchable component.
@@ -156,11 +158,11 @@ export const P = {
   // wet sand that dries over time (see ocean/shore.js for the time constants)
   shoreFoam: 1.0, shoreDecay: 1.0,
   boatSpeed: 7.0, wakeAmp: 1.0,
-  // interaction (ripple physics)
-  rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0, rainbowGain: 1.0, wetLens: 1.0,
-  // lightning: 0 = off, 1 = a storm flash every few seconds (flash intensity
-  // follows the knob; the sky/clouds/water all brighten from SUN.color + uFlash)
-  lightning: 0.0,
+  // weather (app/weather.js): rain rate in mm/h liquid equivalent (WMO
+  // classes: drizzle < 0.5, light < 2.5, moderate < 10, heavy < 50, violent
+  // ≥ 50).  airTemp (°C at 2 m) sets the rain/snow phase and snow wetness.
+  rain: 0.0, airTemp: 18.0,
+  splashStrength: 1.4, rippleAmp: 1.0, rainbowGain: 1.0, wetLens: 1.0,
   volume: 0.7,
   // sky / sun
   sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
@@ -204,13 +206,13 @@ export const PRESETS = {
   'Open storm': { windSpeed: 24, fetch: 700, depth: 1500, swell: 0.35, spread: 0.85,
     swellHs: 2.6, swellPeriod: 14, swellDir: 250, choppiness: 1.75, amplitude: 1.15,
     sunElev: 26, turbidity: 7.5, rayleigh: 1.1, clarity: 0.55, cloudCover: 0.8, foamAmount: 1.5,
-    foamThreshold: 0.65, foamStrength: 1.0, foamDecay: 0.67, lightning: 0.7,
+    foamThreshold: 0.65, foamStrength: 1.0, foamDecay: 0.67,
     scatter: '#124049', exposure: 0.74, bloom: 0.16 },
   'Glass morning': { windSpeed: 3.2, fetch: 60, swell: 0.95, choppiness: 0.8, amplitude: 0.9,
     swellHs: 0.35, swellPeriod: 15, sunElev: 11, sunAzim: 96, turbidity: 2.0, rayleigh: 2.6,
     cloudCover: 0.08, clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 0.86, bloom: 0.20 },
   'Monsoon rain': { windSpeed: 15, fetch: 320, swell: 0.5, spread: 0.7, choppiness: 1.5,
-    amplitude: 1.05, swellHs: 1.4, swellPeriod: 10, rain: 60, sunElev: 33, turbidity: 9.5,
+    amplitude: 1.05, swellHs: 1.4, swellPeriod: 10, rain: 30, airTemp: 27, sunElev: 33, turbidity: 9.5,  /* 30 mm/h: WMO 'heavy', a real monsoon cell */
     rayleigh: 0.8, clarity: 0.7, cloudCover: 0.95, foamAmount: 1.1, scatter: '#0e4750', exposure: 0.76, bloom: 0.14 },
   'Moonlit night': { windSpeed: 7.5, fetch: 180, swell: 0.8, choppiness: 1.1, amplitude: 1.0,
     swellHs: 0.7, swellPeriod: 12, sunElev: -12, sunAzim: 128, turbidity: 2.0, rayleigh: 2.2,
