@@ -1,11 +1,16 @@
-/* ── HUD: fps, GPU time, status line, auto-quality hook ──────────────── */
+/* ── HUD: fps, GPU time, status line, shader errors, auto-quality hook ─ */
 import { N } from '../config.js';
 import { gpuFrameMs, gpuTimerSupported } from './gpuTimer.js';
+import { shaderWatch } from './shaderWatch.js';
 
 const fpsEl  = document.getElementById('fps');
 const statEl = document.getElementById('stat');
+const errEl  = document.getElementById('sherr');
 
 let acc = 0, frames = 0;
+
+/* shader-error strip: click (or the ×) to dismiss */
+if (errEl) errEl.addEventListener('click', () => { shaderWatch.dismiss(); errEl.hidden = true; });
 
 /* call once per frame; fires cb(fps) every 0.4 s with fresh numbers */
 export function hudTick(dt, info, cb){
@@ -20,6 +25,9 @@ export function hudTick(dt, info, cb){
     + (info.paused ? ' · пауза' : '')
     + (info.under ? ' · под водой' : '')
     + ' · η ' + info.waterY.toFixed(2) + ' м';
+  const errText = shaderWatch.hudText();   // '' when healthy or dismissed
+  errEl.textContent = errText;
+  errEl.hidden = !errText;
   cb(fps);
   acc = 0; frames = 0;
 }

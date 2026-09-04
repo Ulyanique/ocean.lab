@@ -12,7 +12,7 @@
      app/screenshot.js   F2 capture
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { P, F, Q, C, CASC } from './config.js';
+import { P, F, Q, C, CASC, B } from './config.js';
 import {
   renderer, camera, viewSize, updateCamera, setSplashHandler, hotkeys, ctl,
   step, bootDone
@@ -22,8 +22,11 @@ import { updateAstro } from './astro.js';
 import { terrainMat, terrainMesh, rebuildTerrain } from './terrain.js';
 import { buoyMeshes } from './buoys.js';
 import { boatMeshes, boatU, boatState, updateBoat } from './boat.js';
-import { simulate, resRT, foamRT, clearFoam, probeHeight } from './ocean/sim.js';
+import { simulate, resRT, foamRT, clearFoam, probeHeight, waterDispTex, waterDerivTex } from './ocean/sim.js';
 import * as SIM from './ocean/sim.js';
+import { probePass } from './ocean/probe.js';
+import { webDisp, webDeriv, wgpuActive, initWater } from './webgpu/fftWater.js';
+import { initWebGPU, webgpuSupported } from './webgpu/device.js';
 import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './ocean/ripples.js';
 import { oceanU, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
 import { sprayMesh, sprayU } from './app/spray.js';
@@ -36,16 +39,20 @@ import { buildUI, refreshUI, refreshAstroUI } from './ui.js';
 import { T, allocTargets as allocTargetsBase } from './app/targets.js';
 import { taaJitter, taaResolve, taaResize } from './app/taa.js';
 
-/* target realloc + TAA history realloc always go together */
-function allocTargets(){ allocTargetsBase(); taaResize(); }
+/* target realloc + TAA history + cloud buffers always go together */
+function allocTargets(){ allocTargetsBase(); taaResize(); cloudsResize(); }
 import { syncUniforms, eyeAdaptation } from './app/uniformSync.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
+import { renderIBL } from './app/ibl.js';
 import { renderRays } from './app/rays.js';
 import { renderBloom } from './app/bloom.js';
 import { hudTick } from './app/hud.js';
+import { shaderWatch } from './app/shaderWatch.js';
 import { autoQualityTick } from './app/autoQuality.js';
 import { gpuFrameBegin, gpuFrameEnd } from './app/gpuTimer.js';
 import { loadSettings, scheduleSave, resetSettings } from './app/persist.js';
+import { setOnSwitched, defineComponent } from './app/backends.js';
+import { renderClouds, cloudsResize } from './clouds.js';
 import { requestShot, grabIfPending } from './app/screenshot.js';
 
 /* ── static uniform wiring ───────────────────────────────────────────── */
@@ -65,6 +72,40 @@ for (let c = 0; c < CASC; c++){
   boatU['uD' + c].value = resRT[c].textures[0];
   boatU['uV' + c].value = resRT[c].textures[1];
 }
+
+/* ── water backend wiring: point every disp/deriv consumer at the active
+   implementation (WebGL2 FFT result vs the WebGPU compute handoff) ────── */
+function wireWater(){
+  const use = B.water === 'webgpu' && wgpuActive();
+  for (let c = 0; c < CASC; c++){
+    const d = use ? webDisp[c] : resRT[c].textures[0];
+    const v = use ? webDeriv[c] : resRT[c].textures[1];
+    oceanU['uD' + c].value = d; oceanU['uV' + c].value = v;
+    buoyMeshes.forEach(m => { m.material.uniforms['uD' + c].value = d; m.material.uniforms['uV' + c].value = v; });
+    boatU['uD' + c].value = d; boatU['uV' + c].value = v;
+    probePass.u['uD' + c].value = d;
+  }
+  terrainMat.uniforms.uDeriv1.value = use ? webDeriv[1] : resRT[1].textures[1];
+  terrainMat.uniforms.uDeriv2.value = use ? webDeriv[2] : resRT[2].textures[1];
+  sprayU.uD0.value = use ? webDisp[0] : resRT[0].textures[0];
+}
+
+/* register the water component in the backend registry. 'fft' is the
+   default (unchanged path); 'webgpu' is the compute backend. The hook
+   re-points the shared textures and forces a one-frame spectrum rebuild. */
+defineComponent('water',
+  { fft:   { label: 'WebGL2 FFT', hint: 'the reference 60-pass fragment pipeline' },
+    webgpu:{ label: 'WebGPU compute', hint: 'WGSL compute IFFT + CPU handoff (no WebGPU → auto-fallback)' } },
+  id => {
+    SIM.markDirty();
+    if (id === 'webgpu')
+      /* init is async: re-point the shared textures only once the device +
+         buffers are ready (wireWater with ok=false just keeps the fft RTs) */
+      initWater().then(ok => wireWater());
+    else
+      wireWater();
+  });
+wireWater();
 
 /* ── scenes ──────────────────────────────────────────────────────────── */
 const sceneA = new THREE.Scene();          // sky + island + buoys
@@ -139,10 +180,20 @@ buildUI({
   onScreenshot: requestShot,
   onDemo: () => { demoActive() ? stopDemo() : startDemo(demoHooks); }
 });
+/* backend registry: any switch (UI or programmatic) persists + refreshes */
+setOnSwitched(() => { scheduleSave(); refreshUI(); });
 if (hadSaved){ SIM.markDirty(); syncSceneToggles(); scheduleTerrainRebuild(); }
 allocTargets();
 addEventListener('resize', allocTargets);
 if (window.visualViewport) visualViewport.addEventListener('resize', allocTargets);
+/* WebGPU water backend: bootstrap LAZILY — only if the user actually picked
+   'webgpu' (persisted). On the default 'fft' path we must NOT create a real
+   WebGPU device + compute pipelines at boot: on some GPU drivers a WebGPU
+   device created alongside an active WebGL2 context disturbs the WebGL2
+   context (loss → black canvas while the HTML UI stays alive). Switching to
+   'webgpu' in the UI triggers initWater() via the component hook below. */
+if (B.water === 'webgpu')
+  initWater().then(ok => { if (ok){ wireWater(); SIM.markDirty(); } });
 clearFoam();
 clearRipples();
 
@@ -150,8 +201,23 @@ clearRipples();
 let simTime = 0, last = performance.now();
 let waterY = 0, under = 0, ready = false, simAccum = 0, probeCounter = 0, wetLens = 0;
 
+/* surface a per-frame exception in the HUD (throttled) instead of letting it
+   silently skip the composite → black canvas with a live UI and no clue. */
+let _lastLoopErr = '', _lastLoopErrAt = 0;
+function loopErr(e){
+  const msg = (e && e.message) ? e.message : String(e);
+  const now = performance.now();
+  if (msg !== _lastLoopErr || now - _lastLoopErrAt > 2000){
+    _lastLoopErr = msg; _lastLoopErrAt = now;
+    const at = e && e.stack ? (e.stack.split('\n')[1] || '').trim() : '';
+    shaderWatch.reportJS(msg + (at ? '  @ ' + at : ''));
+  }
+}
+
 function loop(now){
   requestAnimationFrame(loop);
+  try {
+  shaderWatch.tick();
   const dt = Math.min(0.05, Math.max(0.0005, (now - last) / 1000));
   last = now;
   const running = F.waves && !ctl.paused;
@@ -218,7 +284,7 @@ function loop(now){
   if (sprayMesh.visible){
     sprayU.uBoat.value.set(boatState.x, boatState.z, boatState.fx, boatState.fz);
     sprayU.uBoatSpeed.value = F.boat ? P.boatSpeed : 0;
-    sprayU.uD0.value = resRT[0].textures[0];
+    sprayU.uD0.value = waterDispTex(0);
     sprayU.uF0.value = foamRT[0][SIM.foamIdx].texture;
     sprayU.uF1.value = foamRT[1][SIM.foamIdx].texture;
     sprayU.uCamPos.value.copy(camera.position);
@@ -279,9 +345,19 @@ function loop(now){
     shoreDist: F.island ? Math.max(0, Math.hypot(camera.position.x, camera.position.z) - 260) : 1e5
   });
 
+  /* ---- volumetric cloud buffers (before zenith + scene: both read them) ----
+     Runs every frame so the camera can orbit through the deck; uses the
+     TAA-jittered camera for reprojection consistency. No-op unless the
+     'raymarch' backend is active. */
+  renderClouds(simTime);
+
   /* ---- 1×1 zenith ambient cache (shared by the water shader) ---- */
   renderZenith();
   oceanU.uZenith.value = zenithRT.texture;
+
+  /* ---- IBL probe cubes for the island / boat / buoys (after the cloud
+     buffers, before the scene pass that consumes them) ---- */
+  if (F.island || F.boat || F.buoys) renderIBL();
 
   /* ---- scene pass (sky + optional island / buoys) ---- */
   skyMesh.position.copy(camera.position);
@@ -327,12 +403,16 @@ function loop(now){
   });
 
   if (!ready){ ready = true; bootDone(); }
+  } catch (e){ loopErr(e); }
 }
 
 step('compiling shaders…');
 requestAnimationFrame(loop);
 
+/* Surface EVERY uncaught error (not just pre-first-frame) in the #sherr HUD
+   strip, so a black canvas with a live UI is never a silent mystery. */
 addEventListener('error', e => {
+  shaderWatch.reportJS(e.message || (e.error && e.error.message) || String(e));
   if (!ready){
     const errBox = document.getElementById('err');
     if (errBox){
@@ -340,4 +420,7 @@ addEventListener('error', e => {
       errBox.innerHTML = 'Startup failed:<br><code style="color:#ffb">' + (e.message || e) + '</code>';
     }
   }
+});
+addEventListener('unhandledrejection', e => {
+  shaderWatch.reportJS('unhandled promise: ' + ((e.reason && e.reason.message) || e.reason));
 });

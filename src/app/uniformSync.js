@@ -1,8 +1,8 @@
 /* ── per-frame parameter → uniform sync ──────────────────────────────── */
 import * as THREE from 'three';
-import { P, F, Q, CASC } from '../config.js';
+import { P, F, Q, B, CASC } from '../config.js';
 import { camera } from '../gfx.js';
-import { refreshSkyUniforms, skyMat, SUN } from '../sky.js';
+import { refreshSkyUniforms, skyMat, SKY_U, SUN } from '../sky.js';
 import { terrainMat } from '../terrain.js';
 import { buoyMeshes } from '../buoys.js';
 import { rippleTexture, ripCenter, ripplesActive } from '../ocean/ripples.js';
@@ -26,6 +26,13 @@ export function eyeAdaptation(dt){
 
 export function syncUniforms(t){
   refreshSkyUniforms(!F.sky, P.cloudCover, t);
+  /* cloud backend gate: in volumetric mode the DOME composites the
+     volume buffer (analytic deck off there) while water/terrain
+     reflections keep a soft analytic ghost (uCloudRef < 1) and all
+     direct-sun terms sample the real shadow map via cloudShadow() */
+  const cm = B.clouds === 'raymarch' ? 1.0 : 0.0;
+  SKY_U.uCloudMode.value = cm;
+  SKY_U.uCloudRef.value = cm ? 0.45 : 1.0;
   const cp = camera.position;
   skyMat.uniforms.uCamPos.value.copy(cp);
   if (F.island){
@@ -52,6 +59,24 @@ export function syncUniforms(t){
   oceanU.uCasc.value        = Math.max(1, Math.min(CASC, Q.cascades | 0));
   oceanU.uGlitter.value     = F.glitter ? P.glitter : 0.0;
   oceanU.uIsland.value      = F.island ? 1.0 : 0.0;
+  oceanU.uWindSpeed.value   = P.windSpeed;
+  /* sub-grid capillary ripples: three wind-aligned streaks (5–45 cm)
+     with a few degrees of angular spread, plus one cross-wind decimeter
+     wave. vec4 = (dirx, dirz, k 1/m, slope). Slopes are the physical
+     ∂h/∂x maxima, sized so the combined micro-tilt is ~0.1 rad at the
+     default wind — visible sparkle without disturbing the diffuse look. */
+  {
+    const a  = P.windDir * Math.PI / 180;
+    const r  = (b) => [ Math.cos(a + b), Math.sin(a + b) ];
+    const defs = [ [r(0),      14.0, 0.050],
+                   [r(0.14),   31.4, 0.034],
+                   [r(-0.10),  62.8, 0.020],
+                   [r(Math.PI/2), 34.9, 0.012] ];
+    for (let i = 0; i < 4; i++){
+      const [d, k, s] = defs[i];
+      oceanU.uMicro.value[i].set(d[0], d[1], k, s);
+    }
+  }
   oceanU.uRippleAmp.value   = P.rippleAmp;
   /* ripple sampling also sleeps when the field has decayed to zero */
   oceanU.uUseRip.value      = F.ripples && ripplesActive() ? 1.0 : 0.0;
