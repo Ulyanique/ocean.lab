@@ -19,7 +19,7 @@ for (let c = 0; c < CASC; c++) waveData.push(new Float32Array(K * 4));
 
 const gerstPass = makePass(`${GL_HEAD}${GL_DISPERSION}
 uniform vec4  uWv[${K}];      // (kx, kz, amplitude, phase offset)
-uniform float uN, uL, uTime, uDepth, uChop;
+uniform float uN, uL, uTime, uDepth, uChop, uH2;
 layout(location=0) out vec4 oDisp;
 layout(location=1) out vec4 oDeriv;
 void main(){
@@ -38,13 +38,26 @@ void main(){
     Dx  -= a*kn.x*s;   Dz  -= a*kn.y*s;
     dyx -= a*k.x*s;    dyz -= a*k.y*s;
     dxx -= a*kn.x*k.x*c;  dzz -= a*kn.y*k.y*c;  dxz -= a*kn.x*k.y*c;
+    /* Stokes 2nd harmonic of this wave: η2 = (k·a²/2)·cos(2θ) — sharp crests,
+       flat troughs.  Only the height + its derivatives get it (mirror of the
+       FFT backend, where h2(k)=(k/2)·h(k/2)² carries the same physics). */
+    float fade = smoothstep(0.5, 2.0, kl*0.5*uDepth);
+    float h2   = uH2*(0.5*kl*a*a)*fade;
+    if (h2 > 1e-7){
+      float c2 = cos(2.0*ph), s2 = sin(2.0*ph);
+      Dy  += h2*c2;
+      dyx -= 2.0*h2*k.x*s2;   dyz -= 2.0*h2*k.y*s2;
+    }
   }
   float lam = uChop;
-  float J = (1.0 + dxx*lam)*(1.0 + dzz*lam) - dxz*lam*dxz*lam;
-  oDisp  = vec4(Dx*lam, Dy, Dz*lam, J);
+  /* Min eigenvalue of the symmetric horizontal-displacement Jacobian —
+     the correct breaking criterion (determinant misses one-sided folds). */
+  float a = 1.0 + dxx*lam, c = 1.0 + dzz*lam, b = dxz*lam;
+  float lambdaMin = 0.5*(a + c) - sqrt(max(0.25*(a - c)*(a - c) + b*b, 0.0));
+  oDisp  = vec4(Dx*lam, Dy, Dz*lam, lambdaMin);
   oDeriv = vec4(dyx, dyz, dxx*lam, dzz*lam);
 }`, { uWv:{ value: null }, uN:{ value: N }, uL:{ value: 1 },
-      uTime:{ value: 0 }, uDepth:{ value: 1 }, uChop:{ value: 1 } });
+      uTime:{ value: 0 }, uDepth:{ value: 1 }, uChop:{ value: 1 }, uH2:{ value: 1 } });
 
 /* deterministic PRNG so rebuilds are stable for identical parameters */
 function lcg(seed){
@@ -116,5 +129,6 @@ export function runGerstner(c, t, resTarget){
   gerstPass.u.uTime.value = t;
   gerstPass.u.uDepth.value = P.depth;
   gerstPass.u.uChop.value = P.choppiness;
+  gerstPass.u.uH2.value = P.h2Strength;
   gerstPass.to(resTarget);
 }

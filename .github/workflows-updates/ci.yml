@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    name: GLSL lint · probes · harness · build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: GLSL lint (syntax + semantics of all shader modules)
+        run: npm run lint:glsl
+      - name: Physical probes (Hs/Tp vs theory, Monahan, Fresnel)
+        run: npm run probes
+      - name: Fragment texture-unit budget (≤16 active samplers)
+        run: npm run samplers
+      - name: Headless app harness (fake GL2, boot + backend switching)
+        run: npm run harness
+      - name: Reference-scene contract (repro scenes, RNG, image metrics)
+        run: npm run repro:check
+      - name: Stokes H2 CPU mirror (skewness sign must be positive)
+        run: node tools/h2-numeric.mjs --check
+      - name: Production build
+        run: npm run build
+
+  smoke:
+    name: Browser smoke (SwiftShader)
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium (software WebGL)
+        run: npx playwright install --with-deps chromium
+      - name: Production build
+        run: npm run build
+      - name: Run smoke test
+        run: npx playwright test
+        env:
+          CI: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-screenshots
+          path: test-results/
+          if-no-files-found: ignore

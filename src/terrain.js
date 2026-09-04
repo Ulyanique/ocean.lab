@@ -5,10 +5,11 @@
    Wave-derived caustics and aerial fog in the material.
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { TERRAIN_SIZE, TERRAIN_RES, CASC_L, ISL } from './config.js';
+import { TERRAIN_SIZE, TERRAIN_RES, CASC_L, SHORE_SIZE, ISL } from './config.js';
 import { step } from './gfx.js';
 import { SKY_U, SUN, mix2 } from './sky.js';
 import { GL_HEAD, GL_SKY, GL_NOISE } from './shaders/chunks.js';
+import { irradRT, specRT, IBL_GAIN } from './app/ibl.js';
 
 /* ── seeded hash / noise ─────────────────────────────────────────────── */
 let SEED = 1337;
@@ -141,6 +142,8 @@ step('generating island…');
 const TR = TERRAIN_RES;
 const heights = new Float32Array((TR + 1) * (TR + 1));
 const terrainTexData = new Uint16Array((TR + 1) * (TR + 1) * 4);
+/* Updated on every rebuild from the outermost shallow-water sample. */
+let safeBoatRadius = 650;
 
 export const terrainTex = new THREE.DataTexture(terrainTexData, TR + 1, TR + 1, THREE.RGBAFormat, THREE.HalfFloatType);
 terrainTex.minFilter = terrainTex.magFilter = THREE.LinearFilter;
@@ -166,14 +169,39 @@ function sampleH(i, j){
   return heights[j * (TR + 1) + i];
 }
 
+/* CPU queries used by camera/boat safety.  They read the exact same
+   heightfield that was uploaded to the water and terrain shaders. */
+export function terrainHeightAt(x, z){
+  const half = TERRAIN_SIZE*0.5;
+  const gx = (x + half)/TERRAIN_SIZE*TR;
+  const gz = (z + half)/TERRAIN_SIZE*TR;
+  if (gx < 0 || gx > TR || gz < 0 || gz > TR) return -400;
+  const x0 = Math.floor(gx), z0 = Math.floor(gz);
+  const x1 = Math.min(TR, x0 + 1), z1 = Math.min(TR, z0 + 1);
+  const tx = gx - x0, tz = gz - z0;
+  const a = sampleH(x0, z0)*(1 - tx) + sampleH(x1, z0)*tx;
+  const b = sampleH(x0, z1)*(1 - tx) + sampleH(x1, z1)*tx;
+  return a*(1 - tz) + b*tz;
+}
+export function terrainSafeBoatRadius(){ return safeBoatRadius; }
+
 /* full rebuild: heightfield → lookup texture + mesh positions/normals */
 export function rebuildTerrain(){
   const terrainH = makeHeightFn();
   const stepW = TERRAIN_SIZE / TR, half = TERRAIN_SIZE * 0.5;
+  let outerShallow = 0;
   for (let j = 0; j <= TR; j++){
     const z = -half + j * stepW;
-    for (let i = 0; i <= TR; i++) heights[j * (TR + 1) + i] = terrainH(-half + i * stepW, z);
+    for (let i = 0; i <= TR; i++){
+      const x = -half + i * stepW;
+      const h = terrainH(x, z);
+      heights[j * (TR + 1) + i] = h;
+      /* Include the surf/reef shallows, not only dry land.  A 140 m sea
+         room keeps the 15.5 m yacht and its Kelvin wake off the beach. */
+      if (h > -2.5) outerShallow = Math.max(outerShallow, Math.hypot(x, z));
+    }
   }
+  safeBoatRadius = Math.max(650, outerShallow + 140);
   for (let j = 0; j <= TR; j++) for (let i = 0; i <= TR; i++){
     const o = (j * (TR + 1) + i) * 4;
     const v = THREE.DataUtils.toHalfFloat(heights[j * (TR + 1) + i]);
@@ -207,22 +235,35 @@ export const terrainMat = new THREE.RawShaderMaterial({
     uSunColor:{ value: SUN.color },
     uDeriv1:{ value: null }, uDeriv2:{ value: null },
     uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] },
-    uCaustics:{ value: 1.0 }, uTime:{ value: 0 }, uFogDensity:{ value: 0.000085 }
+    uCaustics:{ value: 1.0 }, uTime:{ value: 0 },
+    /* persistent shore swash memory (G13) — wet sand that dries over time.
+       Sampled in the VERTEX shader (terrain fragment keeps 9 of 16 units). */
+    uShore:{ value: null },
+    uShoreSize:{ value: SHORE_SIZE },
+    /* IBL (app/ibl.js): normal-dependent sky irradiance + env reflection */
+    uIrrad:{ value: irradRT.texture }, uIrradSpec:{ value: specRT.texture },
+    uIrradK:{ value: IBL_GAIN }
   }),
   vertexShader: `${GL_HEAD}
 in vec3 position; in vec3 normal;
 uniform mat4 modelViewMatrix, projectionMatrix, modelMatrix;
-out vec3 vW; out vec3 vN;
+uniform sampler2D uShore;           // island-fixed swash memory (G13)
+uniform float uShoreSize;
+out vec3 vW; out vec3 vN; out float vShoreWet;
 void main(){
   vW = (modelMatrix*vec4(position,1.0)).xyz;
   vN = normalize(mat3(modelMatrix)*normal);
+  /* slow channel (G) = recently covered → wet sand, drying over ~30 s */
+  vec2 suv = vW.xz/uShoreSize + 0.5;
+  vShoreWet = textureLod(uShore, suv, 0.0).g;
   gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);
 }`,
   fragmentShader: `${GL_HEAD}${GL_SKY}${GL_NOISE}
-in vec3 vW; in vec3 vN;
-uniform vec3  uCamPos, uSunColor;
+in vec3 vW; in vec3 vN; in float vShoreWet;
+uniform vec3  uCamPos, uSunColor, uIrradK;
 uniform sampler2D uDeriv1, uDeriv2;
-uniform float uL1, uL2, uCaustics, uTime, uFogDensity;
+uniform samplerCube uIrrad, uIrradSpec;
+uniform float uL1, uL2, uCaustics, uTime;
 layout(location=0) out vec4 oC;
 
 vec2 slopeAt(vec2 p){
@@ -262,7 +303,14 @@ void main(){
   N = normalize(N + vec3(dn, 0.0, -dn)*0.28);
 
   float slope = 1.0 - sat(N.y);
-  float wet   = 1.0 - smoothstep(-0.4, 2.2, vW.y);
+  /* static waterline wetness + the persistent swash memory (G13): the sand
+     stays dark where the receding wave just covered it, then dries. */
+  float wet   = max(1.0 - smoothstep(-0.4, 2.2, vW.y), vShoreWet);
+  /* rain wets the whole island (app/weather.js groundWet via SKY_U): a wet
+     porous surface darkens because water fills the air gaps between grains
+     and the refractive-index step falls (Twomey, Bohren & Mergenthaler
+     1986: wet sand albedo ≈ 0.5–0.6 of dry).  Rock and grass darken less. */
+  wet = max(wet, uRainWet*0.85);
 
   vec3 sand    = vec3(0.78, 0.70, 0.55)*(0.85 + 0.30*fbm(vW.xz*0.11, 4));
   vec3 wetSand = vec3(0.40, 0.35, 0.28);
@@ -275,8 +323,10 @@ void main(){
 
   vec3 sunL   = uSunColor*cloudShadow(vW.xz, uCamPos.xz);
   float ndl   = sat(dot(N, uSunDir));
-  vec3  amb   = skyAmbient(vec3(0.0,1.0,0.0))*0.9 + skyAmbient(normalize(N + vec3(0.0,0.6,0.0)))*0.4;
-  vec3  col   = alb*(sunL*ndl + amb*(0.45 + 0.55*sat(N.y)));
+  /* ambient = true hemisphere integral of the live sky (IBL cube) —
+     normal-dependent, includes the sea bounce for downward normals */
+  vec3  amb   = texture(uIrrad, N).rgb * uIrradK;
+  vec3  col   = alb*(sunL*ndl + amb);
 
   /* ── swash mirror: the receding wave leaves a millimetre film of water
      on the flat sand just above the waterline that reflects the sky like
@@ -286,13 +336,15 @@ void main(){
   if (vW.y > -0.15 && vW.y < 0.95 && N.y > 0.93){
     float band = smoothstep(0.95, 0.45, vW.y)*smoothstep(-0.15, 0.05, vW.y);
     float cycle = 0.5 + 0.5*sin(uTime*0.62 + fbm(vW.xz*0.05, 2)*4.0);
-    float film = band*smoothstep(0.93, 0.985, N.y)*cycle;
+    /* the glassy swash film only lives on recently-wet sand (G13): it is
+       strongest right after the wave recedes and dries out with the buffer */
+    float film = band*smoothstep(0.93, 0.985, N.y)*cycle*(0.30 + 0.70*vShoreWet);
     if (film > 0.01){
       vec3 V2 = normalize(uCamPos - vW);
       vec3 R2 = reflect(-V2, N);
       R2.y = abs(R2.y);
       float fr = 0.02 + 0.98*pow(1.0 - sat(dot(N, V2)), 5.0);
-      vec3 skyRef = skyAmbient(normalize(R2));
+      vec3 skyRef = texture(uIrradSpec, R2).rgb;       // IBL env reflection
       col = mix(col, skyRef, film*sat(fr*3.5)*0.85);
       /* sharp sun glint on the film */
       vec3 H2 = normalize(uSunDir + V2);
@@ -310,8 +362,12 @@ void main(){
 
   vec3 v = vW - uCamPos;
   float dist = length(v);
-  float f = 1.0 - exp(-dist*dist*uFogDensity*uFogDensity);
-  col = mix(col, skyRadiance(normalize(v)), sat(f)*step(0.0, vW.y + 0.5));
+  /* Aerial perspective: spectral transmittance from the shared sky
+     extinction, so the island dissolves into warm haze at sunset and
+     blue-grey haze at noon instead of a flat grey veil. */
+  vec3 skyH = skyRough(normalize(v), 0.10);
+  vec3 T = aerialT(normalize(v), dist);
+  col = col*T + skyH*(vec3(1.0) - T)*step(0.0, vW.y + 0.5);
   oC = vec4(min(col, vec3(900.0)), 1.0);
 }`
 });

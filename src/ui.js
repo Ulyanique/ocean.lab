@@ -2,9 +2,11 @@
    UI — минималистичная панель: всё скрыто за «☰», картинку не закрывает.
    Группы: пресеты, компоненты (вкл/выкл), качество, камера, физика, свет.
    ══════════════════════════════════════════════════════════════════════ */
-import { P, F, Q, C, ISL, ASTRO, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
+import { P, F, Q, C, ISL, ASTRO, B, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
 import { astroNow } from './astro.js';
 import { markDirty } from './ocean/sim.js';
+import { listBackends, setBackend } from './app/backends.js';
+import { WEATHER_PRESETS, applyWeatherPreset, WX } from './app/weather.js';
 
 const uiRoot = document.getElementById('ui');
 const REFRESH = [];
@@ -70,6 +72,12 @@ function selectRow(par, label, options, getVal, setVal){
   r.appendChild(l); r.appendChild(s); par.appendChild(r);
   return s;
 }
+/* switchable-component select (registry: app/backends.js) */
+function backendRow(par, comp, label){
+  const opts = listBackends(comp);
+  if (!opts.length) return null;
+  return selectRow(par, label, opts, () => B[comp], id => setBackend(comp, id));
+}
 function buttonRow(par, label, fn){
   const btn = document.createElement('div');
   btn.className = 'chk'; btn.style.cursor = 'pointer';
@@ -107,6 +115,7 @@ export function buildUI(hooks){
     check(b, Q, 'fftInterleave', 'Чередовать крупный каскад FFT');
     check(b, Q, 'gerstner', 'Герстнер вместо FFT (слабые GPU)');
     slider(b, Q, 'ssrSteps', 'Шаги SSR', 8, 64, 4, '', { dig: 0 });
+    slider(b, Q, 'cloudSteps', 'Шаги объёмных облаков', 12, 64, 4, '', { dig: 0 });
     slider(b, Q, 'bloomLevels', 'Уровни bloom', 1, 5, 1, '', { dig: 0, onchange: onBloomChange });
     slider(b, Q, 'meshRings', 'Кольца сетки', 120, 640, 20, '', { dig: 0, onchange: onMeshChange });
     slider(b, Q, 'meshSegs', 'Сегменты сетки', 180, 960, 20, '', { dig: 0, onchange: onMeshChange });
@@ -115,6 +124,10 @@ export function buildUI(hooks){
     b.appendChild(n);
     selectRow(b, 'Размер FFT', [[128, '128²'], [256, '256²'], [512, '512²'], [1024, '1024²']],
       () => N, v => { location.search = '?n=' + v; });
+    backendRow(b, 'water', 'Вода (реализация)');
+    const wn = document.createElement('div'); wn.className = 'note';
+    wn.textContent = 'WebGPU compute — IFFT в вычислительном пайплайне; без WebGPU — авто-фолбэк на FFT';
+    b.appendChild(wn);
   }, true);
 
   group('Компоненты', b => {
@@ -124,7 +137,7 @@ export function buildUI(hooks){
     check(b, F, 'swell2',     'Второй свелл', () => markDirty());
     check(b, F, 'island',     'Остров (выкл = открытый океан)', onIslandChange);
     check(b, F, 'buoys',      'Буи', onIslandChange);
-    check(b, F, 'boat',       'Катер (след Кельвина)', onIslandChange);
+    check(b, F, 'boat',       'Яхта 15,5 м (след Кельвина)', onIslandChange);
     check(b, F, 'birds',      'Морские птицы');
     check(b, F, 'audio',      'Звук (ветер / море / прибой)');
     slider(b, P, 'volume', '— громкость', 0, 1, 0.05, '');
@@ -162,12 +175,24 @@ export function buildUI(hooks){
     slider(b, P, 'windSpeed', 'Ветер', 0.5, 32, 0.1, ' м/с', { dirty: true, dig: 1 });
     slider(b, P, 'windDir', 'Направление', 0, 360, 1, '°', { dirty: true, dig: 0 });
     slider(b, P, 'fetch', 'Разгон', 5, 900, 1, ' км', { dirty: true, dig: 0 });
+    /* Coupled weather: derive the dependent quantities (foam coverage,
+       spindrift, rain ripple energy) from wind + fetch + rain via the
+       published relations in ocean/weather.js, instead of letting them be
+       set independently. See docs/WEATHER-2026-09-04.md. */
+    check(b, P, 'weatherCoupled', 'Связная погода (физика)');
+    /* Marine thermodynamics: with coupling on these three drive sea fog via
+       the dew-point criterion (ocean/seafog.js) instead of the fog slider. */
+    slider(b, P, 'humidity', 'Влажность',            5, 100, 1,   ' %');
+    slider(b, P, 'seaTemp',  'Температура воды',    -2, 32, 0.5, ' °C');
+    /* airTemp lives in the «Погода» group below — one slider, two consumers
+       (sea fog dew point + precipitation phase). */
     slider(b, P, 'depth', 'Глубина', 3, 3000, 1, ' м', { dirty: true, dig: 0 });
     slider(b, P, 'swell', 'Свелл', 0, 1, 0.01, '', { dirty: true });
     slider(b, P, 'spread', 'Направленность', 0, 1, 0.01, '', { dirty: true });
     slider(b, P, 'shortWaves', 'Срез коротких', 0, 0.05, 0.0005, '', { dirty: true, dig: 4 });
     slider(b, P, 'amplitude', 'Амплитуда', 0, 3, 0.01, '', { dirty: true });
     slider(b, P, 'choppiness', 'Острота', 0, 2.5, 0.01, '');
+    slider(b, P, 'h2Strength', 'Нелинейность (H2)', 0, 2, 0.05, '×');
     slider(b, P, 'timeScale', 'Скорость времени', 0, 3, 0.01, '×');
   }, true);
 
@@ -196,8 +221,30 @@ export function buildUI(hooks){
     slider(b, P, 'swellSpread', 'Ширина', 0.03, 0.6, 0.01, '', { dirty: true });
   }, true);
 
+  /* Precipitation (app/weather.js + app/precip.js): the rain slider is a
+     WMO rain rate in mm/h; air temperature sets the rain/snow phase.  The
+     location presets are meteorological states, not looks. */
+  group('Погода', b => {
+    Object.keys(WEATHER_PRESETS).forEach(name => buttonRow(b, name, () => {
+      applyWeatherPreset(name); markDirty(); refreshUI();
+    }));
+    slider(b, P, 'rain', 'Осадки', 0, 100, 0.5, ' мм/ч', { dig: 1 });
+    slider(b, P, 'airTemp', 'Температура воздуха', -30, 45, 0.5, ' °C', { dig: 1 });
+    check(b, F, 'snow', 'Снег при отрицательной температуре');
+    check(b, F, 'lightning', 'Молнии при ливне (≥10 мм/ч)');
+    const wx = document.createElement('div'); wx.className = 'note';
+    const fmtWx = () => {
+      const v = WX.visibilityM;
+      const vis = v === Infinity ? '∞' : (v >= 1000 ? (v/1000).toFixed(1) + ' км' : v.toFixed(0) + ' м');
+      wx.textContent = `класс ВМО: ${WX.rainClass}${WX.snow > 0.5 ? ' (снег)' : WX.snow > 0.1 ? ' (мокрый снег)' : ''}`
+        + ` · видимость ${vis} · Бофорт ${WX.beaufort}`
+        + (WX.rain > 0 ? ` · капли ≥0.8 мм: ${WX.dropFluxVisible.toFixed(0)} /м²·с · v ${WX.fallSpeed.toFixed(1)} м/с` : '');
+    };
+    REFRESH.push(fmtWx); setInterval(fmtWx, 500);
+    b.appendChild(wx);
+  }, true);
+
   group('Взаимодействие', b => {
-    slider(b, P, 'rain', 'Дождь', 0, 200, 1, ' /с', { dig: 0 });
     slider(b, P, 'splashStrength', 'Сила всплеска', 0.2, 4, 0.05, '');
     slider(b, P, 'rippleAmp', 'Видимость ряби', 0, 3, 0.05, '');
     const n = document.createElement('div'); n.className = 'note';
@@ -208,11 +255,13 @@ export function buildUI(hooks){
   group('Пена', b => {
     slider(b, P, 'foamThreshold', 'Порог обрушения', -0.5, 1.5, 0.01, '');
     slider(b, P, 'foamStrength', 'Инъекция', 0, 4, 0.01, '');
-    slider(b, P, 'foamDecay', 'Затухание', 0.02, 2, 0.01, '');
+    slider(b, P, 'foamDecay', 'Затухание', 0.02, 2, 0.01, '×');
     slider(b, P, 'foamAmount', 'Покрытие', 0, 2, 0.01, '');
     slider(b, P, 'foamDrift', 'Дрейф ветром', 0, 3, 0.05, '×');
     slider(b, P, 'shoreWidth', 'Прибойная полоса', 0.2, 12, 0.1, ' м', { dig: 1 });
     slider(b, P, 'surf', 'Прибой (сила)', 0, 2, 0.05, '×');
+    slider(b, P, 'shoreFoam', 'След пены у берега', 0, 2, 0.05, '');
+    slider(b, P, 'shoreDecay', 'Скорость высыхания', 0.25, 4, 0.05, '×');
     check(b, F, 'spray', 'Брызги с гребней');
     slider(b, P, 'sprayAmount', 'Брызги (кол-во)', 0, 2, 0.05, '×');
     slider(b, P, 'marineSnow', 'Морской снег', 0, 2, 0.05, '×');
@@ -245,19 +294,45 @@ export function buildUI(hooks){
   }, true);
 
   group('Солнце и небо', b => {
+    /* Elevation floor is -15°, not lower, and that bound is load-bearing.
+       Below about -15° the scene enters a state that does not exist in
+       nature as rendered: SUN.night saturates to 1.0 at -8.5° and the eye
+       adaptation (uniformSync `day = smoothstep(-15, 12, elev)`) reaches 0
+       at -15°, yet the Mie term keeps painting a lit orange sky with a
+       visible disc because turbidity is independent of elevation. Sky and
+       exposure then disagree — the sky says dusk, the meter says night —
+       and the frame fills with orange haze that reads as a dust storm.
+       A user report at -29° showed exactly that. Keep the slider inside
+       the range where the two agree. */
     slider(b, P, 'sunElev', 'Высота солнца', -15, 89, 0.1, '°', { dig: 1 });
     slider(b, P, 'sunAzim', 'Азимут', 0, 360, 1, '°', { dig: 0 });
     slider(b, P, 'turbidity', 'Мутность', 1, 12, 0.05, '');
     slider(b, P, 'rayleigh', 'Рэлей', 0, 4, 0.01, '');
     slider(b, P, 'mie', 'Ми', 0, 0.05, 0.0005, '', { dig: 4 });
     slider(b, P, 'mieG', 'Ми G', 0, 0.99, 0.005, '', { dig: 3 });
+    slider(b, P, 'spectralSky', 'Спектр неба', 0, 1, 0.01, '');
+    backendRow(b, 'sky', 'Небо (реализация)');
     slider(b, P, 'sunPower', 'Яркость солнца', 0, 8, 0.05, '');
     slider(b, P, 'skyGain', 'Яркость неба', 0.1, 3, 0.01, '');
     slider(b, P, 'cloudCover', 'Облачность', 0, 1, 0.01, '');
+    backendRow(b, 'clouds', 'Облака (реализация)');
     slider(b, P, 'moonPhase', 'Фаза луны', 0, 1, 0.01, '');
     slider(b, P, 'nightAmount', 'Глубина ночи', 0, 1, 0.01, '');
     check(b, P, 'eyeAdapt', 'Адаптация глаза');
+    check(b, P, 'autoExposure', 'Автоэкспозиция (замер кадра)');
+    slider(b, P, 'autoExposureKey', 'Ключ экспозиции', 0.4, 2.5, 0.05, '×');
     slider(b, P, 'purkinje', 'Эффект Пуркинье', 0, 1, 0.05, '');
+  }, true);
+
+  group('Атмосфера', b => {
+    slider(b, P, 'fog', 'Низкий туман', 0, 2, 0.01, '×');
+    slider(b, P, 'fogFalloff', 'Высота тумана', 2, 20, 0.1, ' м', { dig: 1 });
+    slider(b, P, 'haze', 'Дымка', 0, 4, 0.01, '×');
+    backendRow(b, 'fog', 'Туман (реализация)');
+    slider(b, Q, 'fogSteps', 'Шаги тумана', 16, 96, 4, '', { dig: 0 });
+    const n = document.createElement('div'); n.className = 'note';
+    n.textContent = 'туман — низкая банка у воды; дымка — морская аэрозоль до горизонта';
+    b.appendChild(n);
   }, true);
 
   group('Оптика воды', b => {
@@ -266,12 +341,13 @@ export function buildUI(hooks){
     slider(b, P, 'absorbG', 'Поглощение G', 0, 1.2, 0.005, '', { dig: 3 });
     slider(b, P, 'absorbB', 'Поглощение B', 0, 1.2, 0.005, '', { dig: 3 });
     colorRow(b, P, 'scatter', 'Цвет рассеяния');
-    colorRow(b, P, 'sss', 'Цвет SSS');
     slider(b, P, 'sssStrength', 'Сила SSS', 0, 5, 0.01, '');
     slider(b, P, 'refract', 'Рефракция', 0, 2, 0.01, '');
+    slider(b, P, 'dispersion', 'Хроматика', 0, 1.5, 0.005, '');
   }, true);
 
   group('Рендер', b => {
+    backendRow(b, 'tonemap', 'Тонмаппинг');
     slider(b, P, 'exposure', 'Экспозиция', 0.05, 4, 0.01, '');
     slider(b, P, 'bloom', 'Bloom', 0, 1.5, 0.01, '');
     slider(b, P, 'godRays', 'God rays', 0, 2, 0.01, '');
