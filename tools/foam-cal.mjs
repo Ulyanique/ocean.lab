@@ -4,11 +4,9 @@
    Usage: node tools/foam-cal.mjs [scene] thresh[/strength] ...
    A fresh browser is launched per point (swiftshader GPU process is unstable
    across many page reloads). */
-import fss from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { chromium } from '@playwright/test';
-import sparticuz, { inflate as inflateChromiumAsset } from '@sparticuz/chromium';
+import { launchChromium } from './sparticuz.mjs';
 
 const cwd = process.cwd();
 const base = 'http://127.0.0.1:4179';
@@ -19,22 +17,10 @@ const until = Date.now() + 60000;
 while (Date.now() < until) { try { const r = await fetch(base); if (r.ok) break; } catch {} await new Promise(r => setTimeout(r, 150)); }
 
 async function launchBrowser(){
-  try{
-    return await chromium.launch({headless:true,args:['--disable-dev-shm-usage','--use-angle=swiftshader','--enable-unsafe-swiftshader'],timeout:30_000});
-  }catch(first){
-    const exe=await sparticuz.executablePath();
-    if(!fss.existsSync('/tmp/al2023/lib/libnspr4.so'))
-      await inflateChromiumAsset(path.resolve('node_modules/@sparticuz/chromium/bin/al2023.tar.br'));
-    const libCandidates=['/tmp/al2023/lib','/tmp/al2023-inspect/lib','/tmp'];
-    const env={...process.env,
-      LD_LIBRARY_PATH:libCandidates.filter(x=>fss.existsSync(x)).concat(process.env.LD_LIBRARY_PATH||[]).join(':'),
-      FONTCONFIG_PATH:process.env.FONTCONFIG_PATH||'/tmp/fonts'};
-    const launchArgs=sparticuz.args
-      .filter(a=>!a.startsWith('--single-process')&&!a.startsWith('--headless')&&!a.startsWith('--in-process-gpu'))
-      .concat(['--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']);
-    try{return await chromium.launch({headless:true,executablePath:exe,args:launchArgs,env,timeout:60_000});}
-    catch(second){throw new Error(`No Chromium available. Playwright: ${first.message}; Sparticuz: ${second.message}`);}
-  }
+  /* Shared launcher: system Chromium first, then the portable Sparticuz
+     build with its bundled NSS/NSPR + SwiftShader libs extracted.
+     See tools/sparticuz.mjs. */
+  return launchChromium({ headless: true, timeout: 60_000 });
 }
 
 const argv = process.argv.slice(2);

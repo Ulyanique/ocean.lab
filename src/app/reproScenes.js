@@ -99,6 +99,18 @@ export const REPRO_SCENES = Object.freeze({
          clarity: 1.6, exposure: 0.84, marineSnow: 0.6, rain: 0 },
     F: { island: true, boat: false, buoys: false, birds: false,
          godRays: true, caustics: true }
+  },
+  tropical: {
+    label: 'Tropical coral cay — white sand, turquoise lagoon, green canopy',
+    time: 18,
+    camera: { pos: [-260, 190, 300], look: [0, 0, 0], fov: 50 },
+    P: { windSpeed: 5.5, fetch: 90, swell: 0.95, choppiness: 0.95, amplitude: 0.9,
+         swellHs: 0.5, swellPeriod: 14, sunElev: 56, sunAzim: 150, turbidity: 2.0,
+         cloudCover: 0.12, foamAmount: 0.4, absorbR: 0.30, absorbG: 0.05,
+         absorbB: 0.022, scatter: '#19b7c8', clarity: 2.0, surf: 0.9,
+         sssStrength: 1.4, exposure: 0.86, bloom: 0.22, rain: 0 },
+    F: { island: true, boat: false, buoys: false, birds: false,
+         caustics: true, godRays: false }
   }
 });
 

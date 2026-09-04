@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "node tools/glsl-tick-check.mjs && node tools/glsl-check.mjs && node tools/probes.mjs && node tools/wgpu-probe.mjs && node tools/repro-check.mjs && node tools/hydro-numeric.mjs && node tools/jerlov-check.mjs && node tools/weather-check.mjs && node tools/seafog-check.mjs && node tools/precip-check.mjs && node tools/wiring-check.mjs && node tools/harness/run.mjs && node tools/sampler-budget.mjs",
+    "test:fast": "node tools/glsl-tick-check.mjs && node tools/glsl-check.mjs && node tools/probes.mjs && node tools/sampler-budget.mjs && node tools/wiring-check.mjs",
     "lint:glsl": "node tools/glsl-check.mjs",
     "lint:ticks": "node tools/glsl-tick-check.mjs",
     "samplers": "node tools/sampler-budget.mjs",
@@ -23,6 +24,8 @@
     "reference": "node tools/pxprobe.mjs --all --out tools/probe-out/reference",
     "imgdiff": "node tools/imgdiff.mjs",
     "smoke": "playwright test",
+    "browser:setup": "node tools/sparticuz-setup.mjs",
+    "browser:probe": "node tools/spart-probe.mjs",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"
@@ -33,7 +36,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "bugs": {
     "url": "https://github.com/Ulyanique/ocean.lab/issues"
   },

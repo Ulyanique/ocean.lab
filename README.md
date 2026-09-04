@@ -194,8 +194,44 @@ src/
     hud.js persist.js screenshot.js
 ```
 
-Пресеты сцены: Tropical calm · Golden hour · Open storm · Glass morning ·
-Monsoon rain (вкл. дождь + радугу при солнце).
+Пресеты сцены: Тропический остров (низкий коралловый кай с бирюзовой лагуной
+и белым песком — тип острова по умолчанию) · Golden hour · Open storm ·
+Glass morning · Monsoon rain (вкл. дождь + радугу при солнце).
+
+Тип острова переключается в UI (☰ → Остров → Тип): «Тропический кай» (белый
+песок, светлый риф-известняк, густая зелень, широкая мелкая лагуна),
+«Вулканический», «Атолл», «Архипелаг».
+
+## Браузерный инструментарий (Sparticuz Chromium)
+
+Скриншот-, smoke- и эталонные (`pxprobe`) инструменты запускают настоящий
+Chromium. Если на машине нет системного браузера, используется **портативный
+Sparticuz Chromium** (`@sparticuz/chromium`) — он идёт в devDependencies и
+содержит собственную сборку + все библиотеки (включая `libnspr4.so`/`libnss3.so`
+из `bin/al2023.tar.br`).
+
+`@sparticuz/chromium` распаковывает библиотеки **только** когда определяет, что
+работает внутри Amazon-Linux-2023. На обычном Debian/Ubuntu (локальный дев,
+GitHub-runner, эта песочница) `libnspr4.so` остаётся в архиве, и Chromium падает с
+`error while loading shared libraries: libnspr4.so`. Поэтому распаковка вынесена в
+общий модуль `tools/sparticuz.mjs` и вызывается автоматически.
+
+```bash
+npm run browser:setup   # распаковать все ассеты Sparticuz + проверить запуск
+npm run browser:probe   # открыть приложение в Sparticuz Chromium и снять HUD/статистику
+npm run smoke           # Playwright smoke (на GitHub-runner ставит свой браузер)
+```
+
+Все браузерные инструменты (`pxprobe`, `spart-probe`, `framebuffer-probe`,
+`glsl-check-browser`, `foam-cal`) используют общий лаунчер `tools/sparticuz.mjs`,
+который:
+- распаковывает **все четыре** ассета (`chromium.br`, `fonts.tar.br`,
+  `swiftshader.tar.br`, `al2023.tar.br`);
+- задаёт корректный `LD_LIBRARY_PATH=/tmp/al2023/lib:/tmp` (а не ошибочный
+  `/tmp/al2023-inspect/lib`) и `FONTCONFIG_PATH=/tmp/fonts`;
+- дедуплицирует флаги SwiftShader (чтобы `--use-angle=swiftshader` не передавался
+  дважды);
+- сначала пробует системный браузер, при его отсутствии падает на портативный.
 
 ## Инструменты разработки и измерений
 

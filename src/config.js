@@ -85,12 +85,15 @@ export const CLOUD_SLAB = {
 
 /* ── ISL : procedural island generator — seeded, rebuildable at runtime */
 export const ISL = {
-  type: 'island',       // 'island' | 'atoll' | 'archipelago'
+  /* 'tropical' is the shipped default: a low coral cay in a broad turquoise
+     lagoon ringed by pale reef-limestone, white sand, dense green canopy.
+     'island' | 'atoll' | 'archipelago' are the other procedural shapes. */
+  type: 'tropical',     // 'tropical' | 'island' | 'atoll' | 'archipelago'
   seed: 1337,
   size: 1.0,            // feature radius scale 0.5..1.6
   height: 1.0,          // relief scale 0.3..2
   rough: 1.0,           // coastline irregularity / domain warp 0..2
-  lagoon: 7.0,          // atoll: lagoon depth (m)
+  lagoon: 7.0,          // atoll / tropical: lagoon depth (m)
   reef: 1.0             // atoll ring density / island fringing reef 0..1.5
 };
 
@@ -178,9 +181,11 @@ export const P = {
   fog: 0.45, fogFalloff: 6.0, haze: 1.0,
   nightAmount: 1.0, moonPhase: 1.0, starsCatGain: 1.0, starsProcGain: 1.0,
   eyeAdapt: true, purkinje: 0.7,
-  // water optics
+  // water optics — clear tropical water: low red absorption (red is
+  // absorbed first in the visible band) and a bright blue-green scatter that
+  // makes shallow white sand glow turquoise and deep water stay blue.
   clarity: 1.0, absorbR: 0.34, absorbG: 0.085, absorbB: 0.048,
-  scatter: '#0f5f6b', sssStrength: 1.5, refract: 0.55, dispersion: 0.6,
+  scatter: '#0e6f83', sssStrength: 1.5, refract: 0.55, dispersion: 0.6,
   // render — calibrated for Neutral tonemapping; adaptation is applied on top
   exposure: 0.82, bloom: 0.18, godRays: 0.85, glitter: 1.0,
   wire: false
@@ -193,9 +198,14 @@ export const P = {
 export const SUN_POWER_REF = 2.2;
 
 export const PRESETS = {
-  'Tropical calm': { windSpeed: 6.5, fetch: 120, swell: 0.85, choppiness: 1.05, amplitude: 1.0,
-    swellHs: 0.6, swellPeriod: 13, sunElev: 52, sunAzim: 150, turbidity: 2.2, clarity: 1.6,
-    cloudCover: 0.18, foamAmount: 0.55, absorbR: 0.30, absorbG: 0.055, absorbB: 0.030, scatter: '#12707d', exposure: 0.82 },
+  'Тропический остров': { windSpeed: 5.5, fetch: 90, swell: 0.95, choppiness: 0.95, amplitude: 0.9,
+    swellHs: 0.5, swellPeriod: 14, sunElev: 56, sunAzim: 150, turbidity: 2.0, clarity: 2.0,
+    cloudCover: 0.12, foamAmount: 0.4, absorbR: 0.30, absorbG: 0.05, absorbB: 0.022,
+    scatter: '#19b7c8', exposure: 0.86, bloom: 0.22, swellSpread: 0.5, shortWaves: 0.004,
+    fog: 0.2, haze: 0.5, rain: 0,
+    /* the turquoise lagoon needs the island's white sand to show through,
+       so refraction + low red absorption do the work (no extra foam). */
+    surf: 0.9, sssStrength: 1.4 },
   'Golden hour': { windSpeed: 10.5, fetch: 230, swell: 0.7, choppiness: 1.3, amplitude: 1.0,
     swellHs: 1.1, swellPeriod: 11, sunElev: 5.5, sunAzim: 118, turbidity: 3.4, rayleigh: 2.4,
     cloudCover: 0.42, clarity: 1.0, foamAmount: 0.85, scatter: '#0d5560', exposure: 0.90, bloom: 0.24 },

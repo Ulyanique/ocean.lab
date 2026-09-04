@@ -1,15 +1,15 @@
 /* Playwright config for running the smoke spec on the PORTABLE
    sparticuz Chromium (headless shell + ANGLE/SwiftShader) — used where
    `npx playwright install` is unavailable (this sandbox; Lambda).
+   The NSS/NSPR + SwiftShader libraries are unpacked by tools/sparticuz.mjs
+   (also fixes the wrong /tmp/al2023-inspect/lib path used before).
    Usage:  node tools/spart-probe.mjs   # (optional) warm the /tmp cache
            npx playwright test -c tools/smoke.sparticuz.config.mjs */
 import { defineConfig } from '@playwright/test';
-import sparticuz from '@sparticuz/chromium';
+import { sparticuzExecutablePath, sparticuzArgs, sparticuzEnv } from './sparticuz.mjs';
 
-const executablePath = await sparticuz.executablePath();
-const args = sparticuz.args
-  .filter(a => !a.startsWith('--single-process') && !a.startsWith('--headless') && !a.startsWith('--in-process-gpu'))
-  .concat(['--disable-dev-shm-usage']);
+const executablePath = await sparticuzExecutablePath();
+const args = sparticuzArgs();
 
 export default defineConfig({
   testDir: '.', // config lives in tools/
@@ -26,9 +26,7 @@ export default defineConfig({
       args,
       env: {
         ...process.env,
-        LD_LIBRARY_PATH: ['/tmp/al2023-inspect/lib', '/tmp']
-          .concat(process.env.LD_LIBRARY_PATH ? [process.env.LD_LIBRARY_PATH] : []).join(':'),
-        FONTCONFIG_PATH: '/tmp/fonts',
+        ...sparticuzEnv().env,
       },
     },
   },

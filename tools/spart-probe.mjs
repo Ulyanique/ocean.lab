@@ -9,40 +9,23 @@
      • screenshots: boot frame + final frame
    Usage:  node tools/spart-probe.mjs [url]
    ══════════════════════════════════════════════════════════════════════ */
-import { chromium } from '@playwright/test';
-import sparticuz from '@sparticuz/chromium';
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { sparticuzExecutablePath, launchSparticuzChromium } from './sparticuz.mjs';
 
 const url = process.argv[2] || 'http://127.0.0.1:4173/';
 const outDir = join(dirname(fileURLToPath(import.meta.url)), 'probe-out');
 mkdirSync(outDir, { recursive: true });
 
 /* ── launch the portable browser ─────────────────────────────────────── */
-const executablePath = await sparticuz.executablePath();
-const env = {
-  ...process.env,
-  LD_LIBRARY_PATH: ['/tmp/al2023-inspect/lib', '/tmp'].concat(process.env.LD_LIBRARY_PATH || []).join(':'),
-  FONTCONFIG_PATH: process.env.FONTCONFIG_PATH || '/tmp/fonts',
-  HOME: process.env.HOME || '/tmp',
-};
-/* curated flag set from sparticuz.args minus what conflicts with Playwright */
-const args = sparticuz.args
-  .filter(a => !a.startsWith('--single-process') && !a.startsWith('--headless') && !a.startsWith('--in-process-gpu'))
-  .concat(['--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
+const executablePath = await sparticuzExecutablePath();
 
 console.log('executable:', executablePath);
 console.log('version check:', executablePath && existsSync(executablePath) ? 'ok' : 'MISSING');
 
-const browser = await chromium.launch({
-  headless: true,
-  executablePath,
-  args,
-  env,
-  timeout: 60_000,
-});
+const browser = await launchSparticuzChromium({ headless: true, timeout: 60_000 });
 
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 

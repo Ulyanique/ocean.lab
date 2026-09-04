@@ -1,22 +1,11 @@
 /* Compiles every reconstructed shader in the portable sparticuz Chromium
    (real WebGL2/SwiftShader) and prints the compiler verdicts. */
-import { chromium } from '@playwright/test';
-import sparticuz from '@sparticuz/chromium';
 import { readFileSync } from 'node:fs';
+import { launchSparticuzChromium } from './sparticuz.mjs';
 
 const shaders = JSON.parse(readFileSync(new URL('./shaders-dump.json', import.meta.url), 'utf8'));
 
-const executablePath = await sparticuz.executablePath();
-const env = {
-  ...process.env,
-  LD_LIBRARY_PATH: ['/tmp/al2023-inspect/lib', '/tmp'].concat(process.env.LD_LIBRARY_PATH || []).join(':'),
-  FONTCONFIG_PATH: process.env.FONTCONFIG_PATH || '/tmp/fonts',
-};
-const args = sparticuz.args
-  .filter(a => !a.startsWith('--single-process') && !a.startsWith('--headless'))
-  .concat(['--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
-
-const browser = await chromium.launch({ headless: true, executablePath, args, env, timeout: 60_000 });
+const browser = await launchSparticuzChromium({ headless: true, timeout: 60_000 });
 const page = await browser.newPage();
 await page.goto('about:blank');
 await page.addScriptTag({ path: new URL('./glsl-check-page.js', import.meta.url).pathname });

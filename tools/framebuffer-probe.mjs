@@ -2,20 +2,9 @@
 /* Reads the app's own WebGL2 framebuffer pixels directly (same rAF tick,
    after the app's draw) — works even when the headless compositor cannot
    commit frames (SwiftShader throughput limit in the sandbox). */
-import { chromium } from '@playwright/test';
-import sparticuz from '@sparticuz/chromium';
+import { launchSparticuzChromium } from './sparticuz.mjs';
 
-const exe = await sparticuz.executablePath();
-const env = {
-  ...process.env,
-  LD_LIBRARY_PATH: ['/tmp/al2023-inspect/lib', '/tmp'].concat(process.env.LD_LIBRARY_PATH || []).join(':'),
-  FONTCONFIG_PATH: process.env.FONTCONFIG_PATH || '/tmp/fonts',
-};
-const args = sparticuz.args
-  .filter(a => !a.startsWith('--single-process') && !a.startsWith('--headless') && !a.startsWith('--in-process-gpu'))
-  .concat(['--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
-
-const browser = await chromium.launch({ headless: true, executablePath: exe, args, env, timeout: 60_000 });
+const browser = await launchSparticuzChromium({ headless: true, timeout: 60_000 });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errs = [];
 page.on('console', m => { if (m.type() === 'error') errs.push(m.text().slice(0, 200)); });

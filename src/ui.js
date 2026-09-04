@@ -215,7 +215,7 @@ export function buildUI(hooks){
   }, true);
 
   group('Остров', b => {
-    selectRow(b, 'Тип', [['island', 'Вулканический'], ['atoll', 'Атолл'], ['archipelago', 'Архипелаг']],
+    selectRow(b, 'Тип', [['tropical', 'Тропический кай'], ['island', 'Вулканический'], ['atoll', 'Атолл'], ['archipelago', 'Архипелаг']],
       () => ISL.type, v => { ISL.type = v; onTerrainRebuild(); });
     buttonRow(b, 'Случайный остров 🎲', () => {
       ISL.seed = (Math.random() * 0x7fffffff) | 0;

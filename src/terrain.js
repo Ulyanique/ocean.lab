@@ -59,6 +59,38 @@ function makeHeightFn(){
   const seafloor = d =>
     -4.0 - sstep(230 * S, 560 * S, d) * 8.5 - sstep(520 * S, 1010 * S, d) * 64.0;
 
+  if (ISL.type === 'tropical'){
+    /* ── Tropical coral cay ──────────────────────────────────────────────
+       Low, flat island sitting on a broad shallow reef shelf — the classic
+       turquoise-lagoon look from the reference.  Deep open ocean drops off
+       sharply past shelfR; inside that the seabed is a few metres of bright
+       sand/reef, rising to a white-sand cay ringed by pale reef-limestone
+       and capped with a lush green canopy. */
+    const shelfR = (470 + R() * 130) * S;   // broad reef shelf radius (m)
+    const cayR   = (165 + R() * 45) * S;    // white-sand cay radius
+    const cayH   = (3.6 + R() * 2.2) * H;   // low relief — a cay stays flat
+    const reefT  = (55 + R() * 30) * S;     // pale limestone rim width
+    return (x0, z0) => {
+      const [x, z] = warp(x0, z0);
+      const d = Math.hypot(x, z);
+      let h = seafloor(d);
+      /* broad shallow reef shelf: turquoise shallows inside, deep blue out. */
+      const shelf = 1 - sstep(shelfR * 0.90, shelfR, d);
+      const shelfDepth = -2.2 - 1.5 * fbmJs(x * 0.008, z * 0.008, 3);
+      h = h * (1 - shelf) + shelf * shelfDepth;
+      /* ring of pale reef-limestone right around the cay (breaks surface). */
+      const rim = Math.exp(-Math.pow((d - cayR * 1.10) / reefT, 2.0));
+      h += rim * (0.55 + 1.3 * fbmJs(x * 0.02, z * 0.02, 3));
+      /* central low sand cay with dune undulation + a soft vegetated dome so
+         the canopy reads as dense green rather than a hard flat top. */
+      const cay = Math.exp(-Math.pow(d / cayR, 2.6));
+      h += cay * (cayH + fbmJs(x * 0.02, z * 0.02, 4) * 1.0);
+      /* fine grain */
+      h += fbmJs(x * 0.09, z * 0.09, 3) * 0.25;
+      return h;
+    };
+  }
+
   if (ISL.type === 'atoll'){
     /* ring reef around a shallow lagoon, with motu (sand islets) on the rim */
     const rimR   = (330 + R() * 80) * S;          // ring radius
@@ -186,7 +218,13 @@ export function terrainHeightAt(x, z){
 export function terrainSafeBoatRadius(){ return safeBoatRadius; }
 
 /* full rebuild: heightfield → lookup texture + mesh positions/normals */
+/* rebuildTerrain runs before terrainMat is declared on the first (module-level)
+   call, so the palette switch is guarded by a ready flag and set directly once
+   the material exists below. */
+let terrainMatReady = false;
 export function rebuildTerrain(){
+  if (terrainMatReady)
+    terrainMat.uniforms.uTropic.value = ISL.type === 'tropical' ? 1.0 : 0.0;
   const terrainH = makeHeightFn();
   const stepW = TERRAIN_SIZE / TR, half = TERRAIN_SIZE * 0.5;
   let outerShallow = 0;
@@ -236,6 +274,8 @@ export const terrainMat = new THREE.RawShaderMaterial({
     uDeriv1:{ value: null }, uDeriv2:{ value: null },
     uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] },
     uCaustics:{ value: 1.0 }, uTime:{ value: 0 },
+    /* tropical palette switch (set at rebuild from ISL.type) */
+    uTropic:{ value: 1.0 },
     /* persistent shore swash memory (G13) — wet sand that dries over time.
        Sampled in the VERTEX shader (terrain fragment keeps 9 of 16 units). */
     uShore:{ value: null },
@@ -263,7 +303,7 @@ in vec3 vW; in vec3 vN; in float vShoreWet;
 uniform vec3  uCamPos, uSunColor, uIrradK;
 uniform sampler2D uDeriv1, uDeriv2;
 uniform samplerCube uIrrad, uIrradSpec;
-uniform float uL1, uL2, uCaustics, uTime;
+uniform float uL1, uL2, uCaustics, uTime, uTropic;
 layout(location=0) out vec4 oC;
 
 vec2 slopeAt(vec2 p){
@@ -320,14 +360,43 @@ void main(){
      stays dark where the receding wave just covered it, then dries. */
   float wet   = max(1.0 - smoothstep(-0.4, 2.2, vW.y), vShoreWet);
 
-  vec3 sand    = vec3(0.78, 0.70, 0.55)*(0.85 + 0.30*fbm(vW.xz*0.11, 4));
-  vec3 wetSand = vec3(0.40, 0.35, 0.28);
-  vec3 rock    = vec3(0.30, 0.29, 0.28)*(0.7 + 0.6*fbm(vW.xz*0.06, 4));
-  vec3 grass   = vec3(0.20, 0.27, 0.14)*(0.7 + 0.6*fbm(vW.xz*0.09, 3));
+  vec3 alb;
+  if (uTropic > 0.5){
+    /* ── Tropical palette (reference: white-sand cay, pale reef-limestone,
+       lush green canopy, turquoise lagoon).  Sand is near-white warm coral
+       sand; the rim rock is bright limestone (not dark volcanic grey); the
+       canopy is a saturated green with palm-shadow mottling. */
+    vec3 sand     = vec3(0.94, 0.90, 0.80)*(0.90 + 0.16*fbm(vW.xz*0.10, 4));
+    vec3 wetSand  = vec3(0.78, 0.70, 0.58);
+    /* pale limestone boulders that ring the cay / fringing reef */
+    vec3 rock     = vec3(0.90, 0.89, 0.86)*(0.66 + 0.42*fbm(vW.xz*0.06, 4));
+    /* dense tropical canopy: dark base + bright sunlit crowns + palm fronds */
+    vec3 canopy   = vec3(0.16, 0.34, 0.13)*(0.70 + 0.55*fbm(vW.xz*0.09, 3));
+    vec3 palm     = vec3(0.24, 0.44, 0.18);
+    /* vegetation lives on the low cay's gentle slopes, not only at altitude */
+    float vegMask = smoothstep(1.4, 4.0, vW.y)*(1.0 - smoothstep(0.34, 0.62, slope));
+    /* palm-shadow mottling: bright frond highlights amid the dark canopy */
+    float frond   = fbm(vW.xz*0.35 + vec2(3.1, -1.7), 3)*0.5 + 0.5;
+    vec3 veg = mix(canopy, palm, smoothstep(0.55, 0.85, frond));
+    /* rocky limestone shows on the steeper rim and just above the waterline;
+       the cay interior stays vegetated — do not let the generic rock mask
+       swallow the canopy. */
+    float rockMask = smoothstep(0.40, 0.62, slope)*(1.0 - vegMask*0.6);
+    alb = mix(sand, wetSand, wet*0.72);
+    alb = mix(alb, rock,  rockMask);
+    alb = mix(alb, veg,   vegMask*(1.0 - rockMask));
+    /* subtle warm dune hue on the open sand */
+    alb += vec3(0.02, 0.012, -0.01)*fbm(vW.xz*0.05, 3);
+  } else {
+    vec3 sand    = vec3(0.78, 0.70, 0.55)*(0.85 + 0.30*fbm(vW.xz*0.11, 4));
+    vec3 wetSand = vec3(0.40, 0.35, 0.28);
+    vec3 rock    = vec3(0.30, 0.29, 0.28)*(0.7 + 0.6*fbm(vW.xz*0.06, 4));
+    vec3 grass   = vec3(0.20, 0.27, 0.14)*(0.7 + 0.6*fbm(vW.xz*0.09, 3));
 
-  vec3 alb = mix(sand, wetSand, wet*0.75);
-  alb = mix(alb, rock,  smoothstep(0.22, 0.52, slope));
-  alb = mix(alb, grass, smoothstep(9.0, 17.0, vW.y)*(1.0 - smoothstep(0.30, 0.62, slope)));
+    alb = mix(sand, wetSand, wet*0.75);
+    alb = mix(alb, rock,  smoothstep(0.22, 0.52, slope));
+    alb = mix(alb, grass, smoothstep(9.0, 17.0, vW.y)*(1.0 - smoothstep(0.30, 0.62, slope)));
+  }
 
   vec3 sunL   = uSunColor*cloudShadow(vW.xz, uCamPos.xz);
   float ndl   = sat(dot(N, uSunDir));
@@ -379,4 +448,8 @@ void main(){
   oC = vec4(min(col, vec3(900.0)), 1.0);
 }`
 });
+/* material now exists: apply the island-type palette (the module-level
+   rebuildTerrain() above ran before this declaration, so it couldn't set it) */
+terrainMatReady = true;
+terrainMat.uniforms.uTropic.value = ISL.type === 'tropical' ? 1.0 : 0.0;
 export const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);

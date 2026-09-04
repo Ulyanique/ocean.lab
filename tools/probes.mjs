@@ -280,11 +280,14 @@ check('ocean: fresnel used for blend / specular / SSR gates',
       && /Fs\s*=\s*fresnel\(sat\(dot\(H, V\)\)\)/.test(surfSrc)
       && /Fr0\s*=\s*fresnel\(ct0\)/.test(surfSrc));
 /* ── chromatic refraction (G2) ───────────────────────────────────────
-   Three screen-space taps with the water's spectral indices: blue (higher
-   n) shifts less than red (lower n), so the two outer taps fringe on
-   crests and the Snell-window edge. */
-check('ocean: spectral water indices WATER_N (blue > green > red)',
-      /const vec3 WATER_N = vec3\(1\.336, 1\.340, 1\.344\)/.test(surfSrc));
+   Three screen-space taps with a spectral dispersion: blue (higher n)
+   shifts less than red (lower n), so the two outer taps fringe on
+   crests and the Snell-window edge.  The physical index magnitudes are
+   folded into P.dispersion (a single slider) because only the *ratio* of
+   the R/G/B offsets survives screen-space projection — there is no
+   separate WATER_N constant in the shader. */
+check('ocean: no dead spectral-index constant in surface shader',
+      !/const vec3 WATER_N/.test(surfSrc));
 check('ocean: three chromatic refraction taps (R/G/B offset)',
       /col\.r = texture\(uSceneColor, clamp\(ruv \+ disp/.test(surfSrc)
       && /col\.g = texture\(uSceneColor, ruv\)/.test(surfSrc)

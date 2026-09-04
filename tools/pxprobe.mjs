@@ -6,11 +6,9 @@
      node tools/pxprobe.mjs --url http://127.0.0.1:5173 --scene sun-gaze
 */
 import fs from 'node:fs/promises';
-import fss from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { chromium } from '@playwright/test';
-import sparticuz, { inflate as inflateChromiumAsset } from '@sparticuz/chromium';
+import { launchChromium } from './sparticuz.mjs';
 import { REPRO_SCENES, DEFAULT_REPRO_SCENE, DEFAULT_REPRO_FRAME } from '../src/app/reproScenes.js';
 import { encodePngRgba } from './lib/image.mjs';
 
@@ -59,25 +57,11 @@ if(!args.url){
 }
 
 async function launchBrowser(){
-  try{
-    return await chromium.launch({headless:true,args:['--disable-dev-shm-usage','--use-angle=swiftshader','--enable-unsafe-swiftshader'],timeout:30_000});
-  }catch(first){
-    const exe=await sparticuz.executablePath();
-    /* Arena/Ubuntu is not detected as AWS Linux, so Sparticuz does not
-       automatically unpack its bundled NSS/NSPR libraries. Inflate them
-       explicitly when the host lacks a system Chromium. */
-    if(!fss.existsSync('/tmp/al2023/lib/libnspr4.so'))
-      await inflateChromiumAsset(path.resolve('node_modules/@sparticuz/chromium/bin/al2023.tar.br'));
-    const libCandidates=['/tmp/al2023/lib','/tmp/al2023-inspect/lib','/tmp'];
-    const env={...process.env,
-      LD_LIBRARY_PATH:libCandidates.filter(x=>fss.existsSync(x)).concat(process.env.LD_LIBRARY_PATH||[]).join(':'),
-      FONTCONFIG_PATH:process.env.FONTCONFIG_PATH||'/tmp/fonts'};
-    const launchArgs=sparticuz.args
-      .filter(a=>!a.startsWith('--single-process')&&!a.startsWith('--headless')&&!a.startsWith('--in-process-gpu'))
-      .concat(['--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']);
-    try{return await chromium.launch({headless:true,executablePath:exe,args:launchArgs,env,timeout:60_000});}
-    catch(second){throw new Error(`No Chromium available. Playwright: ${first.message}; Sparticuz: ${second.message}`);}
-  }
+  /* Shared launcher: system Chromium first, then the portable Sparticuz
+     build with its bundled NSS/NSPR + SwiftShader libs extracted.
+     See tools/sparticuz.mjs for why the NSS/NSPR libs (libnspr4.so) are
+     always unpacked on non-AL2023 hosts. */
+  return launchChromium({ headless: true, timeout: 60_000 });
 }
 
 function rawToVisual(kind,buf,w,h){

@@ -185,11 +185,6 @@ layout(location=0) out vec4 oC;
    One shared constant so the fresnel/refraction/Snell path use the same
    sea-water index. */
 const float WATER_IOR = 1.34;
-/* Spectral refractive indices of sea water across the visible band —
-   blue (shorter λ) has the higher index, so it refracts *more* than red.
-   R↔B spread ≈ 0.6% (real water: ~1.331 red → ~1.340 blue at the display
-   primaries).  Used by the chromatic refraction taps below. */
-const vec3 WATER_N = vec3(1.336, 1.340, 1.344);   // R, G, B
 float fresnel(float cosTheta){
   cosTheta = clamp(cosTheta, 0.0, 1.0);
   float sin2 = 1.0 - cosTheta*cosTheta;
@@ -362,13 +357,17 @@ void main(){
     float zr = linearZ(texture(uSceneDepth, ruv).r);
     if (zr < vViewZ){ ruv = suv; zr = z0; }
     float path = max(zr - vViewZ, 0.0);
-    /* Chromatic refraction (G2): three screen-space taps with the water's
-       spectral indices.  Blue (higher n) bends the ray closer to the
-       normal, so its image shifts *less* than red's — the two outer taps
-       sit a fraction of the refraction offset apart and fringe red/blue on
-       crests and along the Snell-window edge.  The physical index spread is
-       ~0.6% (sub-pixel at screen scale), so uDispersion is the angular
-       amplification that lifts it to a visible rim (0 = monochromatic). */
+    /* Chromatic refraction (G2): three screen-space taps with a spectral
+       dispersion.  In real sea water blue (shorter λ) has the higher index,
+       so it refracts *more* than red and its image shifts *less* (closer to
+       the surface normal); the two outer taps sit a fraction of the
+       refraction offset apart and fringe red/blue on crests and along the
+       Snell-window edge.  The physical index spread is ~0.6% — sub-pixel at
+       screen scale — so uDispersion is an angular amplification that lifts
+       it to a visible rim (0 = monochromatic).  The index magnitudes that
+       drive the colour split are folded into uDispersion (a single slider)
+       rather than read from a constant, because only the *ratio* of the
+       R/G/B offsets survives the screen-space projection. */
     vec2 disp = off*uDispersion;
     vec3 col;
     col.r = texture(uSceneColor, clamp(ruv + disp, vec2(0.0015), vec2(0.9985))).r;

@@ -3,12 +3,11 @@
    scale 0.4) so software SwiftShader in the sandbox can actually finish
    frames. The full-quality path is validated separately: all shaders
    compile and the app runs without a single error. */
-import { chromium } from '@playwright/test';
-import sparticuz from '@sparticuz/chromium';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { launchSparticuzChromium } from './sparticuz.mjs';
 
 const outDir = join(dirname(fileURLToPath(import.meta.url)), 'probe-out');
 mkdirSync(outDir, { recursive: true });
@@ -19,17 +18,7 @@ const lowSettings = JSON.stringify({
   B: { tonemap: 'aces', clouds: 'fbm2d' },
 });
 
-const exe = await sparticuz.executablePath();
-const env = {
-  ...process.env,
-  LD_LIBRARY_PATH: ['/tmp/al2023-inspect/lib', '/tmp'].concat(process.env.LD_LIBRARY_PATH || []).join(':'),
-  FONTCONFIG_PATH: process.env.FONTCONFIG_PATH || '/tmp/fonts',
-};
-const args = sparticuz.args
-  .filter(a => !a.startsWith('--single-process') && !a.startsWith('--headless') && !a.startsWith('--in-process-gpu'))
-  .concat(['--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
-
-const browser = await chromium.launch({ headless: true, executablePath: exe, args, env, timeout: 60_000 });
+const browser = await launchSparticuzChromium({ headless: true, timeout: 60_000 });
 const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
 await page.addInitScript((s) => {
   localStorage.setItem('ocean.lab.settings.v1', s);

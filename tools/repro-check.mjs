@@ -6,7 +6,7 @@ import { compareRgba, encodePngRgba, deltaE2000 } from './lib/image.mjs';
 let n=0,fail=0;
 function check(name,ok,detail=''){n++;if(ok)console.log('  ok  '+name);else{fail++;console.error(`  ✗ ${name}${detail?' — '+detail:''}`);}}
 const ids=Object.keys(REPRO_SCENES);
-check('ten named reference scenes',ids.length===10,ids.join(','));
+check('eleven named reference scenes',ids.length===11,ids.join(','));
 check('required lighting/environment coverage',
   ['daylight','sun-gaze','golden-hour','overcast','storm','night','shore','underwater'].every(x=>ids.includes(x)));
 check('every camera and physical time is finite',Object.values(REPRO_SCENES).every(s=>

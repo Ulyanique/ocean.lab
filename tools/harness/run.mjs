@@ -583,12 +583,14 @@ console.log('── O: calibrated celestial sources + gaze adaptation');
           !fs.includes('pow(sat(dot(V, -rd)), 4.0)'));
     check('water: flat uSSSColor uniform removed',
           !('uSSSColor' in oceanU));
-    /* chromatic refraction (G2): three taps, blue shifts less than red */
-    check('water: chromatic refraction (WATER_N + R/G/B taps)',
-          fs.includes('WATER_N = vec3(1.336, 1.340, 1.344)') &&
+    /* chromatic refraction (G2): three taps, blue shifts less than red.
+       The spectral indices are folded into uDispersion (a slider), so the
+       shader must not declare a separate unused WATER_N constant. */
+    check('water: chromatic refraction (R/G/B taps, no dead WATER_N)',
           fs.includes('col.r = texture(uSceneColor, clamp(ruv + disp') &&
           fs.includes('col.g = texture(uSceneColor, ruv)') &&
-          fs.includes('col.b = texture(uSceneColor, clamp(ruv - disp'));
+          fs.includes('col.b = texture(uSceneColor, clamp(ruv - disp') &&
+          !fs.includes('const vec3 WATER_N'));
     const dispSaved = P.dispersion;
     P.dispersion = 0.75; syncUniforms(1234.0);
     check('water: uDispersion follows P.dispersion', oceanU.uDispersion.value === 0.75,
