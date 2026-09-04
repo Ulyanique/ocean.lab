@@ -732,8 +732,6 @@ console.log('── S: persistent shore swash (G13)');
         frameErrors[0] && String(frameErrors[0].message));
 }
 
-<<<<<<< HEAD
-=======
 console.log('── T: fauna, buoy mooring dynamics, thunderstorm & Langmuir foam');
 {
   const { fishMesh, fishU } = await import('../../src/app/fish.js');
@@ -749,6 +747,5 @@ console.log('── T: fauna, buoy mooring dynamics, thunderstorm & Langmuir foa
   check('ocean surface receives wind vector for Langmuir foam streaks', 'uWindDir' in oceanU);
 }
 
->>>>>>> 0348be0 (test(harness): add automated test coverage for fauna, thunder lightning & Langmuir foam)
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);

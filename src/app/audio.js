@@ -42,17 +42,10 @@ function layer(buf, type, freq, q){
 
 /* Synthesizes a realistic procedural thunder crack and rolling sub-bass echo */
 export function triggerThunder(){
-<<<<<<< HEAD
-  if (!ready || !ctx) return;
-  const now = ctx.currentTime;
-  /* Visual lightning flash in sky & clouds */
-  SKY_U.uLightningFlash.value = 1.0;
-=======
   /* Visual lightning flash in sky & clouds (always active, independent of audio context) */
   SKY_U.uLightningFlash.value = 1.0;
   if (!ready || !ctx) return;
   const now = ctx.currentTime;
->>>>>>> 0348be0 (test(harness): add automated test coverage for fauna, thunder lightning & Langmuir foam)
 
   /* Stage 1: Sharp high-frequency lightning crack transient */
   const crackSrc = ctx.createBufferSource();

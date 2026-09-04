@@ -34,7 +34,7 @@ export function renderFog(under, simTime){
      along the bank saturates the horizon band. */
   const sigma0 = P.fog * (0.020 + 0.055*tw*tw*(3.0 - 2.0*tw));
   const mode = B.fog || 'raymarch';
-  const want = !under && sigma0 > 2e-4 && mode !== 'off';
+  const want = !under && sigma0 > 2e-4 && mode !== 'off' && T.mainRT && T.fogRT;
   finalPass.u.uFogOn.value = want ? 1.0 : 0.0;
   if (!want) return false;
 
