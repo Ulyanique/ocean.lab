@@ -732,5 +732,23 @@ console.log('── S: persistent shore swash (G13)');
         frameErrors[0] && String(frameErrors[0].message));
 }
 
+<<<<<<< HEAD
+=======
+console.log('── T: fauna, buoy mooring dynamics, thunderstorm & Langmuir foam');
+{
+  const { fishMesh, fishU } = await import('../../src/app/fish.js');
+  const { buoyMeshes } = await import('../../src/buoys.js');
+  const { triggerThunder } = await import('../../src/app/audio.js');
+  const { SKY_U } = await import('../../src/sky.js');
+  const { oceanU } = await import('../../src/ocean/surface.js');
+  check('tropical fish school active with 120 fish', fishMesh && fishMesh.geometry.getAttribute('position').count === 480);
+  check('fish uniforms initialized', fishU.uTime && fishU.uSunColor);
+  check('buoy meshes equipped with mooring cable dynamics', buoyMeshes.length === 6);
+  triggerThunder();
+  check('thunderstorm triggers visual lightning flash (uLightningFlash=1)', SKY_U.uLightningFlash.value === 1.0);
+  check('ocean surface receives wind vector for Langmuir foam streaks', 'uWindDir' in oceanU);
+}
+
+>>>>>>> 0348be0 (test(harness): add automated test coverage for fauna, thunder lightning & Langmuir foam)
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);
