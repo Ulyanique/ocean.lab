@@ -270,6 +270,16 @@ export function buildUI(hooks){
   }, true);
 
   group('Солнце и небо', b => {
+    /* Elevation floor is -15°, not lower, and that bound is load-bearing.
+       Below about -15° the scene enters a state that does not exist in
+       nature as rendered: SUN.night saturates to 1.0 at -8.5° and the eye
+       adaptation (uniformSync `day = smoothstep(-15, 12, elev)`) reaches 0
+       at -15°, yet the Mie term keeps painting a lit orange sky with a
+       visible disc because turbidity is independent of elevation. Sky and
+       exposure then disagree — the sky says dusk, the meter says night —
+       and the frame fills with orange haze that reads as a dust storm.
+       A user report at -29° showed exactly that. Keep the slider inside
+       the range where the two agree. */
     slider(b, P, 'sunElev', 'Высота солнца', -15, 89, 0.1, '°', { dig: 1 });
     slider(b, P, 'sunAzim', 'Азимут', 0, 360, 1, '°', { dig: 0 });
     slider(b, P, 'turbidity', 'Мутность', 1, 12, 0.05, '');

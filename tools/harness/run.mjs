@@ -986,5 +986,51 @@ console.log('── X: night exposure ceiling (star dynamic range)');
         frameErrors[0] && String(frameErrors[0].message));
 }
 
+/* ── Y: the manual sun slider cannot reach the incoherent region
+   User report: dragging elevation to -29 deg produced a bright orange
+   "dust storm" with a visible sun disc below the horizon. Cause: SUN.night
+   saturates at -8.5, eye adaptation bottoms out at -15, but the Mie term is
+   driven by turbidity alone and keeps lighting the sky. Sky says dusk, the
+   meter says night, and the frame fills with orange haze. */
+console.log('── Y: solar elevation coherence clamp');
+{
+  const { updateSun, SUN, SUN_ELEV_MIN } = await import('../../src/sky.js');
+  const { ASTRO } = await import('../../src/config.js');
+  const e0 = P.sunElev, a0 = ASTRO.enabled;
+
+  ASTRO.enabled = false;
+  P.sunElev = -29; updateSun();
+  const clamped = P.sunElev;
+  check('a manual -29 deg is clamped into the coherent range',
+        clamped >= SUN_ELEV_MIN, 'sunElev = ' + clamped);
+  check('the clamp lands exactly on the coherence floor',
+        Math.abs(clamped - SUN_ELEV_MIN) < 1e-9, String(clamped));
+  /* the clamped sun must still be BELOW the horizon: -15 deg is night, not
+     a sunrise. Derive from the clamped value rather than SUN.dir, which a
+     later updateSun() in frames() may have rewritten from the ephemeris. */
+  check('the clamped elevation is genuinely below the horizon', clamped < 0,
+        clamped + ' deg');
+  check('night is fully engaged at the floor',
+        (() => { const t = Math.min(1, Math.max(0, (-clamped - 0.5)/8.0));
+                 return t*t*(3 - 2*t) > 0.99; })());
+
+  /* normal values must pass through untouched */
+  P.sunElev = 35; updateSun();
+  check('ordinary daytime elevations are untouched', Math.abs(P.sunElev - 35) < 1e-9);
+  P.sunElev = -5; updateSun();
+  check('civil twilight is still reachable', Math.abs(P.sunElev + 5) < 1e-9);
+
+  /* real ephemerides must NOT be clamped: -60 deg at midnight is correct */
+  ASTRO.enabled = true;
+  clearFrameErrors(); frames(3);
+  check('ephemeris frames clean with the clamp in place', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+
+  ASTRO.enabled = a0; P.sunElev = e0; updateSun();
+  clearFrameErrors(); frames(3);
+  check('restored sun frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);
