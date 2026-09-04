@@ -1032,5 +1032,40 @@ console.log('── Y: solar elevation coherence clamp');
         frameErrors[0] && String(frameErrors[0].message));
 }
 
+/* ── Z: swell bandwidth and cloud core darkening
+   Two user-reported look defects, both traced to a single constant each. */
+console.log('── Z: swell coherence + cloud core opacity');
+{
+  const specSrc = readFileSync(new URL('../../src/ocean/spectrum.js', import.meta.url), 'utf8');
+  const cloudSrc = readFileSync(new URL('../../src/shaders/clouds.js', import.meta.url), 'utf8');
+
+  /* Swell: relative bandwidth sets the coherence length 1/sigma_k, with
+     sigma_k = 2*wp*sigma_w/g. Too narrow and the train never breaks into
+     groups, giving parallel corduroy ridges that also repeat at the tile. */
+  const relBw = parseFloat((specSrc.match(/uSwWp\*([0-9.]+), 0\.008/) || [])[1]);
+  check('swell relative bandwidth is in the measured 0.10-0.15 band',
+        relBw >= 0.10 && relBw <= 0.15, 'sigma_w/wp = ' + relBw);
+  const g = 9.81, Tp = 11.5, wp = 2*Math.PI/Tp;
+  const cohLen = g/(2*wp*wp*relBw);
+  check('swell coherence length is well inside the 768 m tile',
+        cohLen < 300, cohLen.toFixed(0) + ' m vs 768 m tile');
+  check('swell still decorrelates over several wavelengths, not instantly',
+        cohLen > 60, cohLen.toFixed(0) + ' m');
+
+  /* Clouds: the isotropic multiple-scatter term must decay fast enough that
+     an optically thick core actually goes dark instead of keeping a bright
+     pedestal that reads as milky haze against the sun. */
+  const mRate = parseFloat((cloudSrc.match(/ph2\*0\.25\*exp\(-tau\*([0-9.]+)\)/) || [])[1]);
+  check('the isotropic multiple-scatter term decays fast enough',
+        mRate >= 0.30, 'exp(-' + mRate + '*tau)');
+  const floorAt = t => 0.0796*0.25*Math.exp(-t*mRate);
+  check('a thick core (tau=32) has no bright pedestal left',
+        floorAt(32) < 1e-5, floorAt(32).toExponential(2));
+  check('thin cloud edges keep their glow (tau=1 barely changed)',
+        floorAt(1) > 0.010, floorAt(1).toFixed(4));
+  check('the multiple-scatter term still outlives single scatter',
+        mRate < 0.40, 'must stay below the first-order 0.40 rate');
+}
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);

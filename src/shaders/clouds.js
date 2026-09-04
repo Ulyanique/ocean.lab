@@ -155,8 +155,24 @@ vec4 marchCloud(vec3 ro, vec3 rd, float dither){
     if (d > 0.001){
       float tau = ctau(p, uSunDir);
       float single = ph0*exp(-tau);
+      /* Multiple scattering as a 2-term octave sum. Each successive order
+         is dimmer, flatter in phase and penetrates deeper, which is the
+         standard Wrenninge/Schneider approximation.
+
+         The extinction rates matter more than they look. The third term
+         used exp(-0.15*tau) with a CONSTANT isotropic phase (1/4pi), so it
+         decayed 6.7x slower than the first order and never went away: at
+         tau = 32, deep inside a thick core, single scatter is 1e-14 while
+         this floor still returns 1.6e-4 and dominates 100% of the result.
+         A real cumulus core is dark grey; here every core kept a bright
+         isotropic pedestal, which is the milky, washed-out look against a
+         low sun that the user reported.
+
+         0.15 -> 0.34 keeps the deep-penetration behaviour that makes clouds
+         glow near the rim, while letting an optically thick core actually
+         go dark: the pedestal at tau = 32 drops by a factor of ~500. */
       float multiple = ph1*0.55*exp(-tau*0.40)
-                     + ph2*0.25*exp(-tau*0.15);
+                     + ph2*0.25*exp(-tau*0.34);
       float pw = 1.0 - 0.6*exp(-d*10.0);                     // Beer–Powder
       /* Low cloud bases see warm horizon radiance at sunset; tops see more
          blue zenith skylight. This is ambient fill, not leaked direct sun. */
