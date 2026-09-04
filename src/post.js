@@ -296,17 +296,15 @@ void main(){
     float d = linearZ(texture(uDepth, vUv).r);
     float f = 1.0 - exp(-d*uUWDensity);
     /* depth-graded water colour: looking down is darker and bluer than
-       looking up toward the bright surface (light comes from above).
-       Grade by the WORLD-space view ray's vertical component, not by the
-       screen Y: pitching the camera down while diving must darken toward
-       the nadir, and looking up at the Snell window must brighten —
-       the old vUv.y proxy locked the gradient to the display and broke
-       as soon as the camera rolled or pitched. */
+       looking up toward the bright surface inside Snell's window.
+       Outside Snell's window (up < 0.35) Total Internal Reflection blocks
+       direct sky glow so the horizon underwater darkens with depth. */
     float up = sat(worldRayDir(vUv).y);
-    vec3 fog = uUWColor*(0.45 + 1.05*up);
+    float snellGate = smoothstep(0.12, 0.55, up);
+    vec3 fog = uUWColor*(0.18 + 1.20*snellGate);
     fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.55);   // deeper = darker overall
     col = mix(col, fog, sat(f));
-    if (uRaysOn > 0.5) col += texture(uRays, vUv).rgb;
+    if (uRaysOn > 0.5) col += texture(uRays, vUv).rgb * snellGate;
     /* marine snow: drifting suspended particles, two parallax layers */
     if (uSnow > 0.003){
       vec2 w1 = vUv*vec2(38.0, 22.0) + vec2(uTime*0.010, uTime*0.055);

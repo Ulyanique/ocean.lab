@@ -260,8 +260,11 @@ vec3 skyAmbient(vec3 dir){ return skyAmbientC(dir, 1.0); }
    Height grading uses the view direction: horizontal (horizon) paths stay
    inside the haze, steeply down/up paths leave it. */
 vec3 aerialT(vec3 dir, float d){
-  float h = 1.0 - sat((dir.y - 0.001)/0.06);   // 1 at/below the horizon → 0 above ~60 m
-  return exp(-(uBetaR + uBetaM + vec3(uHaze*h))*max(d, 0.0));
+  /* Haze is concentrated in a thin layer near the horizon line.
+     Looking steeply down at nearby water (dir.y < -0.05) traverses minimal haze. */
+  float h = smoothstep(-0.18, 0.02, dir.y) * (1.0 - smoothstep(0.02, 0.25, dir.y));
+  float effDist = min(d, 8000.0);
+  return exp(-(uBetaR + uBetaM + vec3(uHaze*h))*effDist);
 }
 /* full sky = base + stars/planets/Milky Way/moon compositor */
 vec3 skyRadiance(vec3 dir){
