@@ -783,5 +783,61 @@ console.log('── T: water optics (measured Jerlov absorption)');
         frameErrors[0] && String(frameErrors[0].message));
 }
 
+/* ── U: coupled weather drives the live pipeline
+   weather-check.mjs validates the physics numerically; this asserts the
+   wiring — that turning coupling on actually changes the uniforms the
+   renderer reads, and that every sea state from calm to hurricane renders
+   without throwing. A model that is correct but not plugged in is worth
+   nothing, and that is exactly the failure mode a static check misses. */
+console.log('── U: coupled weather (wind → sea state)');
+{
+  const { WEATHER_OUT, WEATHER_STATE } = await import('../../src/app/uniformSync.js');
+  const w0 = P.windSpeed, f0 = P.fetch, r0 = P.rain, c0 = P.weatherCoupled;
+
+  P.weatherCoupled = false; frames(2);
+  check('coupling off leaves the raw sliders untouched',
+        Math.abs(WEATHER_OUT.foamAmount - P.foamAmount) < 1e-9 &&
+        Math.abs(WEATHER_OUT.sprayAmount - P.sprayAmount) < 1e-9);
+
+  P.weatherCoupled = true;
+  /* calm: almost no foam, no spindrift */
+  P.windSpeed = 3; P.rain = 0; clearFrameErrors(); frames(3);
+  const calmFoam = WEATHER_OUT.foamAmount, calmSpray = WEATHER_OUT.sprayAmount;
+  check('calm frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+
+  /* storm: heavy foam, full spindrift */
+  P.windSpeed = 26; clearFrameErrors(); frames(3);
+  const stormFoam = WEATHER_OUT.foamAmount, stormSpray = WEATHER_OUT.sprayAmount;
+  check('storm frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  check('wind drives foam coverage', stormFoam > calmFoam*20,
+        calmFoam.toFixed(4) + ' → ' + stormFoam.toFixed(3));
+  check('wind drives spindrift', stormSpray > calmSpray*3,
+        calmSpray.toFixed(3) + ' → ' + stormSpray.toFixed(3));
+  check('the ocean uniform actually receives the coupled foam',
+        Math.abs(oceanU.uFoamAmount.value - stormFoam) < 1e-6);
+
+  /* rain momentum reaches the ripple uniform */
+  P.windSpeed = 11; P.rain = 30; clearFrameErrors(); frames(3);
+  const wetRipple = oceanU.uRippleAmp.value;
+  P.rain = 2; frames(3);
+  const dryRipple = oceanU.uRippleAmp.value;
+  check('heavier rain raises ripple energy via the momentum flux',
+        wetRipple > dryRipple, dryRipple.toFixed(3) + ' → ' + wetRipple.toFixed(3));
+
+  /* the whole Beaufort range must render */
+  for (const u of [0, 5, 12, 20, 28, 40]){
+    P.windSpeed = u; clearFrameErrors(); frames(2);
+    check('Beaufort sweep U=' + u + ' m/s frames clean', frameErrors.length === 0,
+          frameErrors[0] && String(frameErrors[0].message));
+  }
+
+  P.windSpeed = w0; P.fetch = f0; P.rain = r0; P.weatherCoupled = c0;
+  clearFrameErrors(); frames(3);
+  check('restored weather frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);
