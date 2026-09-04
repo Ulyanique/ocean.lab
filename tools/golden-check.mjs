@@ -20,7 +20,7 @@ import { mkdtempSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareRgba } from './lib/image.mjs';
+import { compareRgba, readGoldenRgba } from './lib/image.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const goldenDir = join(here, 'golden');
@@ -30,8 +30,11 @@ const manifest = JSON.parse(readFileSync(join(goldenDir, 'manifest.json'), 'utf8
 const argv = process.argv.slice(2);
 function arg(k){ const i = argv.indexOf('--' + k); return i >= 0 && argv[i + 1] ? argv[i + 1] : null; }
 const base = arg('url') || 'http://127.0.0.1:4173/';
-const scenes = manifest.scenes.filter(id =>
-  existsSync(join(goldenDir, id + '.ldr.rgba')));
+/* A golden may be committed as PNG (preferred: ~10x smaller and reviewable
+   in the diff) or as a legacy raw .rgba dump. */
+const hasGolden = id => existsSync(join(goldenDir, id + '.ldr.png'))
+                     || existsSync(join(goldenDir, id + '.ldr.rgba'));
+const scenes = manifest.scenes.filter(hasGolden);
 if (arg('scene')) {
   const s = arg('scene');
   if (!scenes.includes(s)) {
@@ -43,7 +46,7 @@ if (arg('scene')) {
   const want = arg('scenes').split(',').map(s => s.trim());
   for (const s of want) {
     if (!manifest.scenes.includes(s)) { console.error(`unknown scene "${s}"`); process.exit(1); }
-    if (!existsSync(join(goldenDir, s + '.ldr.rgba'))) { console.error(`no golden promoted for "${s}"`); process.exit(1); }
+    if (!hasGolden(s)) { console.error(`no golden promoted for "${s}"`); process.exit(1); }
   }
   scenes.length = 0; scenes.push(...want);
 }
@@ -91,10 +94,13 @@ for (const s of scenes){
 const results = [];
 let failed = 0;
 for (const s of scenes){
-  const golden = readFileSync(join(goldenDir, s + '.ldr.rgba'));
+  const golden = readGoldenRgba(join(goldenDir, s)).data;
   const fresh = readFileSync(join(outDir, s + '.ldr.rgba'));
   const a = new Uint8Array(golden.buffer, golden.byteOffset, golden.byteLength);
   const b = new Uint8Array(fresh.buffer, fresh.byteOffset, fresh.byteLength);
+  if (a.length !== b.length)
+    throw new Error(`${s}: golden is ${a.length} bytes but the capture is ${b.length} — ` +
+      `re-promote the golden at ${width}x${height}`);
   const r = compareRgba(a, b, width, height);
   const ok = r.rmse <= thresholds.rmse && r.p95DeltaE <= thresholds.p95DeltaE2000 && r.ssim >= thresholds.ssim;
   if (!ok) failed++;
