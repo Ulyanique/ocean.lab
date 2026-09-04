@@ -33,9 +33,12 @@ function check(name, ok, detail){
 
 /* ── mirrors of the GLSL functions ──────────────────────────────────── */
 function hydroRAO(r, zeta){
-  /* base-excitation (seismic) transfer function — see shaders/hydro.js */
+  /* base-excitation (seismic) transfer function — see shaders/hydro.js.
+     Capped at 1.35: the uncapped 1-DoF peak is 3.3 at zeta=0.16, which no
+     moored buoy achieves (the model omits mooring restraint and the
+     radiation damping that grows near resonance). */
   const a = 1 - r*r, b = 2*zeta*r;
-  return Math.sqrt((1 + b*b)/Math.max(a*a + b*b, 1e-4));
+  return Math.min(Math.sqrt((1 + b*b)/Math.max(a*a + b*b, 1e-4)), 1.35);
 }
 
 /* Analytic monochromatic wave so the waterplane integral has a known
@@ -50,11 +53,12 @@ function floatBody({ halfL, halfB, draft, speed, Ca, zeta, lambda, amp, phase })
      The wave travels along the hull axis, so the beam axis samples one
      constant phase. */
   const NQ = 8;
-  let sumF = 0, wSum = 0;
+  let sumF = 0, wSum = 0, sumFSq = 0;
   for (let i = -NQ; i <= NQ; i++){
     const u = i/NQ;
     const w = (i === -NQ || i === NQ) ? 1 : (((i + NQ) % 2 === 1) ? 4 : 2);
-    sumF += w*waveAt(halfL*u, kw, amp, phase); wSum += w;
+    const e = waveAt(halfL*u, kw, amp, phase);
+    sumF += w*e; wSum += w; sumFSq += w*e*e;
   }
   const etaC = waveAt(0, kw, amp, phase);
   const etaF = waveAt( halfL, kw, amp, phase);
@@ -66,8 +70,14 @@ function floatBody({ halfL, halfB, draft, speed, Ca, zeta, lambda, amp, phase })
   const invC = 1/(Math.sign(etaC)*Math.max(Math.abs(etaC), 1e-3));
   const etaBar = etaC*(mF*invC)*(mS*invC);
 
-  /* invert sinc to recover the encountered wavenumber (mirrors the GLSL) */
-  const q = Math.min(1, Math.max(0, Math.abs(etaBar)/Math.max(Math.abs(etaC), 1e-3)));
+  /* Invert sinc to recover the encountered wavenumber (mirrors the GLSL).
+     Normalise by the RMS of the footprint samples, NOT by the centre
+     elevation: the centre passes through zero twice per period, which made
+     the recovered k jump and the body visibly snap. */
+  const rmsF = Math.sqrt(Math.max(sumFSq/wSum, 1e-12));
+  const rmsS = Math.abs(etaC);          // beam axis lies along the crest here
+  const ampMeas = Math.max(0.5*(rmsF + rmsS), 1e-3);
+  const q = Math.min(1, Math.max(0, Math.abs(etaBar)/ampMeas));
   let lo = 0, hi = Math.PI;
   for (let it = 0; it < 12; it++){
     const mid = 0.5*(lo + hi);
@@ -167,6 +177,39 @@ check('yacht heave natural period is a plausible 2-3 s', Tn > 2 && Tn < 3,
 const TnB = 2*Math.PI/Math.sqrt(G/(BUOY.draft*(1 + BUOY.Ca)));
 check('buoy heave natural period is shorter than the yacht’s', TnB < Tn,
       `${TnB.toFixed(2)} s < ${Tn.toFixed(2)} s`);
+
+console.log('── 7. the response is smooth through the centre zero crossing');
+/* The wavenumber recovery used to normalise by the CENTRE elevation, which
+   passes through zero twice per wave period. q then slammed to its clamp,
+   the recovered k jumped, the RAO jumped, and the body visibly snapped —
+   the trembling, hopping buoys in the GPU captures. Normalising by the RMS
+   of the footprint samples removes the singularity. Sweep a full period and
+   assert the heave has no discontinuity. */
+{
+  const body = { ...BUOY, lambda: 30 };
+  let worstJump = 0, prev = null;
+  const N = 720;
+  for (let i = 0; i <= N; i++){
+    const r = floatBody({ ...body, phase: i*2*Math.PI/N });
+    if (prev !== null) worstJump = Math.max(worstJump, Math.abs(r.heave - prev));
+    prev = r.heave;
+  }
+  /* A smooth sinusoid sampled 720x per period steps by at most ~2*pi*A/N. */
+  const smoothBound = 2*Math.PI*body.amp/N*3;
+  check('heave is continuous across the whole wave period',
+        worstJump < smoothBound,
+        `worst step ${worstJump.toExponential(2)} vs bound ${smoothBound.toExponential(2)}`);
+
+  /* The same for the yacht, where the footprint spans more of the wave. */
+  let yWorst = 0; prev = null;
+  for (let i = 0; i <= N; i++){
+    const r = floatBody({ ...YACHT, lambda: 60, phase: i*2*Math.PI/N });
+    if (prev !== null) yWorst = Math.max(yWorst, Math.abs(r.heave - prev));
+    prev = r.heave;
+  }
+  check('hull heave is continuous too', yWorst < 2*Math.PI*YACHT.amp/N*3,
+        `worst step ${yWorst.toExponential(2)}`);
+}
 
 console.log(`\n${pass + fail} checks, ${fail ? fail + ' FAILURE(S)' : 'all pass'}`);
 process.exitCode = fail ? 1 : 0;

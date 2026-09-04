@@ -13,6 +13,9 @@ export function refreshUI(){ REFRESH.forEach(f => f()); }
 
 /* live astro readout — bound inside buildUI, callable from the main loop */
 let refreshAstroUI_impl = () => {};
+/* Refreshers for controls whose value is written by the simulation rather
+   than by the user, so they can be re-synced without a full refreshUI(). */
+const SUN_SLIDER_REFRESH = [];
 export function refreshAstroUI(){ refreshAstroUI_impl(); }
 
 function group(title, build, closed){
@@ -38,7 +41,24 @@ function slider(par, obj, key, label, min, max, stp, unit, opts){
     if (opts.onchange) opts.onchange();
     if (anyChange) anyChange();
   });
-  REFRESH.push(() => { inp.value = obj[key]; fmt(); });
+  /* `opts.disabled` is a predicate: when it returns true the control is
+     greyed out and ignores input. Used for sliders whose value is COMPUTED
+     rather than authored — the solar elevation/azimuth under real
+     ephemerides, which updateSun() overwrites every frame. Leaving them
+     live made the panel lie: the user dragged elevation, the number moved,
+     and the ephemeris silently wrote it back the next frame. */
+  const applyDisabled = () => {
+    if (!opts.disabled) return;
+    const off = !!opts.disabled();
+    inp.disabled = off;
+    w.style.opacity = off ? '0.45' : '';
+    inp.title = off ? 'Задаётся эфемеридами — выключите «Реальные эфемериды», чтобы менять вручную' : '';
+  };
+  applyDisabled();
+  const sync = () => { inp.value = obj[key]; fmt(); applyDisabled(); };
+  applyDisabled();
+  REFRESH.push(sync);
+  if (opts.live) opts.live.push(sync);
   hd.appendChild(l); hd.appendChild(v); w.appendChild(hd); w.appendChild(inp); par.appendChild(w);
 }
 function check(par, obj, key, label, onchange){
@@ -280,8 +300,11 @@ export function buildUI(hooks){
        and the frame fills with orange haze that reads as a dust storm.
        A user report at -29° showed exactly that. Keep the slider inside
        the range where the two agree. */
-    slider(b, P, 'sunElev', 'Высота солнца', -15, 89, 0.1, '°', { dig: 1 });
-    slider(b, P, 'sunAzim', 'Азимут', 0, 360, 1, '°', { dig: 0 });
+    const astroDrives = () => ASTRO.enabled;
+    slider(b, P, 'sunElev', 'Высота солнца', -15, 89, 0.1, '°',
+           { dig: 1, disabled: astroDrives, live: SUN_SLIDER_REFRESH });
+    slider(b, P, 'sunAzim', 'Азимут', 0, 360, 1, '°',
+           { dig: 0, disabled: astroDrives, live: SUN_SLIDER_REFRESH });
     slider(b, P, 'turbidity', 'Мутность', 1, 12, 0.05, '');
     slider(b, P, 'rayleigh', 'Рэлей', 0, 4, 0.01, '');
     slider(b, P, 'mie', 'Ми', 0, 0.05, 0.0005, '', { dig: 4 });
@@ -342,6 +365,13 @@ export function buildUI(hooks){
       `луна ${astroNow.moonEl.toFixed(1)}°/${astroNow.moonAz.toFixed(0)}° · ` +
       `фаза ${(astroNow.moonPhase * 100).toFixed(0)}%`;
     if (ASTRO.speed > 0 && astroDateInp) astroDateInp.value = ASTRO.dateISO;
+    /* The sun sliders are COMPUTED under real ephemerides — updateSun()
+       overwrites P.sunElev/sunAzim every frame. Without this the panel
+       showed whatever the user last dragged (a stale -29 in one report)
+       while the scene was lit from the ephemeris direction entirely, so
+       the readout contradicted both the render and the line above it.
+       Push the live values back into the DOM as they change. */
+    if (ASTRO.enabled) SUN_SLIDER_REFRESH.forEach(f => f());
   };
 
   group('Сервис', b => {

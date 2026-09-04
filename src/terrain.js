@@ -288,7 +288,20 @@ float causticTerm(vec3 wp, float ior){
    n_blue≈1.340), so each channel focuses at a slightly different spot —
    real caustic cells carry a red/blue fringe on opposite edges */
 vec3 causticRGB(vec3 wp){
-  const float disp = 0.035;
+  /* Relative IOR spread across the visible band. The comment above quotes
+     the real figures (n_red 1.331, n_blue 1.340), which is a RELATIVE
+     spread of (1.340-1.331)/1.3355 = 0.0067 — so ±0.0034 about the mean.
+
+     This shipped as ±0.035: a factor of 10.4 too wide. The three channels
+     then focused at completely unrelated points instead of fringing the
+     same cell, turning the seabed into red/green/blue mush rather than
+     caustic cells with a faint chromatic edge (user-reported).
+
+     Kept slightly above the strict physical value because a single
+     refraction through one surface under-represents the real dispersion
+     accumulated over a deep water column, but now the same order of
+     magnitude rather than ten times it. */
+  const float disp = 0.006;
   float r = causticTerm(wp, 1.0 - disp);
   float g = causticTerm(wp, 1.0);
   float b = causticTerm(wp, 1.0 + disp);

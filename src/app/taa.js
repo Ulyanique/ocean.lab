@@ -106,3 +106,13 @@ export function taaResolve(){
   first = false;
   return histB.texture;               // the target just written
 }
+
+/* Render target backing the texture taaResolve() just returned.
+
+   Callers that need to composite INTO the resolved frame (the rain layer,
+   which must bypass the neighbourhood clamp) cannot assume mainRT: with TAA
+   on, the resolved image lives in the history buffer that was just written,
+   and mainRT still holds the unresolved jittered frame. */
+export function taaResolveTarget(){
+  return F.taa ? histB : T.mainRT;
+}

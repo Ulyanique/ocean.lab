@@ -272,8 +272,18 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
   SKY_U.uMoonPhase.value = P.moonPhase;
   SKY_U.uStarsCat.value = F.starsCat ? P.starsCatGain : 0;
   SKY_U.uStarsProc.value = F.starsProc ? P.starsProcGain : 0;
-  /* rainbow: needs sunlit rain — strength follows the rain knob */
-  SKY_U.uRainbow.value = Math.min(P.rain / 40, 1) * P.rainbowGain;
+  /* Rainbow: needs SUNLIT rain. The rain knob alone is not enough — a bow
+     is direct sunlight refracted by drops, so it cannot exist under a
+     closed deck. Previously only P.rain gated it, which produced a bow at
+     cloudCover 1.0 (user-reported): the sun was fully occluded yet the arc
+     was still drawn at full strength.
+
+     Fade it out over the same overcast window clouds.js uses to kill the
+     solar disc (cover 0.72 → 0.98), so the bow and the sun disappear
+     together instead of disagreeing. */
+  const rbOvercast = Math.max(0, Math.min(1, (P.cloudCover - 0.72)/0.26));
+  const rbClear = 1.0 - rbOvercast*rbOvercast*(3 - 2*rbOvercast);
+  SKY_U.uRainbow.value = Math.min(P.rain / 40, 1) * P.rainbowGain * rbClear;
   /* celestial orientation: stars wheel with sidereal time */
   const m = starMatrix(_sm);
   SKY_U.uStarRot.value.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);

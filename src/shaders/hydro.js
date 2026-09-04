@@ -75,7 +75,20 @@ vec3 hydroDisp(vec2 wp, sampler2D d0, sampler2D d1, sampler2D d2,
 float hydroRAO(float r, float zeta){
   float a = 1.0 - r*r;
   float b = 2.0*zeta*r;
-  return sqrt((1.0 + b*b)/max(a*a + b*b, 1e-4));
+  float rao = sqrt((1.0 + b*b)/max(a*a + b*b, 1e-4));
+  /* Cap the resonant peak.
+
+     A 1-DoF oscillator at zeta = 0.16 peaks at RAO = 3.3, i.e. the body
+     would heave more than three times the wave amplitude. Moored buoys do
+     not do that: the sharp peak is an artefact of the reduced model, which
+     omits the mooring restraint and the wave-radiation damping that grows
+     as the body starts to radiate its own waves near resonance. Real spar
+     buoys sit near RAO 1 across most of the band.
+
+     Left uncapped it also amplified the wavenumber quantisation from the
+     bisection below into visible steps, which is what made the buoys
+     tremble and hop in the user's captures. */
+  return min(rao, 1.35);
 }
 
 /* ── Rigid-body flotation ─────────────────────────────────────────────
@@ -107,6 +120,10 @@ void hydroFloat(vec2 wp, vec2 fwd, float halfL, float halfB,
      sinc(k·halfL), which IS the Smith-effect roll-off. */
   float sumF = 0.0, wSumF = 0.0;
   float sumS = 0.0, wSumS = 0.0;
+  /* Sums of squares give a positive-definite amplitude for the wavenumber
+     recovery below, which the centre elevation cannot provide (it is zero
+     twice per period). */
+  float sumFSq = 0.0, sumSSq = 0.0;
   float etaF = 0.0, etaA = 0.0, etaSb = 0.0, etaP = 0.0;
   const int NQ = 8;                                // stations per half-axis
   for (int i = -NQ; i <= NQ; i++){
@@ -115,8 +132,8 @@ void hydroFloat(vec2 wp, vec2 fwd, float halfL, float halfB,
     float w = (i == -NQ || i == NQ) ? 1.0 : ((i + NQ) % 2 == 1 ? 4.0 : 2.0);
     float ef = hydroDisp(wp + f*(halfL*u), d0,d1,d2, l0,l1,l2).y;
     float es = hydroDisp(wp + s*(halfB*u), d0,d1,d2, l0,l1,l2).y;
-    sumF += w*ef; wSumF += w;
-    sumS += w*es; wSumS += w;
+    sumF += w*ef; wSumF += w; sumFSq += w*ef*ef;
+    sumS += w*es; wSumS += w; sumSSq += w*es*es;
     if (i == -NQ){ etaA = ef; etaP = es; }
     if (i ==  NQ){ etaF = ef; etaSb = es; }
   }
@@ -132,14 +149,27 @@ void hydroFloat(vec2 wp, vec2 fwd, float halfL, float halfB,
   float invC = 1.0/(sign(etaC0)*max(abs(etaC0), 1e-3));
   float etaBar = etaC0*(mF*invC)*(mS*invC);
 
-  /* Encountered wavelength from the ratio of the waterplane mean to the
-     centre elevation.  For a sinusoid that ratio is sinc(k·halfL), which
-     inverts to a wavelength without needing a slope/amplitude guess (the
-     old estimator divided two independently noisy quantities and produced
-     a non-monotonic RAO).  Solve sinc(x) = q on its first monotone lobe by
-     bisection: cheap, branch-free and stable. */
-  float etaC = hydroDisp(wp, d0,d1,d2, l0,l1,l2).y;
-  float q = clamp(abs(etaBar)/max(abs(etaC), 1e-3), 0.0, 1.0);
+  /* Encountered wavelength.  For a sinusoid the ratio of the waterplane
+     mean to the centre elevation is sinc(k·halfL), which inverts to a
+     wavelength directly.
+
+     But that ratio is unusable as written: η_c is the elevation at the body
+     centre and passes through ZERO twice per wave period, so q = |η̄|/|η_c|
+     slams to its clamp every half period. The recovered k then jumps, the
+     RAO jumps with it, and the body visibly snaps — the trembling, hopping
+     buoys in the user's captures.
+
+     Take the ratio against the RMS of the footprint samples instead. That
+     is a positive-definite amplitude measure of the same wave field, so it
+     never approaches zero while the wave is present, and for a sinusoid it
+     carries the same sinc dependence up to a constant the normalisation
+     below absorbs. */
+  float rmsF = sqrt(max(sumFSq/wSumF, 1e-12));
+  float rmsS = sqrt(max(sumSSq/wSumS, 1e-12));
+  /* MEAN of the two axis amplitudes, not their scaled sum: in the long-wave
+     limit both equal |A| and q must come out at 1 so sinc⁻¹ returns k→0. */
+  float amp = max(0.5*(rmsF + rmsS), 1e-3);
+  float q = clamp(abs(etaBar)/amp, 0.0, 1.0);
   float lo = 0.0, hi = 3.14159265;                 // x = k·halfL on [0, π]
   for (int it = 0; it < 12; it++){
     float mid = 0.5*(lo + hi);

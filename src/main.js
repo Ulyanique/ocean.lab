@@ -38,7 +38,7 @@ import { initAudio, updateAudio } from './app/audio.js';
 import { blitPass, finalPass } from './post.js';
 import { buildUI, refreshUI, refreshAstroUI } from './ui.js';
 import { T, allocTargets as allocTargetsBase } from './app/targets.js';
-import { taaJitter, taaResolve, taaResize } from './app/taa.js';
+import { taaJitter, taaResolve, taaResize, taaResolveTarget } from './app/taa.js';
 
 /* target realloc + TAA history + cloud buffers always go together */
 function allocTargets(){ allocTargetsBase(); taaResize(); cloudsResize(); }
@@ -121,7 +121,18 @@ sceneA.add(skyMesh, terrainMesh, birdsMesh);
 buoyMeshes.forEach(b => sceneA.add(b));
 boatMeshes.forEach(b => sceneA.add(b));
 const sceneO = new THREE.Scene();          // water surface
-sceneO.add(oceanMesh, sprayMesh, rainMesh);
+sceneO.add(oceanMesh, sprayMesh);
+/* Rain lives in its own scene drawn AFTER the TAA resolve.
+
+   Streaks are ~1 px wide and travel many pixels per frame, so TAA's 3x3
+   neighbourhood clamp treats every one as an outlier against its sky
+   neighbours, rejects the history, and the 0.88 blend then keeps 88% of a
+   previous frame in which the streak was somewhere else. The net
+   contribution is ~12% at an inconsistent position, which averages to
+   nothing — which is why rain was invisible on screen (user-reported).
+   Compositing after the resolve keeps the streaks intact. */
+const sceneRain = new THREE.Scene();
+sceneRain.add(rainMesh);
 
 function syncSceneToggles(){
   terrainMesh.visible = F.island;
@@ -444,6 +455,16 @@ function loop(now){
   gpuPassBegin('post');
   /* ---- post chain ---- */
   const sceneTex = taaResolve();       // TAA history (or mainRT when off)
+  /* Composite rain over the resolved frame, into the same target the rest
+     of the post chain reads, so bloom and exposure still see it. */
+  if (rainMesh.visible){
+    /* NOT mainRT: with TAA on the resolved image is in the history buffer
+       just written, while mainRT still holds the unresolved jittered frame. */
+    renderer.setRenderTarget(taaResolveTarget());
+    renderer.autoClear = false;
+    renderer.render(sceneRain, camera);
+    renderer.autoClear = true;
+  }
   renderRays(under, sceneTex);
   skyMat.uniforms.uUnderSky.value = under;
   skyMat.uniforms.uUnderBody.value.copy(finalPass.u.uUWColor.value).multiplyScalar(0.55);

@@ -58,12 +58,22 @@ vec3 applyRainbow(vec3 res, vec3 dir){
   /* Alexander's dark band 42.4°–50.4°: less light scattered our way */
   float alex = smoothstep(42.6, 44.0, ang)*smoothstep(50.4, 48.8, ang);
   res *= 1.0 - alex*gate*0.16;
-  /* secondary: reversed colours, ~43% as bright, wider */
+  /* Secondary: reversed colours, ~43% as bright, wider. Its 0.16 against
+     the primary's 0.36 is the correct 44% radiance ratio (two internal
+     reflections), so the relative brightness is right.
+
+     What was wrong is the THRESHOLD. Both bows were drawn at full strength
+     for any rain > 0, so a light shower produced a textbook double bow —
+     which reads as unnatural because in reality the secondary needs a
+     heavy, clean shower to be visible at all. Gate it on rain intensity
+     (uRainbow already carries rain/40) so the second arc only emerges in
+     genuinely heavy rain instead of appearing alongside the first. */
+  float bow2Gate = smoothstep(0.55, 1.0, uRainbow);
   vec3 bow2 = vec3(0.0);
   bow2.b += exp(-pow((ang - 50.60)/0.65, 2.0));
   bow2.g += exp(-pow((ang - 51.60)/0.65, 2.0));
   bow2.r += exp(-pow((ang - 52.70)/0.65, 2.0));
-  res += bow2*lum*gate*0.16;
+  res += bow2*lum*gate*0.16*bow2Gate;
   return res;
 }
 float rayleighPhase(float c){ return (3.0/(16.0*PI))*(1.0 + c*c); }
