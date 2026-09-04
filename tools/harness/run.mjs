@@ -1067,5 +1067,41 @@ console.log('── Z: swell coherence + cloud core opacity');
         mRate < 0.40, 'must stay below the first-order 0.40 rate');
 }
 
+/* ── AA: no undeclared uniforms in the post passes
+   tools/glsl-check.mjs lints the shared chunk FAMILIES, not post.js, so a
+   missing `uniform` line there compiles in CI and only fails in a real
+   browser. That is not hypothetical: a marine-snow rewrite used uCamPos in
+   the final pass, where only the fog pass declares it, and npm test stayed
+   green while the underwater scene rendered black.
+
+   Check the COMPOSED source the material actually hands to WebGL (the
+   templates interpolate GL_HEAD and the final pass is built by a function,
+   so scraping post.js as text only sees fragments — my first attempt did
+   that and reported "all pass" with the bug still in). */
+console.log('── AA: post-pass uniform declarations');
+{
+  const post = await import('../../src/post.js');
+  const names = ['blitPass', 'brightPass', 'downPass', 'upPass',
+                 'raysPrePass', 'raysBlurPass', 'fogPass', 'finalPass'];
+  const live = names.filter(n => post[n] && post[n].mat && post[n].mat.fragmentShader);
+  check('every post pass exposes compiled fragment source',
+        live.length === names.length,
+        live.length + '/' + names.length);
+
+  const bad = [];
+  for (const n of live){
+    const code = post[n].mat.fragmentShader
+      .replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
+    const declared = new Set();
+    for (const m of code.matchAll(/\buniform\s+\w+\s+([^;]+);/g))
+      for (const part of m[1].split(','))
+        declared.add(part.trim().split(/[\s[]/)[0]);
+    for (const m of code.matchAll(/\bu[A-Z]\w*\b/g))
+      if (!declared.has(m[0])) bad.push(n + ': ' + m[0]);
+  }
+  check('no undeclared u* identifier in any post pass', bad.length === 0,
+        [...new Set(bad)].slice(0, 6).join(', '));
+}
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);

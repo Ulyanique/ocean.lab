@@ -218,6 +218,12 @@ export function syncUniforms(t){
   const aRef = 0.2126*ABSORB_DEFAULT[0] + 0.7152*ABSORB_DEFAULT[1] + 0.0722*ABSORB_DEFAULT[2];
   finalPass.u.uUWDensity.value = 0.030 * (aMean/aRef);
   finalPass.u.uUWAbsorb.value  = aMean;
+  /* Spectral absorption for the underwater scene extinction: the same
+     measured Jerlov vector the surface shading uses, so the view from below
+     and from above agree on the water's colour. */
+  finalPass.u.uUWAbsorbRGB.value.copy(aVec);
+  /* world camera position: anchors marine snow to the water, not the screen */
+  finalPass.u.uCamPosW.value.copy(cp);
   finalPass.u.uSnow.value      = P.marineSnow;
   /* Measured exposure (app/exposure.js) supersedes the elevation heuristic's
      LEVEL once a frame has been metered; the heuristic keeps its glare

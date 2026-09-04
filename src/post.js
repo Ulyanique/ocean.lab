@@ -252,7 +252,9 @@ uniform float uExposure, uBloomStr, uUnder, uUWDensity, uTime, uVignette, uGrain
 uniform float uFogOn;
 uniform float uNightVision;    // scotopic factor: Purkinje shift + rod desaturation
 uniform float uCamDepth;       // camera depth below the surface, m
+uniform vec3  uCamPosW;        // camera world position (marine-snow anchoring)
 uniform float uUWAbsorb;       // mean water absorption for depth grading
+uniform vec3  uUWAbsorbRGB;    // measured spectral absorption (ocean/jerlov.js)
 uniform float uSnow;           // marine-snow particle density
 uniform float uWet;            // wet-lens factor: droplets after surfacing
 uniform vec3 uUWColor;
@@ -305,6 +307,20 @@ void main(){
        long water path so the horizon under the surface closes instead of
        showing a white band (underwater probe: HDR 2.9–3.9 at the frame
        edges where depth = far). */
+    /* Spectral Beer-Lambert on the scene radiance BEFORE the haze mix.
+
+       The single scalar mix() below cannot colour the seabed: it blends the
+       whole RGB triple toward one fog colour by one factor, so sand stayed
+       sand-coloured a few metres down (user-reported). Real water removes
+       the channels at wildly different rates — with the measured Jerlov
+       coefficients, 4 m of water leaves 28% of the red but 91% of the blue,
+       so a sandy bottom MUST read teal at that range.
+
+       Apply the per-channel transmittance to whatever the scene rendered,
+       then let the mix add the in-scattered haze on top. That is the
+       physically correct order: extinction acts on the source, in-scatter
+       is added along the path. */
+    if (raw < 0.99999) col *= exp(-uUWAbsorbRGB*d);
     float f = raw >= 0.99999 ? 1.0 : 1.0 - exp(-d*uUWDensity);
     /* depth-graded water colour: looking down is darker and bluer than
        looking up toward the bright surface (light comes from above).
@@ -317,16 +333,45 @@ void main(){
     fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.55);   // deeper = darker overall
     col = mix(col, fog, sat(f));
     if (uRaysOn > 0.5) col += texture(uRays, vUv).rgb;
-    /* marine snow: drifting suspended particles, two parallax layers */
+    /* ── Marine snow: matter suspended IN THE WATER, not on the screen ──
+       This was hashed in vUv, i.e. screen space, so the flecks were glued
+       to the viewport: they did not move when the camera did, had no
+       parallax against the seabed and no depth. It read exactly as the user
+       described — paint splattered on the glass.
+
+       Now the particles live in world space. Two slabs are sampled along
+       the actual view ray at fixed world distances, hashed on the WORLD
+       position of the cell, so the field is anchored to the water: turning
+       the camera sweeps past it, moving through it gives real parallax
+       (the near slab slides faster than the far one), and each fleck sinks
+       slowly under gravity like real detritus.
+
+       Both slabs are clipped by the scene depth so snow never draws in
+       front of the seabed, and attenuated by the same water extinction as
+       everything else, so distant flecks fade into the haze instead of
+       staying uniformly bright. */
     if (uSnow > 0.003){
-      vec2 w1 = vUv*vec2(38.0, 22.0) + vec2(uTime*0.010, uTime*0.055);
-      vec2 w2 = vUv*vec2(90.0, 54.0) + vec2(-uTime*0.017, uTime*0.11);
-      float s1 = pow(fract(sin(dot(floor(w1), vec2(127.1, 311.7)))*43758.5453), 60.0);
-      float s2 = pow(fract(sin(dot(floor(w2), vec2(269.5, 183.3)))*28001.83), 60.0);
-      vec2 f1 = fract(w1) - 0.5, f2 = fract(w2) - 0.5;
-      float m1 = s1*exp(-dot(f1, f1)*9.0);
-      float m2 = s2*exp(-dot(f2, f2)*9.0)*0.6;
-      col += uUWColor*(m1 + m2)*uSnow*2.6;
+      float snowAcc = 0.0;
+      for (int si = 0; si < 2; si++){
+        /* two sample distances: near gives parallax, far gives density */
+        float dist = (si == 0) ? 3.5 : 9.0;
+        if (dist > d) continue;                    // occluded by the seabed
+        vec3 wp = uCamPosW + wray*dist;
+        /* detritus sinks: a slow constant descent, ~2 cm/s */
+        wp.y += uTime*0.02;
+        float cellS = (si == 0) ? 0.55 : 1.30;     // metres per cell
+        vec3 g = wp/cellS;
+        vec3 gi = floor(g), gf = fract(g) - 0.5;
+        float h = fract(sin(dot(gi, vec3(127.1, 311.7, 74.7)))*43758.5453);
+        float present = pow(h, 60.0);
+        /* round fleck, sized in WORLD units so it shrinks with distance
+           exactly as a real particle does under perspective */
+        float fleck = present*exp(-dot(gf, gf)*9.0);
+        /* extinction over the path the light travelled through the water */
+        fleck *= exp(-dist*uUWDensity);
+        snowAcc += (si == 0) ? fleck : fleck*0.6;
+      }
+      col += uUWColor*snowAcc*uSnow*2.6;
     }
   }
   /* crepuscular rays above water (underwater branch adds its own) */
@@ -390,7 +435,8 @@ export const finalPass = makePass(finalPassFS(B.tonemap), {
   uExposure:{ value: 1 }, uBloomStr:{ value: 0.4 },
   uUnder:{ value: 0 }, uUWDensity:{ value: 0.035 }, uTime:{ value: 0 }, uVignette:{ value: 0.34 },
   uGrain:{ value: 1 }, uRaysOn:{ value: 0 }, uFogOn:{ value: 0 }, uNightVision:{ value: 0 },
-  uCamDepth:{ value: 0 }, uUWAbsorb:{ value: 0.15 }, uSnow:{ value: 0.6 }, uWet:{ value: 0 },
+  uCamDepth:{ value: 0 }, uCamPosW:{ value: new THREE.Vector3() }, uUWAbsorb:{ value: 0.15 },
+  uUWAbsorbRGB:{ value: new THREE.Vector3(0.318, 0.063, 0.024) }, uSnow:{ value: 0.6 }, uWet:{ value: 0 },
   uUWColor:{ value: new THREE.Vector3(0.02, 0.14, 0.18) },
   uNear:{ value: camera.near }, uFar:{ value: camera.far }
 });
