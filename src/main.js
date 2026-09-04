@@ -17,7 +17,7 @@ import {
   renderer, camera, viewSize, updateCamera, setSplashHandler, hotkeys, ctl,
   step, bootDone
 } from './gfx.js';
-import { skyMesh, SUN } from './sky.js';
+import { skyMesh, skyMat, SUN } from './sky.js';
 import { updateAstro } from './astro.js';
 import { terrainMat, terrainMesh, rebuildTerrain } from './terrain.js';
 import { buoyMeshes } from './buoys.js';
@@ -42,12 +42,13 @@ import { taaJitter, taaResolve, taaResize } from './app/taa.js';
 
 /* target realloc + TAA history + cloud buffers always go together */
 function allocTargets(){ allocTargetsBase(); taaResize(); cloudsResize(); }
-import { syncUniforms, eyeAdaptation } from './app/uniformSync.js';
+import { syncUniforms, eyeAdaptation, WEATHER_OUT } from './app/uniformSync.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
 import { renderIBL } from './app/ibl.js';
 import { renderRays } from './app/rays.js';
 import { renderFog } from './app/fog.js';
 import { renderBloom } from './app/bloom.js';
+import { measureExposure } from './app/exposure.js';
 import { hudTick } from './app/hud.js';
 import { shaderWatch } from './app/shaderWatch.js';
 import { autoQualityTick } from './app/autoQuality.js';
@@ -206,17 +207,18 @@ buildUI({
 setOnSwitched(() => { scheduleSave(); refreshUI(); });
 if (hadSaved){ SIM.markDirty(); syncSceneToggles(); scheduleTerrainRebuild(); }
 allocTargets();
-/* Reallocating sceneRT + mainRT + depth + 5 bloom + 2 rays + fog targets on
-   EVERY resize event froze window dragging and fragmented the driver on
-   mobile keyboard/URL-bar toggles.  150 ms debounce: the canvas CSS-stretches
-   the old buffer for the interim — invisible next to the allocation storm. */
+/* Debounced: allocTargets() disposes and reallocates sceneRT + mainRT +
+   depth + 5 bloom mips + 2 ray buffers + fog. Dragging a window edge, or a
+   mobile keyboard/address bar animating, fires resize continuously — one
+   full realloc storm per event caused hitches and driver-side heap
+   fragmentation. Same 180 ms treatment the terrain rebuild already gets. */
 let resizeTimer = 0;
-function onResizeDebounced(){
+function scheduleAllocTargets(){
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(allocTargets, 150);
+  resizeTimer = setTimeout(allocTargets, 180);
 }
-addEventListener('resize', onResizeDebounced);
-if (window.visualViewport) visualViewport.addEventListener('resize', onResizeDebounced);
+addEventListener('resize', scheduleAllocTargets);
+if (window.visualViewport) visualViewport.addEventListener('resize', scheduleAllocTargets);
 /* WebGPU water backend: bootstrap LAZILY — only if the user actually picked
    'webgpu' (persisted). On the default 'fft' path we must NOT create a real
    WebGPU device + compute pipelines at boot: on some GPU drivers a WebGPU
@@ -312,6 +314,8 @@ function loop(now){
     boatU.uPos.value.set(boatState.x, boatState.z);
     boatU.uFwd.value.set(boatState.fx, boatState.fz);
     boatU.uCamPos.value.copy(camera.position);
+    /* forward speed drives the encounter frequency in the flotation model */
+    boatU.uSpeed.value = P.boatSpeed;
     /* outward heel on the circle: tan φ = a_c/g = U²/(R·g), softened */
     boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed /
                                    (boatState.radius * 9.81)) * 2.2;
@@ -336,7 +340,9 @@ function loop(now){
     sprayU.uTime.value = simTime;
     const wa = P.windDir * Math.PI / 180;
     sprayU.uWind.value.set(Math.cos(wa) * P.windSpeed, Math.sin(wa) * P.windSpeed);
-    sprayU.uAmount.value = P.sprayAmount;
+    /* WEATHER_OUT, not P.*: with «Связная погода» on, spindrift follows the
+       Beaufort onset ramp instead of the raw slider (see ocean/weather.js). */
+    sprayU.uAmount.value = WEATHER_OUT.sprayAmount;
     sprayU.uSunColor.value.copy(SUN.color);
     /* ambient dims with night so spray never glows in the dark */
     const na = 1 - SUN.night * 0.93;
@@ -376,6 +382,8 @@ function loop(now){
   under = camera.position.y < waterY - 0.06 ? 1 : 0;
   oceanU.uUnderwater.value = under;
   oceanU.uNight.value = SUN.night;   // night branch of the water shader (see oceanU note)
+  skyMat.uniforms.uUnderSky.value = under;
+  skyMat.uniforms.uUnderBody.value.copy(finalPass.u.uUWColor.value).multiplyScalar(0.55);
   finalPass.u.uUnder.value = under;
   finalPass.u.uCamDepth.value = under ? Math.max(0, waterY - camera.position.y) : 0;
   /* wet lens: droplets cling to the camera for ~3 s after surfacing */
@@ -433,7 +441,12 @@ function loop(now){
   /* ---- post chain ---- */
   const sceneTex = taaResolve();       // TAA history (or mainRT when off)
   renderRays(under, sceneTex);
-  renderFog(under, simTime);
+  const fogOn = renderFog(under, simTime);
+  /* log-average metering of what will be composited (scene ⊕ fog); async
+     readback, the gain lands one frame later through syncUniforms */
+  const adaptTex = measureExposure(sceneTex, T.RW, T.RH, dt, T.fogRT.texture, fogOn);
+  finalPass.u.uAdapt.value = adaptTex;
+  finalPass.u.uAEOn.value = adaptTex ? 1.0 : 0.0;
   const nBloom = renderBloom(sceneTex);
 
   finalPass.u.uScene.value = sceneTex;
@@ -444,6 +457,8 @@ function loop(now){
   finalPass.u.uFog.value   = T.fogRT.texture;
   finalPass.u.uTexel.value.set(1 / T.RW, 1 / T.RH);
   finalPass.u.uNear.value = camera.near; finalPass.u.uFar.value = camera.far;
+  finalPass.u.uProjInv.value.copy(camera.projectionMatrixInverse);
+  finalPass.u.uViewInv.value.copy(camera.matrixWorld);
   finalPass.to(null);
   gpuPassEnd();
 

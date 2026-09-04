@@ -140,6 +140,12 @@ export const C = {
 /* ── P : physical / visual parameters ────────────────────────────────── */
 export const P = {
   // spectrum (JONSWAP + TMA + Donelan-Banner spreading, gravity-capillary dispersion)
+  /* When true, the dependent weather quantities (spray, foam coverage,
+     visibility, rain ripple energy) are DERIVED from wind + fetch + rain by
+     ocean/weather.js instead of being set independently. Off by default so
+     existing presets and hand-authored looks behave exactly as before; the
+     UI exposes it as «Связная погода». See docs/WEATHER-2026-09-04.md. */
+  weatherCoupled: false,
   windSpeed: 11.0, windDir: 38.0, fetch: 210.0 /*km*/, depth: 420.0,
   swell: 0.72, spread: 0.62, shortWaves: 0.0075, amplitude: 1.0, choppiness: 1.30,
   h2Strength: 1.0, timeScale: 1.0,
@@ -165,6 +171,9 @@ export const P = {
   fog: 0.45, fogFalloff: 6.0, haze: 1.0,
   nightAmount: 1.0, moonPhase: 1.0, starsCatGain: 1.0, starsProcGain: 1.0,
   eyeAdapt: true, purkinje: 0.7,
+  // measured auto-exposure (app/exposure.js): log-average luminance metering
+  // on top of the solar-elevation heuristic; key = mid-grey target multiplier
+  autoExposure: true, autoExposureKey: 1.0,
   // water optics
   clarity: 1.0, absorbR: 0.34, absorbG: 0.085, absorbB: 0.048,
   scatter: '#0f5f6b', sssStrength: 1.5, refract: 0.55, dispersion: 0.6,

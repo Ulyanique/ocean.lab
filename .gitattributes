@@ -1,0 +1,5 @@
+# Reference-frame baselines are raw byte buffers (RGBA8 / float32) — never
+# line-ending normalise or diff them as text, or the golden gate breaks.
+*.rgba binary
+*.f32   binary
+*.br    binary

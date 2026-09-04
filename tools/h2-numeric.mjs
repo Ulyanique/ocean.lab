@@ -241,9 +241,26 @@ function monoCheck(){
   };
   const s0=skewness(render(0)), s1=skewness(render(1));
   console.log(`[self-check] monochromatic k0·a=${(k0*a).toFixed(4)}: skew h2=1 = ${s1.skew.toFixed(4)} (theory 1.0607·k0·a = ${(1.0607*k0*a).toFixed(4)})`);
+  return { measured:s1.skew, theory:1.0607*k0*a, linear:s0.skew };
 }
 
 if (ARG.mono){ monoCheck(); process.exit(0); }
+
+/* --check: CI gate.  (1) the monochromatic Stokes wave must reproduce the
+   textbook skewness within 5 %; (2) for the shipped broadband spectrum the
+   skewness must INCREASE with h2 (crests sharpen, troughs flatten).  A sign
+   flip here means the H2 wiring (k/2 lookup, perm sign, conj pairing) broke. */
+if (ARG.check){
+  const mc = monoCheck();
+  let ok = Math.abs(mc.measured - mc.theory) <= 0.05*mc.theory && Math.abs(mc.linear) < 0.01;
+  console.log(`  ${ok ? 'ok ' : '✗  '} monochromatic Stokes skewness within 5% of theory`);
+  const s0 = run(0).skew.skew, s1 = run(1).skew.skew;
+  const inc = s1 - s0 > 0;
+  console.log(`  ${inc ? 'ok ' : '✗  '} broadband skewness increases with h2 (${s0.toFixed(4)} → ${s1.toFixed(4)})`);
+  ok = ok && inc;
+  console.log(`h2-numeric --check: ${ok ? 'all pass' : 'FAILURE'}`);
+  process.exit(ok ? 0 : 1);
+}
 
 /* average over SEEDS independent realizations: a single 768 m tile has only
    ~(L/λ)² independent patches, so one realization's sample skewness is noise
@@ -259,7 +276,7 @@ for (let i = 0; i < SEEDS; i++){
     if (h2s === 0 && i === 0) lastField = r.field;
   }
 }
-console.log(`wind=${P.windSpeed} m/s fetch=${(P.fetch/1000).toFixed(0)} km swellHs=${P.swellHs} m  seeds=${SEEDS}  rms=${(acc[0][3]/SEEDS).toFixed(3)} m`);
+console.log(`wind=${P.windSpeed} m/s fetch=${(P.fetch/1000).toFixed(0)} km swellHs=${P.swellHs} m  seeds=${SEEDS}  rms=${(acc[0][3]/SEEDS).toFixed(4)} m`);
 for (const [j, lab] of ['h2=0','h2=1','h2=2'].entries())
   console.log(`  ${lab}: skew ${(acc[j][0]/SEEDS).toFixed(4)}  crest/trough ${(acc[j][1]/SEEDS).toFixed(4)}  slopeRatio ${(acc[j][2]/SEEDS).toFixed(4)}`);
 console.log(`  Δskew per unit h2: 0→1 = ${((acc[1][0]-acc[0][0])/SEEDS).toFixed(4)}, 1→2 = ${((acc[2][0]-acc[1][0])/SEEDS).toFixed(4)}`);

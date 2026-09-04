@@ -490,7 +490,8 @@ function status(){
           moon:SUN.moonColor.toArray().map(v=>+v.toFixed(4)), dirY:+SUN.dir.y.toFixed(3),
           elev:P.sunElev, nightAmt:P.nightAmount },
     water:{ uNight:+oceanU.uNight.value.toFixed(4), uGlitter:+oceanU.uGlitter.value.toFixed(3),
-            sunIsColor:oceanU.uSunColor.value === SUN.color },    error:captureError || (typeof window !== 'undefined' && window.__OCEAN_CONTEXT_LOST__) || '',
+            sunIsColor:oceanU.uSunColor.value === SUN.color },
+    error:captureError || (typeof window !== 'undefined' && window.__OCEAN_CONTEXT_LOST__) || '',
     scene:sceneId, label:scene.label, frame, captureFrame, seed,
     fixedDt:REPRO_FIXED_DT, simulationTime:scene.time,
     width:T.RW, height:T.RH,
@@ -596,9 +597,15 @@ function waveAsymmetry(){
   const nf = snapshotBuffers.get('normalFoam');
   if (!h || !nf) throw new Error('wave buffers are not ready');
   const { data } = h;
+  const nd0 = nf.data;
   const ys = [];
   for (let i = 0; i < data.length; i += 4){
     if (data[i + 3] < 0.5) continue;          // sky / far plane
+    /* the depth buffer also holds terrain and the seabed; only pixels the
+       water pass actually shaded (encoded-normal buffer ≠ clear sentinel)
+       belong to the elevation statistics — the underwater scene's mean
+       elevation of −10 m was the sand, not the surface */
+    if (nd0[i]*2 - 1 === -1 && nd0[i+1]*2 - 1 === -1 && nd0[i+2]*2 - 1 === -1) continue;
     ys.push(finite(data[i]));
   }
   const n = ys.length;
@@ -686,22 +693,29 @@ function skySpectral(){
       }
     }
   }
+  /* A bin with too few sky pixels (sun out of frame, water/terrain covering
+     it) yields `null`, not 0: a zero ratio used to pass through the checks
+     as a valid measurement in 8 of the 10 reference scenes. */
+  const MIN_PX = 40;
+  const avg = (ks) => { let s = 0, c = 0; for (const k of ks){ s += sum[k]; c += cnt[k]; } return c >= MIN_PX ? s/c : null; };
   const out = bins.map(([lo, hi], k) => ({ degLo:lo, degHi:hi, pixels:cnt[k],
-    rOverB: cnt[k] ? sum[k]/cnt[k] : 0 }));
-  const inner = (cnt[0] + cnt[1]) ? (sum[0] + sum[1])/(cnt[0] + cnt[1]) : 0;
-  const far = (cnt[4] + cnt[5]) ? (sum[4] + sum[5])/(cnt[4] + cnt[5]) : 0;
-  const core = cnt[0] ? sum[0]/cnt[0] : 0;                       // 0–3°
-  const rim = (cnt[2] + cnt[3]) ? (sum[2] + sum[3])/(cnt[2] + cnt[3]) : 0;  // 8–45°
+    rOverB: avg([k]) }));
+  const inner = avg([0, 1]);
+  const far = avg([4, 5]);
+  const core = avg([0]);                       // 0–3°
+  const rim = avg([2, 3]);                     // 8–45°
+  const ratio = (a, b) => (a !== null && b !== null && b > 1e-6) ? a/b : null;
   return {
     source:'sky R/B vs angular distance from the sun (pre-tonemap HDR)',
     bins:out,
     aureoleRB:inner,
     farSkyRB:far,
     /* classic sunset chromaticity: reddening toward the sun */
-    aureoleToFarSkyRB: far > 1e-6 ? inner/far : 0,
+    aureoleToFarSkyRB: ratio(inner, far),
     /* the spectral aureole structure (G6): red core vs blue rim */
     coreRB:core, rimRB:rim,
-    aureoleCoreRimRB: rim > 1e-6 ? core/rim : 0,
+    aureoleCoreRimRB: ratio(core, rim),
+    measurable: core !== null && rim !== null,
     spectralSky:P.spectralSky,
     sunElevDeg:P.sunElev
   };
@@ -719,7 +733,11 @@ function shorePersistence(){
   if (!nf) throw new Error('normalFoam buffer is not ready');
   const { width:w, height:h, data } = nf;
   /* island centre is the world origin in every island scene */
-  const cx = camera.position.x, cz = camera.position.z;
+  const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+  const ip = camera.projectionMatrix.clone().invert().elements;
+  const m = camera.matrixWorld.elements;
+  const hgt = snapshotBuffers.get('height');
+  const hd = hgt ? hgt.data : null;
   let inner = 0, innerN = 0, mid = 0, midN = 0, far = 0, farN = 0;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
     const i = (y*w + x)*4;
@@ -728,8 +746,6 @@ function shorePersistence(){
     /* reconstruct world xz from NDC (same unprojection as skySpectral) */
     const u = (x + 0.5)/w, v = (y + 0.5)/h;
     const ndcX = u*2 - 1, ndcY = v*2 - 1;
-    const ip = camera.projectionMatrix.clone().invert().elements;
-    const m = camera.matrixWorld.elements;
     const vx = ip[0]*ndcX + ip[4]*ndcY + ip[8] + ip[12];
     const vy = ip[1]*ndcX + ip[5]*ndcY + ip[9] + ip[13];
     const vz = ip[2]*ndcX + ip[6]*ndcY + ip[10] + ip[14];
@@ -739,10 +755,22 @@ function shorePersistence(){
     const wy = m[1]*dx + m[5]*dy + m[9]*dz;
     const wz = m[2]*dx + m[6]*dy + m[10]*dz;
     const il = 1/Math.max(1e-6, Math.hypot(wx, wy, wz));
-    /* horizontal distance from the island (water pixel: |dir| to waterline
-       approximated by the ground-plane intersection along the ray) */
-    const t = wy >= -1e-4 ? 1e6 : -wy*il;   // fallback if looking up
-    const hitDist = Math.hypot((wx*il)*t, (wz*il)*t);
+    /* world hit point along the ray: the true view distance from the height
+       buffer when available (channel G = view-space z of the shaded water),
+       else the y=0 plane intersection.  Distance is measured from the
+       island (world origin) — the old code measured it from the camera, so
+       the "shoreline" bin was simply "near the camera". */
+    const dx0 = wx*il, dy0 = wy*il, dz0 = wz*il;
+    let t;
+    if (hd && hd[i + 3] >= 0.5){
+      /* view-space z → ray length: divide by the ray's forward component */
+      const fwdx = -m[8], fwdy = -m[9], fwdz = -m[10];   // camera forward (world)
+      const cosF = Math.max(1e-4, dx0*fwdx + dy0*fwdy + dz0*fwdz);
+      t = hd[i + 1]/cosF;
+    } else {
+      t = dy0 >= -1e-4 ? 1e6 : -cy/dy0;
+    }
+    const hitDist = Math.hypot(cx + dx0*t, cz + dz0*t);
     const foam = data[i + 3];
     if (hitDist < 260){ inner += foam; innerN++; }
     else if (hitDist < 700){ mid += foam; midN++; }
@@ -756,7 +784,7 @@ function shorePersistence(){
     /* Guard BOTH bins: the numerator needs innerN too. Views with open
        water but no shoreline pixels (e.g. the underwater scene) divided
        0/0 and reported NaN, which propagates into the JSON metrics. */
-    shorelineToOpenWater: (innerN && farN && far) ? (inner/innerN)/(far/farN) : 0,
+    shorelineToOpenWater: (farN && far > 1e-6 && innerN) ? (inner/innerN)/(far/farN) : null,
     validPixels: innerN + midN + farN,
     shoreFoam:P.shoreFoam, shoreDecay:P.shoreDecay
   };
@@ -791,6 +819,44 @@ function shoreMemory(){
   };
 }
 
+/* Water-vs-sky luminance ratio (HDR, split by the height-buffer mask).
+   Physically the sea reflects only ~2-6% at most view angles over a dark,
+   absorbing body, so open water sits WELL BELOW the sky it reflects;
+   references land around 0.2-0.5. A ratio near or above 1 means something
+   is injecting energy into the surface (an unbounded SSS lobe, fog
+   in-scatter that ignores the sky radiance it should be capped by).
+
+   Mask convention — the one thing to get right here: heightPass writes
+   alpha = 1 for RENDERED GEOMETRY (water/terrain) and 0 for sky/far plane.
+   Reading it the other way round inverts the ratio and turns a healthy
+   0.34 into an alarming 3.7. */
+function waterSkyRatio(){
+  const hdr = snapshotBuffers.get('hdr');
+  const hgt = snapshotBuffers.get('height');
+  if (!hdr || !hgt) throw new Error('hdr/height buffers are not ready');
+  const hd = hdr.data, ht = hgt.data;
+  const water = [], sky = [];
+  for (let i = 0; i < hd.length; i += 4){
+    const Y = 0.2126*finite(hd[i]) + 0.7152*finite(hd[i+1]) + 0.0722*finite(hd[i+2]);
+    if (!Number.isFinite(Y)) continue;
+    (ht[i + 3] >= 0.5 ? water : sky).push(Y);
+  }
+  const pct = (a, q) => {
+    if (!a.length) return 0;
+    const s = a.slice().sort((x, y) => x - y);
+    return s[Math.min(s.length - 1, Math.max(0, Math.round(q*(s.length - 1))))];
+  };
+  const w50 = pct(water, 0.5), s50 = pct(sky, 0.5);
+  return {
+    source:'HDR luminance, split by the height-buffer mask (alpha=1 → geometry)',
+    waterMedian:w50, waterP99:pct(water, 0.99),
+    skyMedian:s50, skyP99:pct(sky, 0.99),
+    /* 0 when either side is absent (e.g. the night view holds no water) */
+    waterToSky:(water.length && sky.length && s50 > 1e-9) ? w50/s50 : 0,
+    waterPixels:water.length, skyPixels:sky.length
+  };
+}
+
 function installApi(){
   window.__OCEAN_REPRO__ = Object.freeze({
     status,
@@ -802,6 +868,7 @@ function installApi(){
     shorePersistence,
     shoreMemory,
     waveAsymmetry,
+    waterSkyRatio,
     pixel
   });
 }

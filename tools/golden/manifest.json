@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "width": 640,
-  "height": 360,
+  "width": 384,
+  "height": 216,
   "captureFrame": 48,
   "seed": 1337,
   "scenes": [
@@ -28,5 +28,6 @@
     "normalFoam": "RGBA32F: world-space normal encoded to 0..1, visible foam mask",
     "cloud": "RGBA32F: volume scatter RGB and view transmittance A",
     "fog": "RGBA32F: volumetric low-fog in-scatter RGB and transmittance A"
-  }
+  },
+  "note": "Golden frames are captured at 384x216. The gate runs under software WebGL (SwiftShader) in CI, where cost scales with pixel count and a 640x360 frame exceeded the 180 s per-scene budget. The regressions this gate catches are shading and physics changes, which are global to the frame and fully visible at this size."
 }

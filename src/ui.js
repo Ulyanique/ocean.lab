@@ -174,6 +174,11 @@ export function buildUI(hooks){
     slider(b, P, 'windSpeed', 'Ветер', 0.5, 32, 0.1, ' м/с', { dirty: true, dig: 1 });
     slider(b, P, 'windDir', 'Направление', 0, 360, 1, '°', { dirty: true, dig: 0 });
     slider(b, P, 'fetch', 'Разгон', 5, 900, 1, ' км', { dirty: true, dig: 0 });
+    /* Coupled weather: derive the dependent quantities (foam coverage,
+       spindrift, rain ripple energy) from wind + fetch + rain via the
+       published relations in ocean/weather.js, instead of letting them be
+       set independently. See docs/WEATHER-2026-09-04.md. */
+    check(b, P, 'weatherCoupled', 'Связная погода (физика)');
     slider(b, P, 'depth', 'Глубина', 3, 3000, 1, ' м', { dirty: true, dig: 0 });
     slider(b, P, 'swell', 'Свелл', 0, 1, 0.01, '', { dirty: true });
     slider(b, P, 'spread', 'Направленность', 0, 1, 0.01, '', { dirty: true });
@@ -275,6 +280,8 @@ export function buildUI(hooks){
     slider(b, P, 'moonPhase', 'Фаза луны', 0, 1, 0.01, '');
     slider(b, P, 'nightAmount', 'Глубина ночи', 0, 1, 0.01, '');
     check(b, P, 'eyeAdapt', 'Адаптация глаза');
+    check(b, P, 'autoExposure', 'Автоэкспозиция (замер кадра)');
+    slider(b, P, 'autoExposureKey', 'Ключ экспозиции', 0.4, 2.5, 0.05, '×');
     slider(b, P, 'purkinje', 'Эффект Пуркинье', 0, 1, 0.05, '');
   }, true);
 

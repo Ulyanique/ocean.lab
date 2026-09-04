@@ -13,6 +13,7 @@ import { camera } from '../gfx.js';
 import { SUN } from '../sky.js';
 import { fogPass, finalPass } from '../post.js';
 import { T } from './targets.js';
+import { taaFrameIndex } from './taa.js';
 import { defineComponent } from './backends.js';
 
 defineComponent('fog', {
@@ -23,17 +24,19 @@ defineComponent('fog', {
 
 const _amb = new THREE.Vector3();
 const _fogSun = new THREE.Vector3();
-let fogFrame = 0;
 
 export function renderFog(under, simTime){
   /* underwater has its own depth fog; the marine bank lives above water */
   const el = P.sunElev;
   const tw = Math.min(1, Math.max(0, 1.0 - Math.abs(el)/12.0));
   /* Surface scattering coefficient (m⁻¹): a clear-day hint that condenses
-     into a proper low bank through twilight.  A visibility of ~1 km
-     (σ ≈ 4e-3) keeps the near water clear while a few-hundred-metre look
-     along the bank saturates the horizon band. */
-  const sigma0 = P.fog * (0.020 + 0.055*tw*tw*(3.0 - 2.0*tw));
+     into a proper low bank through twilight.  At the default P.fog = 0.45
+     the day term gives σ ≈ 4e-3 (Koschmieder visibility ≈ 1 km at sea
+     level, ~10 km at the 16 m camera height with the 6 m falloff).  The
+     former 0.020 coefficient put σ at 9e-3 — a 430 m visibility "clear
+     day" whose horizon transmittance measured 0.26 in the daylight probe
+     and bleached the whole horizon band brighter than the sky behind it. */
+  const sigma0 = P.fog * (0.009 + 0.055*tw*tw*(3.0 - 2.0*tw));
   const mode = B.fog || 'raymarch';
   const want = !under && sigma0 > 2e-4 && mode !== 'off';
   finalPass.u.uFogOn.value = want ? 1.0 : 0.0;
@@ -42,6 +45,7 @@ export function renderFog(under, simTime){
   fogPass.u.uMode.value = (mode === 'analytical') ? 1.0 : 0.0;
   fogPass.u.uDepth.value = T.mainRT.depthTexture;
   fogPass.u.uTexel.value.set(1/T.fogRT.width, 1/T.fogRT.height);
+  finalPass.u.uFogTexel.value.set(1/T.fogRT.width, 1/T.fogRT.height);
   fogPass.u.uCamPos.value.copy(camera.position);
   fogPass.u.uProjInv.value.copy(camera.projectionMatrixInverse);
   fogPass.u.uViewInv.value.copy(camera.matrixWorld);
@@ -74,9 +78,8 @@ export function renderFog(under, simTime){
   fogPass.u.uG.value = 0.4;
   fogPass.u.uSunShadow.value = 10.0;
   fogPass.u.uTime.value = simTime;
-  /* frame-varying march jitter (post.js): static offsets survive every
-     temporal filter and read as scene detail */
-  fogPass.u.uFrame.value = fogFrame++ & 63;
+  /* decorrelate the march jitter across the TAA cycle (see post.js uJitter) */
+  fogPass.u.uJitter.value = taaFrameIndex()*0.1731;
   /* In-scatter energy ceiling: the bank must never outshine the sky it sits
      in.  Estimated horizon-sky luminance from the SAME uniforms the pass
      uses (ambient fill + direct/twilight sun), soft-kneed in-shader. */

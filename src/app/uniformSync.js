@@ -7,8 +7,25 @@ import { terrainMat } from '../terrain.js';
 import { buoyMeshes } from '../buoys.js';
 import { rippleTexture, ripCenter, ripplesActive } from '../ocean/ripples.js';
 import { oceanU, oceanMat } from '../ocean/surface.js';
+import { jerlovAt } from '../ocean/jerlov.js';
+import { deriveWeather } from '../ocean/weather.js';
 import { raysPrePass, finalPass } from '../post.js';
 import { T } from './targets.js';
+
+/* Shipped absorption defaults (config.js). Used only to detect whether the
+   user has hand-authored a water colour, in which case jerlovAt() supplies
+   the spectral SHAPE of the clarity change and their hue is preserved. */
+const ABSORB_DEFAULT = [0.34, 0.085, 0.048];
+
+/* Last derived weather state, or null when coupling is off. Exposed for the
+   HUD and for tools/harness assertions; never written from outside. */
+export let WEATHER_STATE = null;
+
+/* Effective values after coupling. Consumers outside this module (the spray
+   pool in main.js, the ripple sim) read these instead of P.* so there is a
+   single place where "coupled or not" is decided. When coupling is off they
+   are exactly the raw P.* values. */
+export const WEATHER_OUT = { foamAmount: 0.90, sprayAmount: 1.0, rippleAmp: 1.0 };
 
 const _c = new THREE.Color();
 const _viewDir = new THREE.Vector3();
@@ -79,13 +96,70 @@ export function syncUniforms(t){
   oceanU.uTime.value = t;
   if (F.buoys) buoyMeshes.forEach(m => m.material.uniforms.uCamPos.value.copy(cp));
 
-  const inv = 1.0 / Math.max(0.15, P.clarity);
-  oceanU.uAbsorb.value.set(P.absorbR * inv, P.absorbG * inv, P.absorbB * inv);
+  /* Water colour from measured optics (ocean/jerlov.js) rather than a flat
+     multiplier.  The old model was `uAbsorb = absorbRGB / clarity`, which
+     scales every channel equally — but turbidity is CDOM and chlorophyll,
+     and those absorb almost only in the blue.  Measured across the Jerlov
+     scale, clear ocean → coastal multiplies red by 1.03x, green by 1.23x
+     and blue by 5.83x, so a uniform factor can never turn murky water
+     green-brown; it just dims the same blue.  jerlovAt() reproduces those
+     three multipliers exactly.
+
+     P.absorbR/G/B remain a manual override: when the user (or a preset)
+     moves them off the shipped defaults we honour their vector and only
+     apply the physical SHAPE of the clarity change, so hand-authored
+     looks are not silently overridden. */
+  const jer = jerlovAt(P.clarity);
+  const manual = Math.abs(P.absorbR - ABSORB_DEFAULT[0]) > 1e-6
+              || Math.abs(P.absorbG - ABSORB_DEFAULT[1]) > 1e-6
+              || Math.abs(P.absorbB - ABSORB_DEFAULT[2]) > 1e-6;
+  if (manual){
+    /* preserve the authored hue, apply the measured spectral tilt */
+    const ref = jerlovAt(1.0).absorb;
+    oceanU.uAbsorb.value.set(P.absorbR * jer.absorb[0]/ref[0],
+                             P.absorbG * jer.absorb[1]/ref[1],
+                             P.absorbB * jer.absorb[2]/ref[2]);
+  } else {
+    oceanU.uAbsorb.value.set(jer.absorb[0], jer.absorb[1], jer.absorb[2]);
+  }
   _c.set(P.scatter);   oceanU.uScatter.value.set(_c.r, _c.g, _c.b);
   /* SSS is now spectral (sun spectrum × exp(−uAbsorb·d)); the flat
      uSSSColor is gone, only the strength and feature toggle remain. */
   oceanU.uSSSStrength.value = F.sss ? P.sssStrength : 0.0;
-  oceanU.uFoamAmount.value  = F.foam ? P.foamAmount : 0.0;
+
+  /* ── Coupled weather (ocean/weather.js) ─────────────────────────────
+     Off by default. When on, the quantities that are physically CAUSED by
+     wind, fetch and rain stop being independent sliders and are derived
+     instead, so the scene can only ever be a sea state that exists: a
+     24 m/s storm cannot have glassy water and no whitecaps.
+
+     Only the *dependent* values are overridden — wind, fetch, rain and
+     clarity remain the user's causes to set. The multipliers below convert
+     a physical quantity into this renderer's existing 0..N art scale, and
+     each is anchored to the shipped default so `weatherCoupled` at the
+     default weather reproduces the shipped look rather than jumping. */
+  let foamAmount = P.foamAmount, sprayAmount = P.sprayAmount;
+  let rippleAmp = P.rippleAmp;
+  if (P.weatherCoupled){
+    const w = deriveWeather({ u10: P.windSpeed, fetchKm: P.fetch,
+                              rain: P.rain, cloud: P.cloudCover });
+    /* Whitecap coverage → foam shading amount. W is a true area fraction
+       (0.014 at the 11 m/s reference), the uniform is an art scale whose
+       shipped default is 0.90 at that same wind — hence the ratio. */
+    foamAmount = P.foamAmount * (w.whitecapFraction/0.0097);
+    /* Spindrift: Beaufort's own onset (force 7) and full-white (force 11)
+       anchors, already computed as a 0..1 ramp. */
+    sprayAmount = P.sprayAmount * (0.25 + 1.75*w.spray);
+    /* Rain ripple energy follows the momentum flux R·v_terminal, not the
+       rain rate: heavier rain means bigger AND faster drops. */
+    if (P.rain > 0) rippleAmp = P.rippleAmp * (0.4 + 0.6*w.rainMomentum);
+    WEATHER_STATE = w;
+  } else WEATHER_STATE = null;
+
+  WEATHER_OUT.foamAmount = foamAmount;
+  WEATHER_OUT.sprayAmount = sprayAmount;
+  WEATHER_OUT.rippleAmp = rippleAmp;
+  oceanU.uFoamAmount.value  = F.foam ? foamAmount : 0.0;
   oceanU.uShoreWidth.value  = P.shoreWidth;
   /* persistent shore foam trail (G13): strength follows P.shoreFoam and is
      gated by the foam toggle like the rest of the whitecap shading */
@@ -117,7 +191,7 @@ export function syncUniforms(t){
       oceanU.uMicro.value[i].set(d[0], d[1], k, s);
     }
   }
-  oceanU.uRippleAmp.value   = P.rippleAmp;
+  oceanU.uRippleAmp.value   = rippleAmp;   // coupled: rain momentum flux
   /* ripple sampling also sleeps when the field has decayed to zero */
   oceanU.uUseRip.value      = F.ripples && ripplesActive() ? 1.0 : 0.0;
   oceanU.uRip.value         = rippleTexture();
@@ -126,10 +200,31 @@ export function syncUniforms(t){
 
   _c.set(P.scatter);
   finalPass.u.uUWColor.value.set(_c.r * 0.30, _c.g * 0.30, _c.b * 0.30);
-  finalPass.u.uUWDensity.value = 0.030 * inv;
-  finalPass.u.uUWAbsorb.value  = (P.absorbR + P.absorbG + P.absorbB) / 3 * inv;
+  /* Underwater fog follows the SAME measured absorption as the surface
+     shading (ocean/jerlov.js) instead of the old flat 1/clarity factor, so
+     the view from below and the view from above agree on how murky the
+     water is. uUWAbsorb is a single scalar, so take the luminance-weighted
+     mean of the spectral vector rather than a flat average — the eye's
+     response to the green channel is what sets perceived visibility. */
+  const aVec = oceanU.uAbsorb.value;
+  const aMean = 0.2126*aVec.x + 0.7152*aVec.y + 0.0722*aVec.z;
+  const aRef = 0.2126*ABSORB_DEFAULT[0] + 0.7152*ABSORB_DEFAULT[1] + 0.0722*ABSORB_DEFAULT[2];
+  finalPass.u.uUWDensity.value = 0.030 * (aMean/aRef);
+  finalPass.u.uUWAbsorb.value  = aMean;
   finalPass.u.uSnow.value      = P.marineSnow;
-  finalPass.u.uExposure.value  = P.exposure * adaptGain;
+  /* Measured exposure replaces the elevation heuristic's level once a frame
+     has been metered; the heuristic keeps only its glare response (looking
+     into the sun) since the metering window clips the disc.  P.exposure
+     stays a per-scene creative offset relative to its 0.82 default. */
+  const heur = P.exposure * adaptGain;
+  finalPass.u.uExposure.value = heur;
+  /* metered level (app/exposure.js) is applied in the final pass as
+     clamp(key/2^EV, heur/3, heur·2)·(1 − 0.45·glare): the heuristic still
+     provides the night floor (a starless sky must not be metered up to
+     daylight) and the daytime ceiling; P.exposure stays a per-scene
+     creative offset relative to its 0.82 default */
+  finalPass.u.uAEKey.value = 0.18*P.autoExposureKey*(P.exposure/0.82);
+  finalPass.u.uAEBounds.value.set(heur/3.0, heur*2.0, 1.0 - 0.45*glare);
   /* scotopic factor: rods dominate in deep night, cones return in
      moonlight — scale Purkinje by night depth and moon absence */
   const moonLift = 0.35 * Math.max(0, Math.min(1, SUN.moonDir.y * 3)) * P.moonPhase;

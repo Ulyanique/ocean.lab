@@ -127,7 +127,7 @@ try{
     await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:90_000});
     await page.waitForFunction(()=>{
       const s=window.__OCEAN_REPRO__?.status();return !!(s&&(s.ready||s.error));
-    },null,{timeout:Number(process.env.PROBE_TIMEOUT||180_000)});
+    },null,{timeout:+(args.timeout||process.env.PXPROBE_TIMEOUT||180)*1000});
     let status=await page.evaluate(()=>window.__OCEAN_REPRO__.status());
     if(status.error)throw new Error(status.error);
     for(let i=0;i<20&&status.gpu?.pending;i++){
@@ -140,7 +140,8 @@ try{
       skySpectral:await page.evaluate(()=>window.__OCEAN_REPRO__.skySpectral()),
       shorePersistence:await page.evaluate(()=>window.__OCEAN_REPRO__.shorePersistence()),
       shoreMemory:await page.evaluate(()=>window.__OCEAN_REPRO__.shoreMemory()),
-      waveAsymmetry:await page.evaluate(()=>window.__OCEAN_REPRO__.waveAsymmetry())
+      waveAsymmetry:await page.evaluate(()=>window.__OCEAN_REPRO__.waveAsymmetry()),
+      waterSkyRatio:await page.evaluate(()=>window.__OCEAN_REPRO__.waterSkyRatio())
     };
     for(const kind of ['ldr','hdr','depth','height','normalFoam','cloud','fog']){
       metrics.buffers[kind]=await page.evaluate(k=>window.__OCEAN_REPRO__.metrics(k),kind);
@@ -162,9 +163,12 @@ try{
     const wa=metrics.waveAsymmetry;
     console.log(`   wave nonlinearity: skewness ${wa.skewness.toFixed(3)}, crest/trough slope ratio ${wa.crestTroughSlopeRatio.toFixed(3)} (${wa.validPixels} px)`);
     const sp=metrics.skySpectral;
-    console.log(`   sky spectral: core R/B ${sp.coreRB.toFixed(3)} vs rim ${sp.rimRB.toFixed(3)} (core/rim ${sp.aureoleCoreRimRB.toFixed(3)}, aureole/far ${sp.aureoleToFarSkyRB.toFixed(3)}, spectral=${sp.spectralSky})`);
+    const f3=v=>v===null||v===undefined?'n/a':v.toFixed(3);
+    console.log(`   sky spectral: core R/B ${f3(sp.coreRB)} vs rim ${f3(sp.rimRB)} (core/rim ${f3(sp.aureoleCoreRimRB)}, aureole/far ${f3(sp.aureoleToFarSkyRB)}, spectral=${sp.spectralSky}${sp.measurable===false?', sun not measurable in frame':''})`);
     const sh=metrics.shorePersistence;
-    console.log(`   shore: foam ${sh.shorelineMeanFoam.toFixed(3)} / mid ${sh.midWaterMeanFoam.toFixed(3)} / open ${sh.openWaterMeanFoam.toFixed(3)} (shore/open ${sh.shorelineToOpenWater.toFixed(3)}, ${sh.validPixels} px)`);
+    console.log(`   shore: foam ${sh.shorelineMeanFoam.toFixed(3)} / mid ${sh.midWaterMeanFoam.toFixed(3)} / open ${sh.openWaterMeanFoam.toFixed(3)} (shore/open ${f3(sh.shorelineToOpenWater)}, ${sh.validPixels} px)`);
+    const wsr=metrics.waterSkyRatio;
+    if(wsr) console.log(`   water/sky luminance ${f3(wsr.waterToSky)} (water p50 ${f3(wsr.waterMedian)}, sky p50 ${f3(wsr.skyMedian)}, ${wsr.waterPixels} water px)`);
     const sm=metrics.shoreMemory;
     console.log(`   swash memory: foam cover ${(sm.foamCoverage*100).toFixed(2)}% (max ${sm.maxFoam.toFixed(3)}), wet cover ${(sm.wetCoverage*100).toFixed(2)}% (max ${sm.maxWet.toFixed(3)})`);
     if(errors.length){failed=true;console.error('   browser errors:',errors.slice(0,5));}
