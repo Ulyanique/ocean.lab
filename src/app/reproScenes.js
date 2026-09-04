@@ -74,11 +74,11 @@ export const REPRO_SCENES = Object.freeze({
   night: {
     label: 'Physical-size Moon, stars and lunar glitter path',
     time: 36,
-    camera: { pos: [300, 13, 520], look: 'moon', fov: 55 },
+    camera: { pos: [300, 13, 520], look: 'moon-horizon', fov: 55 },
     P: { windSpeed: 7.5, fetch: 180, swell: 0.8, choppiness: 1.1,
          sunElev: -12, sunAzim: 128, turbidity: 2, rayleigh: 2.2,
          cloudCover: 0.12, moonPhase: 1, nightAmount: 1, clarity: 1.2,
-         exposure: 0.95, bloom: 0.16, glitter: 1.4, rain: 0 },
+         exposure: 0.95, bloom: 0.16, glitter: 1.4, rain: 0, fog: 0 },
     F: { island: false, boat: false, buoys: false, birds: false, starsCat: true }
   },
   shore: {

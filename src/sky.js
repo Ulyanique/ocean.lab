@@ -128,17 +128,31 @@ export function updateSun(){
     const mEl = astroNow.moonEl * Math.PI / 180, mAz = astroNow.moonAz * Math.PI / 180;
     SUN.moonDir.set(Math.cos(mEl) * Math.cos(mAz), Math.sin(mEl), Math.cos(mEl) * Math.sin(mAz)).normalize();
   } else {
-    /* stylised: moon opposite the sun, rises as the sun sets */
-    const mEl = Math.max(0.12, Math.min(1.1, (-el) * 0.9 + 0.35));
+    /* stylised: moon rises opposite the sun, then sinks toward the horizon
+       as the night deepens.  The old mapping ((-el)*0.9 + 0.35) kept the
+       full moon at 20-33° all night — physically fine, but a high moon's
+       glitter path is geometrically squeezed under the viewer (it ends at
+       ~h/tan(elev) ≈ 1.3 camera heights for 31°) and the classic lunar
+       path along the water never forms.  This arc gives ~27° at dusk and
+       ~11° at full night, where the rough GGX wings (α_eff ≈ 0.09) stretch
+       the path across the lower third of the frame. */
+    const mEl = Math.max(0.09, Math.min(1.1, 0.42 + el * 1.1));
     const mAz = az + Math.PI;
     SUN.moonDir.set(Math.cos(mEl) * Math.cos(mAz), Math.sin(mEl), Math.cos(mEl) * Math.sin(mAz)).normalize();
   }
 
   /* moonlight: cool dim directional light, scaled by phase and night;
      zero when the moon itself is below the horizon */
+  /* zero when the moon itself is below the horizon.  0.045 produced a
+     physically "correct" but invisible sea: the specular WINGS of the
+     GGX lobe (D peak is a constant 1/π in this shader's form, so the
+     path energy lives in the wings) sat ~30× below the water's ambient
+     floor and the night frame had no glitter path at all.  0.42 puts the
+     wing radiance just above that floor — the display cannot show the real
+     400000× sun/moon ratio anyway. */
   const phase = ASTRO.enabled ? astroNow.moonPhase : P.moonPhase;
   const moonUp = Math.max(0, Math.min(1, (SUN.moonDir.y + 0.02) * 12));
-  const moonI = 0.045 * phase * SUN.night * P.sunPower * moonUp;
+  const moonI = 0.42 * phase * SUN.night * P.sunPower * moonUp;
   SUN.moonColor.set(0.62 * moonI, 0.74 * moonI, 1.0 * moonI);
 
   /* while night rules, the shading light becomes the moon.

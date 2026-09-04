@@ -158,8 +158,12 @@ function lookTarget(spec){
   if (Array.isArray(spec)) return new THREE.Vector3(...spec);
   updateSun();
   const d = spec === 'moon' ? SUN.moonDir : SUN.trueDir;
-  if (spec === 'sun-horizon'){
-    const h = new THREE.Vector3(d.x, Math.max(d.y, 0.025), d.z).normalize();
+  if (spec === 'sun-horizon' || spec === 'moon-horizon'){
+    /* Keep the horizon (and the glitter path on the water) inside the
+       frame: aiming straight at the disc points the camera above the
+       water, leaving the ocean out of the frustum entirely — which made
+       every earlier "night water" metric measure the sky (validPixels 0). */
+    const h = new THREE.Vector3(d.x, Math.max(d.y, 0.035), d.z).normalize();
     return camera.position.clone().addScaledVector(h, 2000);
   }
   return camera.position.clone().addScaledVector(d, 2000);
