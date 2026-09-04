@@ -91,6 +91,22 @@ export const REPRO_SCENES = Object.freeze({
     F: { island: true, boat: false, buoys: false, birds: false,
          caustics: true }
   },
+  'wet-shore': {
+    label: 'Rain on the island: soaked sand, puddles, ring ripples',
+    /* The same shore view under a convective shower: the Lagarde wet-surface
+       model (terrain.js), the rain ring ripples and splash speckle
+       (ocean/surface.js) and the coupled storm state (app/storm.js) all get
+       a deterministic reference view.  Rain 14 mm/h: well above the wetness
+       saturation (12), below lightning territory (6..55 ramp). */
+    time: 20,
+    camera: { pos: [360, 8, 245], look: [70, 2, 25], fov: 54 },
+    P: { windSpeed: 11, fetch: 170, sunElev: 22, sunAzim: 148,
+         cloudCover: 0.72, clarity: 1.5, surf: 1.35,
+         turbidity: 4.5, fog: 0.7,
+         exposure: 0.86, bloom: 0.14, rain: 14 },
+    F: { island: true, boat: false, buoys: false, birds: false,
+         caustics: true }
+  },
   underwater: {
     label: 'Snell window, extinction, caustics and marine snow',
     time: 22,

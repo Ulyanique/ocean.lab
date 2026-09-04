@@ -106,6 +106,7 @@ const _cloudLightColor = new THREE.Vector3();
 const volPass = makePass(VOL_FS, {
   uInvProj:{ value: new THREE.Matrix4() }, uInvView:{ value: new THREE.Matrix4() },
   uCamPos:{ value: new THREE.Vector3() }, uSunDir:{ value: new THREE.Vector3(0, 1, 0) },
+  uFlash:{ value: 0.0 },
   uSunColor:{ value: new THREE.Vector3(1, 1, 1) }, uFogColor:{ value: new THREE.Vector3(0.4, 0.5, 0.6) },
   uHazeColor:{ value: new THREE.Vector3(0.6, 0.74, 0.9) }, uDrift:{ value: new THREE.Vector3() },
   uFrame:{ value: 0 }, uBase:{ value: S.base }, uHeight:{ value: S.height },
@@ -252,6 +253,9 @@ export function renderClouds(t){
   ru.uTexel.value.set(1/rtA.width, 1/rtA.height);
   ru.uMidY.value = S.base + S.height*0.5;
   ru.uBlend.value = histValid ? 0.93 : 0.0;   // ~14-frame window under variance clipping
+  /* lightning in-cell glow: same value the sky dome reads (SKY_U.uFlash,
+     app/storm.js) — cloud interiors and the dome flash together */
+  u.uFlash.value = SKY_U.uFlash.value;
 
   /* Wavelength-aware beam radiance, evaluated once on the CPU.  The old
      luminance normalisation made a heavily extinguished sunset as energetic

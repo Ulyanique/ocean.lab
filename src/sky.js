@@ -209,6 +209,7 @@ export const SKY_U = {
   uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
   uSunE:{ value: SUN.E }, uE0:{ value: SUN.E0 }, uTwilightE:{ value: 0 }, uTwilightColor:{ value: SUN.twilightColor }, uMieG:{ value: P.mieG }, uSpectral:{ value: P.spectralSky }, uSkyGain:{ value: P.skyGain },
   uHaze:{ value: 0.0 },
+  uFlash:{ value: 0.0 },       // lightning dome glow (app/storm.js, sky/core.js)
   uMultiScatter:{ value: 0.13 }, uMSColor:{ value: new THREE.Vector3(1, 1, 1) },
   uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
   /* volumetric cloud backend (clouds.js) — values driven per frame there */

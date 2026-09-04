@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { P, F, Q, C, B, ASTRO, QS, REPRO_MODE } from '../config.js';
 import { camera, ctl, renderer, makePass } from '../gfx.js';
 import { T } from './targets.js';
+import { prewarmStorm } from './storm.js';
 import { GL_HEAD } from '../shaders/head.js';
 import { GL_SKY } from '../shaders/chunks.js';
 import { GL_DEPTH } from '../shaders/depth.js';
@@ -20,6 +21,7 @@ import {
 } from './reproScenes.js';
 import { updateSun, SUN, SKY_U } from '../sky.js';
 import { oceanU } from '../ocean/surface.js';
+import { terrainMat } from '../terrain.js';
 import { setBackend } from './backends.js';
 import { shoreTarget } from '../ocean/shore.js';
 
@@ -192,6 +194,10 @@ export function initRepro(){
     timeScale: 1, rain: 0, eyeAdapt: true, wetLens: 0,
     starsProcGain: 0
   }, scene.P || {});
+  /* Storm state pre-warm: reference scenes are steady-state views — the
+     camera crew arrived with the rain already falling, so the ground soak
+     starts at its rain-rate steady state instead of dry (app/storm.js). */
+  prewarmStorm(scene.P?.rain || 0);
   /* A/B the low-fog bank independently of a scene's P: ?fog=0 isolates the
      atmospheric pass, ?fog=1.2 stress-tests it. Same shape as ?fov/tonemap. */
   const fogQ = QS.get('fog');
@@ -491,6 +497,7 @@ function status(){
           elev:P.sunElev, nightAmt:P.nightAmount },
     water:{ uNight:+oceanU.uNight.value.toFixed(4), uGlitter:+oceanU.uGlitter.value.toFixed(3),
             sunIsColor:oceanU.uSunColor.value === SUN.color },
+    weather:{ flash:+SKY_U.uFlash.value.toFixed(4), wet:+(terrainMat.uniforms.uWet?.value ?? 0).toFixed(3) },
     error:captureError || (typeof window !== 'undefined' && window.__OCEAN_CONTEXT_LOST__) || '',
     scene:sceneId, label:scene.label, frame, captureFrame, seed,
     fixedDt:REPRO_FIXED_DT, simulationTime:scene.time,

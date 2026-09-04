@@ -216,6 +216,13 @@ vec3 skyAmbientC(vec3 dir, float cloudOn){
     res += solarDisc(dir, dot(dir, uSunTrue));
     /* moonlit ambient floor so the night ocean is not pure black */
     res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
+    /* lightning dome glow: an intra-cloud stroke scatters through tens of
+       metres of droplets, so the WHOLE sky dome lights up cool-white with
+       a slight bias toward the horizon (longer optical path at grazing).
+       Added inside skyAmbient so the zenith cache, the IBL cube, the water
+       reflections and the terrain ambient all flash coherently from ONE
+       uniform (see app/storm.js for the multi-stroke envelope). */
+    res += vec3(0.58, 0.66, 0.82)*uFlash*(0.45 + 0.55*pow(1.0 - sat(dir.y), 2.0));
     res = applyRainbow(applyTwilight(res, dir), dir);
   }
   return cloudOn < 0.5 ? res : applyClouds(res, dir);

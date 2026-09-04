@@ -53,6 +53,7 @@ uniform float uSkyEnvReady;
 uniform float uSkyEnvMaxLod;
 uniform vec3  uMoonDir;
 uniform float uNight;          // 0 day … 1 deep night (crossfade factor)
+uniform float uFlash;          // lightning: multi-stroke flash intensity (app/storm.js)
 uniform float uMoonPhase;      // 0 new … 1 full
 /* NASA LROC albedo + LOLA elevation. They are touched only by the tiny
    lunar-disc branch, so realistic surface detail has effectively zero

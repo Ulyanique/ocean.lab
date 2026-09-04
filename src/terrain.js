@@ -242,7 +242,9 @@ export const terrainMat = new THREE.RawShaderMaterial({
     uShoreSize:{ value: SHORE_SIZE },
     /* IBL (app/ibl.js): normal-dependent sky irradiance + env reflection */
     uIrrad:{ value: irradRT.texture }, uIrradSpec:{ value: specRT.texture },
-    uIrradK:{ value: IBL_GAIN }
+    uIrradK:{ value: IBL_GAIN },
+    /* rain soak 0..1 (app/storm.js): Lagarde wet-surface model in the FS */
+    uWet:{ value: 0.0 }
   }),
   vertexShader: `${GL_HEAD}
 in vec3 position; in vec3 normal;
@@ -263,7 +265,7 @@ in vec3 vW; in vec3 vN; in float vShoreWet;
 uniform vec3  uCamPos, uSunColor, uIrradK;
 uniform sampler2D uDeriv1, uDeriv2;
 uniform samplerCube uIrrad, uIrradSpec;
-uniform float uL1, uL2, uCaustics, uTime;
+uniform float uL1, uL2, uCaustics, uTime, uWet;
 layout(location=0) out vec4 oC;
 
 vec2 slopeAt(vec2 p){
@@ -321,6 +323,31 @@ void main(){
   /* ambient = true hemisphere integral of the live sky (IBL cube) —
      normal-dependent, includes the sea bounce for downward normals */
   vec3  amb   = texture(uIrrad, N).rgb * uIrradK;
+
+  /* ── RAIN WETNESS — the Lagarde wet-surface model ──────────────────
+     A water film on a porous material does two physical things
+     (Lagarde, "Water Drop 3b — Physically based wet surfaces", 2014;
+     Frostbite PBR 3.0, SIGGRAPH 2014 §5.5):
+     1. the film is SMOOTH and REFRACTIVE: light that would have entered
+        the pores (and diffusely scattered back) reflects off the film
+        instead → diffuse albedo darkens, most strongly for porous/rough
+        surfaces (sand, soil) and barely for smooth ones;
+     2. the micro-surface roughness collapses toward the water's own
+        (n≈1.33) → a broad grazing sky sheen, and FLAT pockets fill into
+        actual puddles with near-mirror reflections.
+     Puddling is elevation/slope-driven with noise: water sits in flat
+     low spots first — a height-field puddle mask in the spirit of the
+     same write-ups.  uWet comes from the storm soak state (app/storm.js). */
+  float puddle = uWet*smoothstep(0.90, 0.968, N.y)
+                *(0.30 + 0.70*fbm(vW.xz*0.21, 3));
+  puddle = sat(puddle*1.6 - 0.06);
+  /* porous darkening: sand/soil ×0.58, grass less porous ×0.72, rock the
+     least (smooth surfaces keep their albedo — the film sits ON them) */
+  float porosity = mix(0.72, 1.0, smoothstep(0.22, 0.52, slope));
+  alb *= mix(1.0, mix(0.58, 0.72, porosity), sat(uWet*0.9));
+  /* the puddle itself adds water-body darkening on top */
+  alb *= mix(1.0, 0.42, puddle);
+
   vec3  col   = alb*(sunL*ndl + amb);
 
   /* ── swash mirror: the receding wave leaves a millimetre film of water
@@ -344,6 +371,26 @@ void main(){
       /* sharp sun glint on the film */
       vec3 H2 = normalize(uSunDir + V2);
       col += sunL*pow(sat(dot(N, H2)), 220.0)*film*1.6;
+    }
+  }
+
+  /* ── rain sheen + puddle mirror (same physics as the swash film, but
+     driven by the storm soak uWet over the WHOLE island) ────────────── */
+  if (uWet > 0.02 && N.y > 0.55){
+    vec3 V2 = normalize(uCamPos - vW);
+    float fr = 0.02 + 0.98*pow(1.0 - sat(dot(N, V2)), 5.0);
+    /* broad wet sheen: roughness dropped from sand (~0.9) toward water
+       (~0.05), so a wide Fresnel-weighted envelope of the env probe sits
+       on top of the diffuse — visible mainly at grazing angles. */
+    float sheen = uWet*smoothstep(0.55, 0.9, N.y)*sat(fr*2.2)*0.42;
+    vec3 R2 = reflect(-V2, N);
+    R2.y = abs(R2.y);
+    col = mix(col, texture(uIrradSpec, R2).rgb, sheen);
+    /* puddles are actual water: near-mirror + sharp sun glint */
+    if (puddle > 0.01){
+      col = mix(col, texture(uIrradSpec, R2).rgb, puddle*sat(fr*4.0)*0.88);
+      vec3 H2 = normalize(uSunDir + V2);
+      col += sunL*pow(sat(dot(N, H2)), 380.0)*puddle*2.2;
     }
   }
 

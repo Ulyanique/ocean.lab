@@ -334,5 +334,69 @@ function fresnelRef(cosTheta, n){
         `exact=${fresnelJS(c60, N).toFixed(3)} Schlick=${s.toFixed(3)}`);
 }
 
+/* ── storm state (app/storm.js): lightning envelope + rain soak ──────
+   The module is pure JS over simulation time, so the whole physical
+   contract is testable in Node without a GL context. */
+{
+  const { flashPeriod, wetSteadyState, updateStorm, resetStorm, prewarmStorm } =
+    await import('../src/app/storm.js');
+  const { setRandomSeed } = await import('../src/app/random.js');
+
+  check('storm: flash period — no lightning below 6 mm/h',
+        flashPeriod(0) === Infinity && flashPeriod(5.9) === Infinity);
+  check('storm: flash period — 55 mm/h cell ≈ 3.5 s',
+        Math.abs(flashPeriod(55) - 3.5) < 1e-6, `got ${flashPeriod(55)}`);
+  check('storm: wet steady state — saturates at 12 mm/h',
+        wetSteadyState(55) === 1 && Math.abs(wetSteadyState(6) - 0.5) < 1e-9);
+
+  /* determinism: same seed → identical multi-stroke schedule */
+  const run = () => {
+    resetStorm(); setRandomSeed(1337);
+    const strikes = [];
+    let peak = 0;
+    for (let i = 0; i < 60 * 60; i++){          // 60 s at 60 Hz
+      const { flash } = updateStorm(i / 60, 55);
+      if (flash > 0.9 && strikes.length < 40) strikes.push(+(i / 60).toFixed(2));
+      peak = Math.max(peak, flash);
+    }
+    return { strikes, peak };
+  };
+  const A = run(), B = run();
+  check('storm: strike schedule deterministic under a fixed seed',
+        JSON.stringify(A.strikes) === JSON.stringify(B.strikes) && A.strikes.length > 5,
+        `${A.strikes.length} strikes, first at t=${A.strikes[0]}s`);
+  check('storm: envelope clamped (1.35) even with stroke overlap', A.peak <= 1.3501,
+        `peak=${A.peak.toFixed(3)}`);
+
+  /* decay: 1.4 s after the FIRST strike (scheduled at t0 + 0.8 s — the
+     capture-frame anchor) the dome is dim (τ = 140 ms per stroke) */
+  const firstAt = run().strikes[0];              // deterministic from above
+  resetStorm(); setRandomSeed(1337);             // fresh schedule for the sampler
+  let Ipeak = 0, Ilate = 0;
+  for (let i = 0; i < 60 * (firstAt + 2.0); i++){
+    const { flash } = updateStorm(i / 60, 55);
+    if (Math.abs(i / 60 - firstAt) < 1 / 120) Ipeak = flash;
+    if (Math.abs(i / 60 - (firstAt + 1.4)) < 1 / 120) Ilate = flash;
+  }
+  check('storm: multi-stroke flash decays to <25 % after 1.4 s',
+        Ipeak > 0.9 && Ilate < 0.25 * Ipeak, `peak=${Ipeak.toFixed(2)} late=${Ilate.toFixed(3)}`);
+
+  /* soak: relaxation toward wet_ss with fill/dry hysteresis */
+  resetStorm();
+  let wet = 0, wetAt4s = 0;
+  for (let i = 0; i <= 60 * 4; i++) wet = updateStorm(i / 60, 14).wet;
+  wetAt4s = wet;
+  check('storm: ground soak approaches steady state (12 mm/h saturation)',
+        Math.abs(wetSteadyState(14) - 1) < 1e-9 && wetAt4s > 0.3,
+        `wet(4 s @14 mm/h)=${wetAt4s.toFixed(3)}`);
+  let wetDrop1s = 0;
+  for (let i = 0; i <= 60; i++) wetDrop1s = updateStorm(4 + 1 + i / 60, 0).wet;
+  check('storm: drying is slower than soaking (hysteresis)',
+        wetAt4s - wetDrop1s < 0.2, `lost ${(wetAt4s - wetDrop1s).toFixed(3)} in 1 s dry`);
+  resetStorm(); prewarmStorm(14);
+  check('storm: prewarm lands the soak at its steady state',
+        Math.abs(updateStorm(0, 14).wet - 1) < 1e-6);
+}
+
 console.log(failures ? `\nprobes: ${failures} failure(s)` : '\nprobes: all pass');
 process.exit(failures ? 1 : 0);

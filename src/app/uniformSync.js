@@ -10,6 +10,7 @@ import { oceanU, oceanMat } from '../ocean/surface.js';
 import { jerlovAt } from '../ocean/jerlov.js';
 import { deriveWeather } from '../ocean/weather.js';
 import { raysPrePass, finalPass } from '../post.js';
+import { updateStorm, prewarmStorm } from './storm.js';
 import { T } from './targets.js';
 
 /* Shipped absorption defaults (config.js). Used only to detect whether the
@@ -85,12 +86,20 @@ export function syncUniforms(t){
   SKY_U.uCloudRef.value = cm ? 0.45 : 1.0;
   SKY_U.uViewport.value.set(T.RW, T.RH);
   SKY_U.uPixelAngle.value = (camera.fov*Math.PI/180)/Math.max(T.RH, 1);
+  /* storm coupling: lightning envelope + ground soak (app/storm.js).
+     simTime advances by the fixed repro dt, so the envelope is a pure
+     function of t → bit-reproducible captures. */
+  const storm = updateStorm(t, P.rain);
+  SKY_U.uFlash.value = storm.flash;
+  oceanU.uFlash.value = storm.flash;
+  oceanU.uRainN.value = Math.min(1, P.rain / 55);
   const cp = camera.position;
   skyMat.uniforms.uCamPos.value.copy(cp);
   if (F.island){
     terrainMat.uniforms.uCamPos.value.copy(cp);
     terrainMat.uniforms.uTime.value = t;
     terrainMat.uniforms.uCaustics.value = F.caustics ? 1.0 : 0.0;
+    terrainMat.uniforms.uWet.value = storm.wet;
   }
   oceanU.uCamPos.value.copy(cp);
   oceanU.uTime.value = t;

@@ -15,6 +15,8 @@ uniform float uBase, uHeight, uHalfXZ, uDensity, uCoverage, uCoverageEdge,
 export const GL_CLOUD_UNIFORMS = `
 uniform mat4 uInvProj, uInvView;
 uniform vec3 uCamPos, uSunDir;
+uniform float uFlash;   // lightning in-cell glow (app/storm.js); the camera
+                        // path gets it here, the env path via GL_SKY
 ${GL_CLOUD_LAYER_UNIFORMS}
 `;
 
@@ -177,6 +179,11 @@ vec4 marchCloud(vec3 ro, vec3 rd, float dither){
       vec3 beam = uSunColor*(single*(1.0 - uOvercast))
                 + multiTint*(multiple*(1.0 - 0.55*uOvercast));
       vec3 lum = beam*(uSunStrength*pw) + amb;
+      /* lightning: the stroke lights cloud interiors from within — the
+         "inner glow" feature of every serious cloud renderer.  It rides
+         the same multi-scatter transmittance: dense cores near the stroke
+         stay bright while the outer sheet barely warms. */
+      lum += vec3(0.60, 0.68, 0.90)*uFlash*(0.55 + 0.45*pw);
       float ai = 1.0 - exp(-d*stepLen);
       scat += trans*ai*lum;
       trans *= 1.0 - ai;

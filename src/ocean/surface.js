@@ -72,6 +72,13 @@ export const oceanU = mix2(SKY_U, {
      the absorption scaling; declared by the shared sky chunk, so a missing
      entry here silently reads 0 and every night-water branch stays dead. */
   uNight:{ value: 0.0 },
+  /* storm coupling (app/storm.js + uniformSync):
+     uFlash — lightning multi-stroke envelope, boosts the direct term coherently
+              with the sky-dome glow (sky/core.js reads the same value);
+     uRainN — rain rate normalised 0..1 (55 mm/h storm → 1): ring ripples,
+              wind-wave damping and splash speckle below. */
+  uFlash:{ value: 0.0 },
+  uRainN:{ value: 0.0 },
   /* sub-grid capillary ripples (see FS micro-ripple block) */
   uWindSpeed:{ value: P.windSpeed },
   uMicro:{ value: [ new THREE.Vector4(), new THREE.Vector4(),
@@ -171,7 +178,7 @@ uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uFoamColor;
 uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
               uSSSStrength,uRefract,uUseRefract,uDispersion,uSSR,uUnderwater,uGlitter,uUseRip,uSurf,
-              uShoreFoam,uWindSpeed${REPRO_MODE ? ',uReproOutput' : ''};
+              uShoreFoam,uWindSpeed,uRainN${REPRO_MODE ? ',uReproOutput' : ''};
 uniform vec4 uMicro[4];    /* (dirx, dirz, k 1/m, slope) — sub-grid capillary ripples */
 uniform int uCasc, uSSRSteps;
 uniform vec2 uResolution;
@@ -252,9 +259,19 @@ void main(){
      capillary-gravity dispersion ω=sqrt(g·k + (σ/ρ)·k³). They enter as
      extra slope, so the Jacobian denominator keeps applying. Slopes
      scale with wind speed (more capillaries at higher wind) and fade
-     out beyond ~280 m where a 0.3 m ripple is sub-pixel. */
+     out beyond ~280 m where a 0.3 m ripple is sub-pixel.
+     RAIN adds two documented effects:
+     • cm-scale ring ripples from drop impacts add high-frequency slope
+       near the camera (they are ~5 cm wide — sub-pixel past ~200 m);
+     • rain DAMPS short wind waves: droplets inject bubbles and turbulence
+       that drain capillary energy — measured wave-height reduction of up
+       to ~15 % at heavy rain (Tsimplis & Thorpe 1989, "The damping of
+       short waves by rain", Nature; Reynolds-number argument in Katsaros
+       & Buettner 1969).  We apply it to the micro slope only — the FFT
+       spectrum itself stays the JONSWAP reference. */
   vec2 ms = vec2(0.0);
-  float mu = (0.35 + 0.085*max(0.0, uWindSpeed - 3.0))
+  float rainFade = (1.0 - smoothstep(50.0, 200.0, dist))*uRainN;
+  float mu = (0.35 + 0.085*max(0.0, uWindSpeed - 3.0))*(1.0 - 0.30*rainFade)
              *(1.0 - smoothstep(40.0, 280.0, dist))
              *(0.3 + 0.7*vShoal);
   /* skip the capillary loop beyond its fade distance / off the shoal — the
@@ -268,6 +285,21 @@ void main(){
   }
   vec3 N = normalize(vec3(-(dv.x*sn + rip.y*rw*1.6 + wakeG.x + ms.x*mu)/(1.0 + dv.z), 1.0,
                           -(dv.y*sn + rip.z*rw*1.6 + wakeG.y + ms.y*mu)/(1.0 + dv.w)));
+  /* rain ring ripples: a 2-3 mm drop makes an expanding cm-scale ring that
+     lives ~0.15 s (canonical rain-ripple phenomenology).  Each 1/14 m cell
+     spawns one hashed drop; the ring's slope enters the normal directly.
+     Amplitude from uRainN, camera-faded with rainFade (sub-pixel far). */
+  if (rainFade > 0.003){
+    vec2  cell = floor(vW.xz*14.0);
+    float r1 = fract(sin(dot(cell, vec2(127.1, 311.7)))*43758.5453);
+    float r2 = fract(sin(dot(cell + 41.0, vec2(269.5, 183.3)))*43758.5453);
+    vec2  lp = fract(vW.xz*14.0) - vec2(r1, r2);
+    float dd = length(lp);
+    float ph = fract(uTime*6.5 + r1*7.0);        // drop phase, staggered
+    float ring = sin((dd - ph)*38.0)*exp(-dd*9.0)*exp(-ph*3.5);
+    N = normalize(N + vec3(lp.x/max(dd, 1e-3)*ring*rainFade*0.09, 0.0,
+                           lp.y/max(dd, 1e-3)*ring*rainFade*0.09));
+  }
   float facing = dot(V, N);
 
   /* microfacet roughness rises as we lose cascades to distance --------- */
@@ -333,6 +365,16 @@ void main(){
     foam = sat(foam + abs(rip.x)*rw*4.5);
     /* propeller wash + wedge-arm whitening */
     foam = sat(foam + wakeF*(0.55 + 0.45*fbm(vW.xz*0.7 + vec2(uTime*0.05), 3)));
+    /* rain splash speckle: every impact bursts into a millimetre bubble
+       patch that whitens the surface for ~0.2 s.  Hashed per 0.8 m cell,
+       flickering at 7 Hz — the same stochastic-dots trick procedural-foam
+       write-ups use (e.g. the Voronoi/depth foam breakdowns), driven here
+       by the physical drop population (uRainN), camera-faded. */
+    if (uRainN > 0.02){
+      float speck = fract(sin(dot(floor(vW.xz*1.25) + floor(uTime*7.0)*17.0,
+                                  vec2(41.3, 289.1)))*43758.5453);
+      foam = sat(foam + uRainN*0.10*step(0.93, speck)*(1.0 - smoothstep(30.0, 160.0, dist)));
+    }
   }
 
   /* ---- refraction, absorption, in-scattering ------------------------- */
@@ -342,6 +384,12 @@ void main(){
   /* cloud shadows: drifting dark patches — every direct-sun term dims */
   float cShad = cloudShadow(vW.xz, uCamPos.xz);
   vec3 sunC = uSunColor*cShad;
+  /* lightning: the stroke adds a cool-white direct term on the water,
+     coherent with the sky-dome glow (both read uFlash).  Only the specular
+     path should really see a source this high — but at flash intensities
+     the foam/in-scatter floor lifting by the same amount is what the eye
+     expects (everything flashes together). */
+  sunC += vec3(0.62, 0.70, 0.85)*uFlash*0.45;
   vec3 inScat = uScatter*(sunC*0.30 + zenAmb*0.75);
   vec3 behind = vec3(0.0);
   vec3 refracted;
