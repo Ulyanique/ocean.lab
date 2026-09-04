@@ -33,6 +33,7 @@ import { oceanU, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
 import { sprayMesh, sprayU } from './app/spray.js';
 import { rainMesh, rainU } from './app/rain.js';
 import { birdsMesh, birdsU } from './app/birds.js';
+import { fishMesh, fishU } from './app/fish.js';
 import { startDemo, stopDemo, updateDemo, demoActive } from './app/demo.js';
 import { initAudio, updateAudio } from './app/audio.js';
 import { blitPass, finalPass } from './post.js';
@@ -115,7 +116,7 @@ wireWater();
 
 /* ── scenes ──────────────────────────────────────────────────────────── */
 const sceneA = new THREE.Scene();          // sky + island + buoys
-sceneA.add(skyMesh, terrainMesh, birdsMesh);
+sceneA.add(skyMesh, terrainMesh, birdsMesh, fishMesh);
 buoyMeshes.forEach(b => sceneA.add(b));
 boatMeshes.forEach(b => sceneA.add(b));
 const sceneO = new THREE.Scene();          // water surface
@@ -350,6 +351,16 @@ function loop(now){
     birdsU.uDay.value = (1 - SUN.night) * (P.rain > 20 ? 0.3 : 1); // storms ground most birds
     const ba = 1 - SUN.night * 0.9;
     birdsU.uAmbient.value.set(0.38 * ba, 0.43 * ba, 0.50 * ba);
+  }
+
+  /* ---- tropical fish: procedural school near coral reef ---- */
+  fishMesh.visible = F.island && SUN.night < 0.90;
+  if (fishMesh.visible){
+    fishU.uTime.value = simTime;
+    fishU.uSunColor.value.copy(SUN.color);
+    fishU.uSunDir.value.copy(SUN.dir);
+    const fa = 1 - SUN.night * 0.85;
+    fishU.uAmbient.value.set(0.20 * fa, 0.35 * fa, 0.45 * fa);
   }
 
   /* ---- falling rain (streak pool; density = the splash-ring knob) ---- */
