@@ -31,6 +31,9 @@ vec3 applyTwilight(vec3 res, vec3 dir){
   /* ozone: Chappuis absorption keeps the twilight zenith deep blue */
   float oz = sat(dir.y)*tw;
   res *= mix(vec3(1.0), vec3(0.82, 0.88, 1.12), oz*0.6);
+  if (uLightningFlash > 0.001){
+    res += vec3(1.25, 1.45, 2.20) * uLightningFlash * 5.5;
+  }
   return res;
 }
 /* ── rainbow: Descartes geometry on the anti-solar point ──────────────

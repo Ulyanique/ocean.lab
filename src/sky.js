@@ -209,7 +209,7 @@ export const SKY_U = {
   uStarRot:{ value: new THREE.Matrix3() }, uSunTrue:{ value: SUN.trueDir },
   uStarAtlas:{ value: _starLUT.atlasTex },
   uPlanets:{ value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
-  uStarsCat:{ value: 1 }, uStarsProc:{ value: 0 }, uRainbow:{ value: 0 },
+  uStarsCat:{ value: 1 }, uStarsProc:{ value: 0 }, uRainbow:{ value: 0 }, uLightningFlash:{ value: 0 },
   uViewport:{ value: new THREE.Vector2(1, 1) }, uPixelAngle:{ value: 0.001 }
 };
 const _sm = new Float64Array(9);
