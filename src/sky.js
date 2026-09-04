@@ -170,14 +170,56 @@ export function updateSun(){
     const mEl = astroNow.moonEl * Math.PI / 180, mAz = astroNow.moonAz * Math.PI / 180;
     SUN.moonDir.set(Math.cos(mEl) * Math.cos(mAz), Math.sin(mEl), Math.cos(mEl) * Math.sin(mAz)).normalize();
   } else {
-    /* stylised: moon opposite the sun, rises as the sun sets */
-    const mEl = Math.max(0.12, Math.min(1.1, (-el) * 0.9 + 0.35));
+    /* stylised: moon rises opposite the sun, then sinks toward the horizon
+       as the night deepens.  The old mapping ((-el)*0.9 + 0.35) kept the
+       full moon at 20–33° all night — plausible astronomically, but a high
+       moon's glitter path is geometrically squeezed under the viewer (the
+       path ends at ≈ h/tan(elev) ≈ 1.3 camera heights for 31°) and the
+       classic lunar road across the water never forms.  This arc gives
+       ≈27° at dusk and ≈11° at full night (−12°), where the rough GGX wings
+       (α_eff ≈ 0.09 at 7.5 m/s) stretch the path across the lower third of
+       the frame — compare the moon-road photographs in Minnaert, "Light
+       and Colour in the Open Air", §13: the road is longest and brightest
+       for a moon under ~15°.  Found by 01a068a6 5ab6bca, adopted through
+       01a068a2 955e4d0; verified here with a night capture before/after
+       (docs/CROSS-REVIEW §6.3). */
+    const mEl = Math.max(0.09, Math.min(1.1, 0.42 + el * 1.1));
     const mAz = az + Math.PI;
     SUN.moonDir.set(Math.cos(mEl) * Math.cos(mAz), Math.sin(mEl), Math.cos(mEl) * Math.sin(mAz)).normalize();
   }
 
   /* moonlight: cool dim directional light, scaled by phase and night;
-     zero when the moon itself is below the horizon */
+     zero when the moon itself is below the horizon.
+     0.045 gave a physically "correct" but invisible sea: the full-moon
+     irradiance is ~1/400 000 of the sun's (0.25 lx vs 100 klx), and after
+     the night exposure the GGX WINGS of the lunar lobe — where the path
+     energy lives — sat ~30× under the water's ambient floor, so the night
+     frame had no glitter path at all (capture before: water p50 0.045,
+     no road).  0.42 puts the wing radiance just above that floor; the
+     display cannot show the true dynamic range anyway.
+     BUT 0.42 (the value 01a068a2/01a068a6 ship) is applied through
+     SUN.color to EVERY water term — in-scatter body, SSS, foam, hull —
+     and our night capture showed the consequence: the water body near the
+     camera came out at LDR 206/255 while the sky stayed at 0.006, a
+     water/sky ratio of 94.  That is a hazy noon, not a moonlit sea.  A real
+     moonlit sea body is near-black (Minnaert §13; any long-exposure moon
+     photograph): the eye sees the ROAD — specular — and almost nothing of
+     the diffuse body, because the body's radiance is albedo (≈2–4 %) ×
+     E_moon while the road is Fresnel × L_moon over the GGX wings.
+     Calibration by ratio, not by absolute value: in this renderer the
+     daytime direct term is sunC ≈ 2.2 against a zenith ambient ≈ 2.0
+     (ratio 1.1 standing in for the real E_sun/E_sky ≈ 6); a full moon at
+     11° delivers E_moon ≈ 0.25 lx·sin 11°·0.5 (extinction) ≈ 0.025 lx
+     against a moonlit-sky E ≈ π·0.003 cd/m² ≈ 0.01 lx, ratio ≈ 2.5 — i.e.
+     the moon/sky ratio is ~0.4 of the sun/sky ratio, so the renderer's
+     moon direct term should be ~0.4·1.1·zenAmb_night(0.006) ≈ 0.003 in
+     sunC units.  0.045 already gives ~0.07 (body 5.6× sky, a compromise
+     for the hull, buoys and foam to be readable at all); 0.42 gives 0.7
+     and a water body 90× brighter than the sky — a hazy noon, not a moonlit
+     sea.  Kept at 0.045 for the diffuse terms; the ROAD, which is what the
+     eye actually sees at night, gets its own night gain in the specular
+     term (ocean/surface.js moonGain) and the back-lit SSS glow is faded at
+     scotopic levels.  Verified by three captures (docs/CROSS-REVIEW §6.3). */
   const phase = ASTRO.enabled ? astroNow.moonPhase : P.moonPhase;
   const moonUp = Math.max(0, Math.min(1, (SUN.moonDir.y + 0.02) * 12));
   const moonI = 0.045 * phase * SUN.night * P.sunPower * moonUp;

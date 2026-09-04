@@ -159,9 +159,20 @@ function ensureTargets(){
 function lookTarget(spec){
   if (Array.isArray(spec)) return new THREE.Vector3(...spec);
   updateSun();
-  const d = spec === 'moon' ? SUN.moonDir : SUN.trueDir;
-  if (spec === 'sun-horizon'){
-    const h = new THREE.Vector3(d.x, Math.max(d.y, 0.025), d.z).normalize();
+  /* 'moon' and 'moon-horizon' aim at the MOON; everything else at the true
+     sun.  (01a068a2 955e4d0 added 'moon-horizon' but left this test on
+     === 'moon', so its night camera looked at the set sun's azimuth — the
+     moon 180° behind it — and the road was never in frame.  Found here by
+     the night captures: the sky peak at the frame centre was 0.007 while
+     the disc rendered at 0.084 far off-axis.) */
+  const d = spec.startsWith('moon') ? SUN.moonDir : SUN.trueDir;
+  if (spec === 'sun-horizon' || spec === 'moon-horizon'){
+    /* Keep the horizon (and the glitter path on the water) inside the
+       frame: aiming straight at the disc points the camera above the
+       water, leaving the ocean out of the frustum entirely — which made
+       every earlier "night water" metric measure the sky (validPixels 0).
+       Found by 01a068a6 (5ab6bca), adopted via 01a068a2 955e4d0. */
+    const h = new THREE.Vector3(d.x, Math.max(d.y, 0.035), d.z).normalize();
     return camera.position.clone().addScaledVector(h, 2000);
   }
   return camera.position.clone().addScaledVector(d, 2000);

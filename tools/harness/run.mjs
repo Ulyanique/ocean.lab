@@ -1112,6 +1112,49 @@ console.log('── X: night exposure ceiling (star dynamic range)');
         frameErrors[0] && String(frameErrors[0].message));
 }
 
+/* ── X2: moon road calibration (docs/CROSS-REVIEW-2026-09-04.md §6.3)
+   Five night captures established the numbers below; this scenario keeps
+   them from drifting.  The three failure modes seen along the way:
+   (a) moon too high (31°) → road squeezed under the camera; (b) moonI 0.42
+   through SUN.color → water body 90× the sky (a hazy noon); (c) specular
+   cap taken from the SET SUN's slant transmittance → a red road. */
+console.log('── X2: moon road (arc, irradiance split, neutral cap)');
+{
+  const { SUN, updateSun } = await import('../../src/sky.js');
+  const { ASTRO } = await import('../../src/config.js');
+  const e0 = P.sunElev, n0 = P.nightAmount, ph0 = P.moonPhase, a0 = ASTRO.enabled;
+  ASTRO.enabled = false; P.nightAmount = 1.0; P.moonPhase = 1.0;
+
+  P.sunElev = -12; updateSun(); frames(2);
+  const elFull = Math.asin(SUN.moonDir.y) * 180 / Math.PI;
+  check('full-night stylised moon sits low enough for a road (8–16°)',
+        elFull > 8 && elFull < 16, elFull.toFixed(1) + '°');
+  P.sunElev = -2; updateSun();
+  const elDusk = Math.asin(SUN.moonDir.y) * 180 / Math.PI;
+  check('the moon is higher at dusk than at full night (sinks as night deepens)',
+        elDusk > elFull, `${elDusk.toFixed(1)}° → ${elFull.toFixed(1)}°`);
+
+  P.sunElev = -12; updateSun();
+  const moonL = 0.2126 * SUN.moonColor.x + 0.7152 * SUN.moonColor.y + 0.0722 * SUN.moonColor.z;
+  check('lunar shading irradiance stays scotopic (body must not read as noon)',
+        moonL > 0.02 && moonL < 0.12, 'moon luminance ' + moonL.toFixed(3) + ' (0.42 washed the body out)');
+  check('the shading light IS the moon at full night (direction crossfaded)',
+        SUN.dir.dot(SUN.moonDir) > 0.999, 'dot ' + SUN.dir.dot(SUN.moonDir).toFixed(4));
+  check('moonlight is cool, not the set sun\'s red slant transmittance',
+        SUN.color.z > SUN.color.x, `rgb ${SUN.color.x.toFixed(3)} ${SUN.color.y.toFixed(3)} ${SUN.color.z.toFixed(3)}`);
+
+  /* the specular energy bound in surface.js must be neutral at night */
+  const { oceanMat } = await import('../../src/ocean/surface.js');
+  check('surface shader blends the glitter cap to a neutral lunar radiance',
+        /mix\(uSolarColor,\s*vec3\(0\.90, 0\.86, 0\.78\)/.test(oceanMat.fragmentShader) &&
+        /moonGain\s*=\s*mix\(1\.0,\s*7\.0,\s*uNight\)/.test(oceanMat.fragmentShader));
+
+  P.sunElev = e0; P.nightAmount = n0; P.moonPhase = ph0; ASTRO.enabled = a0; updateSun();
+  clearFrameErrors(); frames(3);
+  check('restored moon frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
 /* ── Y: the manual sun slider cannot reach the incoherent region
    User report: dragging elevation to -29 deg produced a bright orange
    "dust storm" with a visible sun disc below the horizon. Cause: SUN.night

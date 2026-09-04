@@ -402,7 +402,15 @@ void main(){
     /* back-lit gate: only the far (sun-shadowed) side of the crest glows */
     float back  = sat(1.0 - dot(N, uSunDir));
     float sunUp = sat(uSunDir.y*4.0);
-    sssCol = sunC*T*hg*crest*back*sunUp*uSSSStrength;
+    /* Scotopic fade: this term is a stylised single-scatter (HG peak ≈7.7×
+       at g 0.55, ×uSSSStrength) calibrated for the sun behind a crest.
+       Under a low moon every crest is back-lit and the glow floods the
+       whole body (measured 26× the sky at moonI 0.12).  At scotopic
+       luminance the eye's contrast sensitivity collapses (CSF peak falls
+       ~30× from photopic — Barten 1999), so a low-contrast diffuse glow is
+       invisible while the high-contrast road remains; fade it with the
+       same uNight the Purkinje term in post uses. */
+    sssCol = sunC*T*hg*crest*back*sunUp*uSSSStrength*(1.0 - 0.85*uNight);
   }
 
   /* ---- reflection: sky + screen-space ray march ---------------------- */
@@ -471,8 +479,28 @@ void main(){
        the local cloud transmittance.  The former flat 600 cap sat far
        above that, so single facets flashed as fireflies that TAA's
        neighbourhood clamp lets through. */
-    vec3 discRad = uSolarColor*(64.0*uSkyGain)*Fs*cShad*mix(1.0, 0.02, uNight);
-    spec = min(sunC*(D*G*Fs)/(4.0*nv)*uGlitter, discRad);
+    /* At night the shading light is the moon, so the cap must be the MOON's
+       photosphere, not the set sun's: uSolarColor carries the solar slant
+       transmittance fx, which at −12° is (0.9, 0.2, 0.05) — deep red — and
+       clamping the lunar lobe to it painted a red moon road (measured
+       HDR 0.0245/0.0055/0.0083 on the road, capture night-v4).  A full moon
+       is ~2500 cd/m² with a slightly warm regolith tint; the disc in
+       shaders/sky/night.js is albedo·4·regolith ≈ 0.85 in HDR units, so
+       the cap becomes that neutral radiance scaled by the same 64·skyGain
+       basis as the sun, blended by uNight. */
+    vec3 srcRad = mix(uSolarColor, vec3(0.90, 0.86, 0.78)*0.014, uNight);
+    vec3 discRad = srcRad*(64.0*uSkyGain)*Fs*cShad;
+    /* Moon road: under moonlight the specular lobe is boosted relative to
+       the diffuse terms (sky.js keeps moonI low so the water BODY stays
+       black as in nature; the road is what the eye actually sees).  The
+       gain is applied inside the energy bound so the per-facet cap still
+       holds.  ×7 at full night with moonI 0.045 puts the road at ≈0.08
+       HDR ≈ 12× the moonlit sky (real moon roads: F(grazing)·L_moon·
+       Ω_moon/Ω_lobe ≈ 0.05·2500 cd/m²·6e-5/0.05 ≈ 0.15 cd/m² against a
+       0.003–0.01 cd/m² sky, i.e. 15–50×) while the body stays where the
+       old calibration had it.  Measured: docs/CROSS-REVIEW §6.3. */
+    float moonGain = mix(1.0, 7.0, uNight);
+    spec = min(sunC*(D*G*Fs)/(4.0*nv)*uGlitter*moonGain, discRad);
   }
 
   /* ---- composite ----------------------------------------------------- */
