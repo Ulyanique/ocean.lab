@@ -360,6 +360,10 @@ function loop(now){
     const na = 1 - SUN.night * 0.93;
     sprayU.uAmbient.value.set(0.30 * na, 0.40 * na, 0.52 * na);
     sprayU.uPixRatio.value = T.RH / 1080;
+    /* Perspective scale in pixels per metre at 1 m: a droplet of real
+       diameter D at distance d covers uFocalPx*D/d pixels, exactly like
+       every other object in the frame. */
+    sprayU.uFocalPx.value = T.RH / (2*Math.tan(camera.fov*Math.PI/360));
   }
 
   /* ---- seabirds: procedural flock near the island shore, day only ---- */
