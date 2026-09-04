@@ -246,7 +246,7 @@ export const terrainMat = new THREE.RawShaderMaterial({
   }),
   vertexShader: `${GL_HEAD}
 in vec3 position; in vec3 normal;
-uniform mat4 modelViewMatrix, projectionMatrix, modelMatrix;
+uniform mat4 modelViewMatrix, projectionMatrix, modelMatrix, viewMatrix;
 uniform sampler2D uShore;           // island-fixed swash memory (G13)
 uniform float uShoreSize, uTime;
 out vec3 vW; out vec3 vN; out float vShoreWet;
