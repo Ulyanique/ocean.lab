@@ -87,13 +87,13 @@ void main(){
   vec3 c = (tap(vec2(-0.5,-0.5)) + tap(vec2(0.5,-0.5))
           + tap(vec2(-0.5, 0.5)) + tap(vec2(0.5, 0.5)))*0.25;
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
-  /* keep only direct solar disc / intense beam transmission through the surface;
-     ordinary wave crests (lum < 1.0) must NOT trigger 2D radial stalactites */
-  float thresh = 0.85*min(uSunVis, 1.0) + 0.35;
-  vec3 b = c*smoothstep(thresh, thresh + 2.0, lum);
+  /* keep direct sun transmission through Snell window; distance from uSunUV
+     filters out distant crests while letting central sunbeams form shafts */
   float dist = length((uSunUV - vUv)*vec2(uAspect, 1.0));
-  float fall = exp(-dist*0.8);
-  oC = vec4(b*uTint*(fall*uSunVis*uStrength*2.2), 1.0);
+  float fall = exp(-dist*1.2);
+  float thresh = 0.22 + 0.65*smoothstep(0.0, 0.8, dist);
+  vec3 b = c*smoothstep(thresh, thresh + 1.2, lum);
+  oC = vec4(b*uTint*(fall*uSunVis*uStrength*3.2), 1.0);
 }`, { uScene:{ value: null }, uSunUV:{ value: new THREE.Vector2(0.5, 0.8) },
       uTexel:{ value: new THREE.Vector2() }, uSunVis:{ value: 0 },
       uStrength:{ value: 0.8 }, uAspect:{ value: 1 },
@@ -239,7 +239,7 @@ uniform float uCamDepth;       // camera depth below the surface, m
 uniform float uUWAbsorb;       // mean water absorption for depth grading
 uniform float uSnow;           // marine-snow particle density
 uniform float uWet;            // wet-lens factor: droplets after surfacing
-uniform vec3 uUWColor;
+uniform vec3 uUWColor, uCamPos, uSunDir;
 uniform mat4 uProjInv, uViewInv;   // world-ray reconstruction (underwater grading)
 layout(location=0) out vec4 oC;
 
@@ -249,6 +249,29 @@ vec3 worldRayDir(vec2 uv){
   vec4 v = uProjInv*ndc;
   v.xyz /= v.w;
   return normalize((uViewInv*vec4(v.xyz, 0.0)).xyz);
+}
+
+/* ── 3D dynamic suspended marine snow / plankton motes in world space ─ */
+float marineSnow3D(vec3 ro, vec3 rd, float time, vec3 sunD){
+  float total = 0.0;
+  for (int L = 0; L < 3; L++){
+    float depth = (L == 0) ? 2.2 : ((L == 1) ? 5.5 : 12.0);
+    vec3 p = ro + rd*depth;
+    vec3 drift = vec3(sin(time*0.45 + p.z*0.35)*0.35, -time*0.14, cos(time*0.35 + p.x*0.35)*0.35);
+    vec3 cell = (p + drift)*((L == 0) ? 1.6 : ((L == 1) ? 0.95 : 0.55));
+    vec3 id = floor(cell), f = fract(cell) - 0.5;
+    float h = fract(sin(dot(id, vec3(127.1, 311.7, 74.7)))*43758.5453);
+    if (h < 0.48){
+      vec3 pt = vec3(fract(h*13.3) - 0.5, fract(h*27.7) - 0.5, fract(h*41.1) - 0.5)*0.68;
+      vec3 d = f - pt;
+      float dist2 = dot(d, d);
+      float sz = (L == 0) ? 0.014 : ((L == 1) ? 0.024 : 0.038);
+      float m = exp(-dist2/sz);
+      float phase = 0.4 + 0.8*max(0.0, dot(rd, sunD));
+      total += m*(0.35 + 1.25*phase)*(1.0 - float(L)*0.25);
+    }
+  }
+  return total;
 }
 
 /* ── wet lens: refracting droplets sliding down after surfacing ──────
@@ -304,16 +327,13 @@ void main(){
     fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.65);   // deeper = darker overall
     col = mix(col, fog, sat(f));
     if (uRaysOn > 0.5) col += texture(uRays, vUv).rgb * snellGate;
-    /* marine snow: drifting suspended particles, two parallax layers */
+    /* 3D dynamic marine snow: drifting sunlit plankton motes in world space */
     if (uSnow > 0.003){
-      vec2 w1 = vUv*vec2(38.0, 22.0) + vec2(uTime*0.010, uTime*0.055);
-      vec2 w2 = vUv*vec2(90.0, 54.0) + vec2(-uTime*0.017, uTime*0.11);
-      float s1 = pow(fract(sin(dot(floor(w1), vec2(127.1, 311.7)))*43758.5453), 60.0);
-      float s2 = pow(fract(sin(dot(floor(w2), vec2(269.5, 183.3)))*28001.83), 60.0);
-      vec2 f1 = fract(w1) - 0.5, f2 = fract(w2) - 0.5;
-      float m1 = s1*exp(-dot(f1, f1)*9.0);
-      float m2 = s2*exp(-dot(f2, f2)*9.0)*0.6;
-      col += uUWColor*(m1 + m2)*uSnow*2.6;
+      vec3 rd = worldRayDir(vUv);
+      float motes = marineSnow3D(uCamPos, rd, uTime, uSunDir);
+      float phase = 0.5 + 0.5*max(0.0, dot(rd, uSunDir));
+      vec3 moteCol = mix(vec3(0.45, 0.82, 0.95), uUWColor*3.0 + vec3(0.65, 0.85, 0.70)*0.8, phase);
+      col += moteCol * motes * uSnow * 1.8;
     }
   }
   /* crepuscular rays above water (underwater branch adds its own) */
@@ -360,6 +380,7 @@ export const finalPass = makePass(finalPassFS(B.tonemap), {
   uGrain:{ value: 1 }, uRaysOn:{ value: 0 }, uFogOn:{ value: 0 }, uNightVision:{ value: 0 },
   uCamDepth:{ value: 0 }, uUWAbsorb:{ value: 0.15 }, uSnow:{ value: 0.6 }, uWet:{ value: 0 },
   uUWColor:{ value: new THREE.Vector3(0.02, 0.14, 0.18) },
+  uCamPos:{ value: new THREE.Vector3() }, uSunDir:{ value: new THREE.Vector3(0, 1, 0) },
   uProjInv:{ value: new THREE.Matrix4() }, uViewInv:{ value: new THREE.Matrix4() },
   uNear:{ value: camera.near }, uFar:{ value: camera.far }
 });

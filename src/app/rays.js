@@ -38,15 +38,14 @@ export function renderRays(under, sceneTex){
   if (under){
     /* shafts through the Snell window: the actual sun colour, spectrally
        filtered by the water column between the surface and the camera
-       (red absorbed first) — teal by day, warmer toward sunset, instead of
-       a fixed teal tint. */
+       (red absorbed first) — vibrant cyan-gold rays in deep water */
     const inv = 1.0 / Math.max(0.15, P.clarity);
     const d = Math.max(0, finalPass.u.uCamDepth.value);   // camera depth, m
     raysPrePass.u.uTint.value.set(
-      SUN.color.x * Math.exp(-P.absorbR * inv * d),
-      SUN.color.y * Math.exp(-P.absorbG * inv * d),
-      SUN.color.z * Math.exp(-P.absorbB * inv * d));
-    raysPrePass.u.uStrength.value = 0.8 * P.godRays;
+      SUN.color.x * Math.exp(-P.absorbR * inv * d) * 1.4 + 0.15,
+      SUN.color.y * Math.exp(-P.absorbG * inv * d) * 1.4 + 0.38,
+      SUN.color.z * Math.exp(-P.absorbB * inv * d) * 1.4 + 0.52);
+    raysPrePass.u.uStrength.value = 1.8 * P.godRays;
   } else {
     /* golden crepuscular beams, tinted by the actual sun colour.
        SUN.color is a Vector3 (.x/.y/.z) — .r/.g/.b are undefined and

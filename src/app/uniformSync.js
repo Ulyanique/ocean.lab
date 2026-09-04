@@ -126,6 +126,8 @@ export function syncUniforms(t){
 
   _c.set(P.scatter);
   finalPass.u.uUWColor.value.set(_c.r * 0.30, _c.g * 0.30, _c.b * 0.30);
+  finalPass.u.uCamPos.value.copy(cp);
+  finalPass.u.uSunDir.value.copy(SUN.dir);
   finalPass.u.uUWDensity.value = 0.030 * inv;
   finalPass.u.uUWAbsorb.value  = (P.absorbR + P.absorbG + P.absorbB) / 3 * inv;
   finalPass.u.uSnow.value      = P.marineSnow;
