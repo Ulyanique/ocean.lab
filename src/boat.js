@@ -96,11 +96,12 @@ out vec3 vW; out vec3 vN; out vec3 vL; out vec3 vAlb;
 void main(){
   vec2 p = uPos;
   for (int i = 0; i < 3; i++){
-    vec3 d = texture(uD0, p/uL0).xyz + texture(uD1, p/uL1).xyz + texture(uD2, p/uL2).xyz;
+    vec3 d = texture(uD0, p/uL0).xyz + texture(uD1, p/uL1).xyz + texture(uD2, p/uL2).xyz * 0.10;
     p = uPos - d.xz;
   }
-  vec3 disp = texture(uD0, p/uL0).xyz + texture(uD1, p/uL1).xyz + texture(uD2, p/uL2).xyz;
-  vec4 dv = texture(uV0, p/uL0) + texture(uV1, p/uL1) + texture(uV2, p/uL2);
+  vec3 disp = texture(uD0, p/uL0).xyz + texture(uD1, p/uL1).xyz + texture(uD2, p/uL2).xyz * 0.10;
+  /* a 15.5 m hull filter out capillary chop (cascade 2): sample coarse slope */
+  vec4 dv = texture(uV0, p/uL0) + texture(uV1, p/uL1) * 0.70;
   /* a hull averages the slope over its length: soften the wave tilt */
   vec3 upW = normalize(vec3(-dv.x/(1.0 + dv.z), 1.0, -dv.y/(1.0 + dv.w)));
   vec3 up  = normalize(mix(vec3(0.0, 1.0, 0.0), upW, 0.55));

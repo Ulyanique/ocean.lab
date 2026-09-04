@@ -300,7 +300,7 @@ void main(){
        Outside Snell's window (up < 0.35) Total Internal Reflection blocks
        direct sky glow so the horizon underwater darkens with depth. */
     float up = sat(worldRayDir(vUv).y);
-    float snellGate = smoothstep(0.12, 0.55, up);
+    float snellGate = smoothstep(0.15, 0.55, up);
     vec3 fog = uUWColor*(0.18 + 1.20*snellGate);
     fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.55);   // deeper = darker overall
     col = mix(col, fog, sat(f));
