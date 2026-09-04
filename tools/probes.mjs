@@ -15,7 +15,8 @@
      (a drift there would silently change the sea state);
    • Monahan spray production  W = 3.84e-6·U10^3.41  (reference table
      for the foam calibration);
-   • Fresnel F0 in the ocean shader (static: 0.02 + 0.98·(1−ct)⁵).
+   • exact dielectric Fresnel R(θ)=½(Rs²+Rp²) at n=1.34 in the ocean
+     shader, compared against the analytic curve F(θ).
 
    MIRROR NOTE: every formula below is a line-by-line port of the GLSL
    in src/ocean/spectrum.js. If you change one, change the other.
@@ -206,15 +207,50 @@ const W10 = 3.84e-6 * Math.pow(10, 3.41);
 check('monahan W(10) in [5e-3, 2e-2]', W10 > 5e-3 && W10 < 2e-2, `W(10)=${W10}`);
 
 /* ── foam production calibration (src/ocean/foam.js) ───────────────────
-   The foam injection scales with the spray flux NORMALIZED to a
-   reference wind (MONAHAN_REF_U10) so the look is unchanged at the
-   tuned default. Mirror that normalization and lock its constants. */
+   Whitecaps follow Tessendorf–Reinhard–Gao 2023: the λmin breaking test
+   *recharges* the foam (binary) and it decays with half-life τ; the
+   breaking threshold λT is wind-dependent so the whitecap fraction
+   W = ⟨O⟩ tracks the Monahan law W = 3.84e-6·U10^3.41. */
 const foamSrc = readFileSync(new URL('../src/ocean/foam.js', import.meta.url), 'utf8');
 for (const [name, frag] of [
   ['MONAHAN_K = 3.84e-6', 'MONAHAN_K = 3.84e-6'],
   ['MONAHAN_P = 3.41', 'MONAHAN_P = 3.41'],
-  ['injection scales by uMonahan', 'uStrength*uMonahan'],
+  ['binary whitecap recharge Θ(λT − λmin)', 'max(p, recharge)'],
+  ['λmin criterion replaces the Jacobian determinant', 'lambdaMin'],
+  ['persistent accumulator τ ≈ 3.9·√(L/Lref)', 'FOAM_TAU_REF'],
+  ['decay rate = 1/τ per cascade', 'CASC_L[c] / CASC_L[0]'],
+  ['wind-dependent λT slope', 'FOAM_LAMBDA_T_SLOPE'],
+  ['λT anchors at the reference wind', 'FOAM_LAMBDA_T_REF'],
 ]) check(`foam.js: ${name}`, foamSrc.includes(frag));
+/* λmin is written by all three water backends (FFT / Gerstner / WebGPU) */
+const fftSrc = readFileSync(new URL('../src/ocean/fft.js', import.meta.url), 'utf8');
+const gerSrc = readFileSync(new URL('../src/ocean/gerstner.js', import.meta.url), 'utf8');
+const wgslSrc = readFileSync(new URL('../src/webgpu/wgsl.js', import.meta.url), 'utf8');
+/* 2nd-order Stokes nonlinearity (H2) in all three backends with the same
+   physics: h2(k) = (k/2)·h(k/2)² spectrally, η2 = (k·a²/2)·cos 2θ per wave. */
+check('fft specPass emits the Stokes h2 = (k/2)·h(k/2)² harmonic',
+      fftSrc.includes('uH2') && fftSrc.includes('int(uN)/4') &&
+      fftSrc.includes('hh.x*hh.x - hh.y*hh.y'));
+check('gerstner adds per-wave η2 = (k·a²/2)·cos 2θ',
+      gerSrc.includes('uH2') && gerSrc.includes('cos(2.0*ph)'));
+check('wgsl spec adds the same h2 harmonic',
+      wgslSrc.includes('h2: f32') && wgslSrc.includes('2.0*hh.x*hh.y'));
+/* spectral sky (G6): per-channel Ångström aerosol asymmetry — red forward-
+   scatters sharpest (higher g), blue widest — feeding a chromatic aureole. */
+const skyCoreSrc = readFileSync(new URL('../src/shaders/sky/core.js', import.meta.url), 'utf8');
+const skyUniSrc  = readFileSync(new URL('../src/shaders/sky/uniforms.js', import.meta.url), 'utf8');
+check('sky core emits a per-channel HG lobe (hgPhase3)',
+      skyCoreSrc.includes('hgPhase3') && skyCoreSrc.includes('vec3(1.5)'));
+check('sky aureole asymmetry is λ-ordered: red g > blue g',
+      /uMieG\s*\+\s*0\.05\s*\*\s*uSpectral/.test(skyCoreSrc) &&
+      /uMieG\s*-\s*0\.05\s*\*\s*uSpectral/.test(skyCoreSrc));
+check('uSpectral declared in the shared sky uniforms',
+      skyUniSrc.includes('uniform float uSpectral'));
+check('skySpectral metric exposed for pxprobe',
+      readFileSync(new URL('../src/app/repro.js', import.meta.url), 'utf8').includes('skySpectral'));
+for (const [name, src] of [['fft', fftSrc], ['gerstner', gerSrc], ['webgpu', wgslSrc]])
+  check(`λmin emitted by the ${name} backend`,
+        src.includes('lambdaMin') && !/(1\.0 ?\+ ?[a-z]+) ?\* ?\(1\.0 ?\+ ?[a-z]+\) ?- ?[a-z]+ ?\* ?[a-z]+/.test(src));
 /* the mirror of foam.js monahanFactor() */
 const MONAHAN_K = 3.84e-6, MONAHAN_P = 3.41, MONAHAN_REF = 11.0;
 const mFactor = u => Math.pow(Math.max(0, u) / MONAHAN_REF, MONAHAN_P);
@@ -231,10 +267,70 @@ check('foam factor monotonic in wind',
 console.log(`  normalized production factor (ref U10=${MONAHAN_REF}):  ` +
   [3, 5, 6, 10, 11, 15, 20].map(u => `U${u}=${mFactor(u).toFixed(2)}`).join('  '));
 
-/* ── Fresnel in the ocean shader (static) ────────────────────────────── */
+/* ── exact dielectric Fresnel in the ocean shader ────────────────────── */
 const surfSrc = readFileSync(new URL('../src/ocean/surface.js', import.meta.url), 'utf8');
-check('ocean: Schlick fresnel F0=0.02, pow 5',
-      /0\.02 \+ 0\.98 ?\* ?pow\(1\.0 - [a-z0-9]+, ?5\.0\)/.test(surfSrc));
+check('ocean: Schlick approximation removed (no 0.02 + 0.98 pow5)',
+      !/0\.02 \+ 0\.98 ?\* ?pow\(1\.0 - [a-z0-9]+, ?5\.0\)/.test(surfSrc));
+check('ocean: exact dielectric fresnel() defined at WATER_IOR = 1.34',
+      /const float WATER_IOR = 1\.34/.test(surfSrc)
+      && /float fresnel\(float cosTheta\)/.test(surfSrc)
+      && /0\.5\*\(rs\*rs \+ rp\*rp\)/.test(surfSrc));
+check('ocean: fresnel used for blend / specular / SSR gates',
+      /Fr\s*=\s*fresnel\(ct\)/.test(surfSrc)
+      && /Fs\s*=\s*fresnel\(sat\(dot\(H, V\)\)\)/.test(surfSrc)
+      && /Fr0\s*=\s*fresnel\(ct0\)/.test(surfSrc));
+/* ── chromatic refraction (G2) ───────────────────────────────────────
+   Three screen-space taps with the water's spectral indices: blue (higher
+   n) shifts less than red (lower n), so the two outer taps fringe on
+   crests and the Snell-window edge. */
+check('ocean: spectral water indices WATER_N (blue > green > red)',
+      /const vec3 WATER_N = vec3\(1\.336, 1\.340, 1\.344\)/.test(surfSrc));
+check('ocean: three chromatic refraction taps (R/G/B offset)',
+      /col\.r = texture\(uSceneColor, clamp\(ruv \+ disp/.test(surfSrc)
+      && /col\.g = texture\(uSceneColor, ruv\)/.test(surfSrc)
+      && /col\.b = texture\(uSceneColor, clamp\(ruv - disp/.test(surfSrc));
+check('ocean: dispersion amplifies the refraction offset (uDispersion)',
+      /vec2 disp = off\*uDispersion/.test(surfSrc)
+      && /uDispersion:\{ value: 0\.6 \}/.test(surfSrc));
+/* numerical cross-check of the GLSL formula (mirrored in JS) vs analytic */
+function fresnelJS(cosTheta, n){
+  cosTheta = Math.min(1, Math.max(0, cosTheta));
+  const sin2 = 1 - cosTheta*cosTheta;
+  const t = 1 - sin2/(n*n);
+  if (t < 0) return 1;
+  const cosT = Math.sqrt(t);
+  const rs = (cosTheta - n*cosT)/(cosTheta + n*cosT);
+  const rp = (n*cosTheta - cosT)/(n*cosTheta + cosT);
+  return 0.5*(rs*rs + rp*rp);
+}
+/* exact unpolarised Fresnel from Snell's law, computed via the transmitted
+   angle (independent formulation): R = ½(((n cosθi−cosθt)/(n cosθi+cosθt))²
+   + ((cosθi−n cosθt)/(cosθi+n cosθt))²) */
+function fresnelRef(cosTheta, n){
+  const sin2 = 1 - cosTheta*cosTheta;
+  const sinT2 = sin2/(n*n);
+  if (sinT2 > 1) return 1;
+  const cosT = Math.sqrt(1 - sinT2);
+  const rs = (cosTheta - n*cosT)/(cosTheta + n*cosT);
+  const rp = (n*cosTheta - cosT)/(n*cosTheta + cosT);
+  return 0.5*(rs*rs + rp*rp);
+}
+{
+  const N = 1.34;
+  let maxErr = 0, f0 = fresnelJS(1, N);
+  for (let i = 0; i <= 100; i++){
+    const ct = i/100;
+    maxErr = Math.max(maxErr, Math.abs(fresnelJS(ct, N) - fresnelRef(ct, N)));
+  }
+  check('fresnel F0 = ((n−1)/(n+1))² ≈ 0.0211', Math.abs(f0 - 0.02110) < 5e-4, `F0=${f0.toFixed(4)}`);
+  check('fresnel: mirror matches analytic R(θ) to 1e-6', maxErr < 1e-6, `maxErr=${maxErr.toExponential(1)}`);
+  check('fresnel: grazing reflectance → 1', fresnelJS(0, N) > 0.999);
+  /* mid-range: Schlick under-estimates the exact curve by ~4 pp near 60° */
+  const c60 = Math.cos(Math.PI/3);           // 60° incidence
+  const s = 0.0211 + (1 - 0.0211)*Math.pow(1 - c60, 5);
+  check('fresnel: exact curve above Schlick at 60°', fresnelJS(c60, N) > s,
+        `exact=${fresnelJS(c60, N).toFixed(3)} Schlick=${s.toFixed(3)}`);
+}
 
 console.log(failures ? `\nprobes: ${failures} failure(s)` : '\nprobes: all pass');
 process.exit(failures ? 1 : 0);

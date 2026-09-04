@@ -28,10 +28,12 @@ import { probePass } from './ocean/probe.js';
 import { webDisp, webDeriv, wgpuActive, initWater } from './webgpu/fftWater.js';
 import { initWebGPU, webgpuSupported } from './webgpu/device.js';
 import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './ocean/ripples.js';
+import { stepShore, shoreTexture, clearShore } from './ocean/shore.js';
 import { oceanU, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
 import { sprayMesh, sprayU } from './app/spray.js';
 import { rainMesh, rainU } from './app/rain.js';
 import { birdsMesh, birdsU } from './app/birds.js';
+import { fishMesh, fishU } from './app/fish.js';
 import { startDemo, stopDemo, updateDemo, demoActive } from './app/demo.js';
 import { initAudio, updateAudio } from './app/audio.js';
 import { blitPass, finalPass } from './post.js';
@@ -45,6 +47,7 @@ import { syncUniforms, eyeAdaptation } from './app/uniformSync.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
 import { renderIBL } from './app/ibl.js';
 import { renderRays } from './app/rays.js';
+import { renderFog } from './app/fog.js';
 import { renderBloom } from './app/bloom.js';
 import { hudTick } from './app/hud.js';
 import { shaderWatch } from './app/shaderWatch.js';
@@ -113,7 +116,7 @@ wireWater();
 
 /* ── scenes ──────────────────────────────────────────────────────────── */
 const sceneA = new THREE.Scene();          // sky + island + buoys
-sceneA.add(skyMesh, terrainMesh, birdsMesh);
+sceneA.add(skyMesh, terrainMesh, birdsMesh, fishMesh);
 buoyMeshes.forEach(b => sceneA.add(b));
 boatMeshes.forEach(b => sceneA.add(b));
 const sceneO = new THREE.Scene();          // water surface
@@ -216,10 +219,11 @@ if (B.water === 'webgpu')
   initWater().then(ok => { if (ok){ wireWater(); SIM.markDirty(); } });
 clearFoam();
 clearRipples();
+clearShore();
 
 /* ── main loop ───────────────────────────────────────────────────────── */
 let simTime = reproStartTime(), last = performance.now();
-let waterY = 0, under = 0, ready = false, simAccum = 0, probeCounter = 0, wetLens = 0;
+let waterY = 0, under = 0, ready = false, simAccum = 0, probeCounter = 0, wetLens = 0, _prevCamY = 0;
 
 /* surface a per-frame exception in the HUD (throttled) instead of letting it
    silently skip the composite → black canvas with a live UI and no clue. */
@@ -284,6 +288,16 @@ function loop(now){
     }
   }
   if (F.ripples && !ctl.paused) stepRipples(dt * P.timeScale, camera.position.x, camera.position.z);
+  /* persistent shore swash (G13): the grid is fixed around the island, so it
+     runs whenever the island exists (open-water scenes skip the empty pass) */
+  if (F.island && !ctl.paused)
+    stepShore(dt * P.timeScale, simTime, waterDispTex(0), waterDispTex(1));
+  oceanU.uShore.value = shoreTexture();
+  const wRad = P.windDir * Math.PI / 180;
+  oceanU.uWindSpeed.value = P.windSpeed;
+  oceanU.uWindDir.value.set(Math.cos(wRad), Math.sin(wRad));
+  terrainMat.uniforms.uShore.value = shoreTexture();
+  terrainMat.uniforms.uTime.value = simTime;
   for (let c = 0; c < CASC; c++) oceanU['uF' + c].value = foamRT[c][SIM.foamIdx].texture;
   oceanU.uRip.value = rippleTexture();
   oceanU.uRipCenter.value.copy(ripCenter);
@@ -297,6 +311,8 @@ function loop(now){
     /* outward heel on the circle: tan φ = a_c/g = U²/(R·g), softened */
     boatU.uHeel.value = -Math.atan(P.boatSpeed * P.boatSpeed /
                                    (boatState.radius * 9.81)) * 2.2;
+    /* hydrodynamic bow-lift pitch trim at planing speeds (3.5° bow rise) */
+    boatU.uPitchTrim.value = Math.min(1.0, P.boatSpeed / 7.2) * (3.5 * Math.PI / 180.0);
     oceanU.uWakeAmp.value = P.wakeAmp;
     oceanU.uBoatPhase.value = boatState.angle;
     oceanU.uBoatR.value = boatState.radius;
@@ -337,6 +353,16 @@ function loop(now){
     birdsU.uAmbient.value.set(0.38 * ba, 0.43 * ba, 0.50 * ba);
   }
 
+  /* ---- tropical fish: procedural school near coral reef ---- */
+  fishMesh.visible = F.island && SUN.night < 0.90;
+  if (fishMesh.visible){
+    fishU.uTime.value = simTime;
+    fishU.uSunColor.value.copy(SUN.color);
+    fishU.uSunDir.value.copy(SUN.dir);
+    const fa = 1 - SUN.night * 0.85;
+    fishU.uAmbient.value.set(0.20 * fa, 0.35 * fa, 0.45 * fa);
+  }
+
   /* ---- falling rain (streak pool; density = the splash-ring knob) ---- */
   rainMesh.visible = F.ripples && P.rain > 0.5 && !under;
   if (rainMesh.visible){
@@ -355,7 +381,10 @@ function loop(now){
       waterY = probeHeight(camera.position.x, camera.position.z);
   } else waterY = 0;
   const wasUnder = under;
-  under = camera.position.y < waterY - 0.06 ? 1 : 0;
+  const camVy = (camera.position.y - (_prevCamY ?? camera.position.y)) / Math.max(dt, 0.001);
+  _prevCamY = camera.position.y;
+  const predCamY = camera.position.y + Math.min(0, camVy * 0.06);
+  under = (camera.position.y < waterY - 0.06 || predCamY < waterY - 0.08) ? 1 : 0;
   oceanU.uUnderwater.value = under;
   finalPass.u.uUnder.value = under;
   finalPass.u.uCamDepth.value = under ? Math.max(0, waterY - camera.position.y) : 0;
@@ -414,6 +443,7 @@ function loop(now){
   /* ---- post chain ---- */
   const sceneTex = taaResolve();       // TAA history (or mainRT when off)
   renderRays(under, sceneTex);
+  renderFog(under, simTime);
   const nBloom = renderBloom(sceneTex);
 
   finalPass.u.uScene.value = sceneTex;
@@ -421,8 +451,14 @@ function loop(now){
   finalPass.u.uBloomStr.value = nBloom > 0 ? P.bloom : 0.0;
   finalPass.u.uDepth.value = T.mainRT.depthTexture;
   finalPass.u.uRays.value  = T.raysRTA.texture;
+  finalPass.u.uFog.value   = T.fogRT.texture;
   finalPass.u.uTexel.value.set(1 / T.RW, 1 / T.RH);
   finalPass.u.uNear.value = camera.near; finalPass.u.uFar.value = camera.far;
+  /* world-ray reconstruction for the underwater depth grading: the
+     jittered projection inverse (matches the depth buffer) + the view
+     inverse (camera world matrix) */
+  finalPass.u.uProjInv.value.copy(camera.projectionMatrixInverse);
+  finalPass.u.uViewInv.value.copy(camera.matrixWorld);
   finalPass.to(null);
   gpuPassEnd();
 

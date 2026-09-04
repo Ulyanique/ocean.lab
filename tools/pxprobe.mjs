@@ -91,6 +91,7 @@ function rawToVisual(kind,buf,w,h){
       r=r/(1+Math.max(0,r));g=g/(1+Math.max(0,g));b=b/(1+Math.max(0,b));
       if(kind==='cloud')a=Math.max(0,Math.min(1,buf[j+3]));
     }else if(kind==='normalFoam'){a=1;}
+    else if(kind==='fog'){a=1;}
     out[j]=Math.round(Math.max(0,Math.min(1,r))*255);
     out[j+1]=Math.round(Math.max(0,Math.min(1,g))*255);
     out[j+2]=Math.round(Math.max(0,Math.min(1,b))*255);
@@ -104,6 +105,7 @@ let failed=false;
 try{
   browser=await launchBrowser();
   for(const id of ids){
+    try{
     const page=await browser.newPage({viewport:{width,height}});
     const errors=[];
     page.on('pageerror',e=>errors.push('pageerror: '+e.message));
@@ -111,6 +113,16 @@ try{
     const url=new URL(base);
     url.searchParams.set('repro','1');url.searchParams.set('scene',id);
     url.searchParams.set('frame',String(frame));url.searchParams.set('seed',String(seed));
+    if(args.tonemap) url.searchParams.set('tonemap',args.tonemap);
+    if(args.fov) url.searchParams.set('fov',args.fov);
+    if(args.fog !== undefined) url.searchParams.set('fog',String(args.fog));
+    if(args.foamThresh !== undefined) url.searchParams.set('foamThresh',String(args.foamThresh));
+    if(args.foamStrength !== undefined) url.searchParams.set('foamStrength',String(args.foamStrength));
+    if(args.h2 !== undefined) url.searchParams.set('h2',String(args.h2));
+    if(args.chop !== undefined) url.searchParams.set('chop',String(args.chop));
+    if(args.disp !== undefined) url.searchParams.set('disp',String(args.disp));
+    if(args.spectral !== undefined) url.searchParams.set('spectral',String(args.spectral));
+    if(args.shore !== undefined) url.searchParams.set('shore',String(args.shore));
     console.log(`── ${id}: ${REPRO_SCENES[id].label}`);
     await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:90_000});
     await page.waitForFunction(()=>{
@@ -124,9 +136,13 @@ try{
     }
     const metrics={
       status,buffers:{},consoleErrors:errors,
-      skyDirectionAgreement:await page.evaluate(()=>window.__OCEAN_REPRO__.skyDirectionAgreement())
+      skyDirectionAgreement:await page.evaluate(()=>window.__OCEAN_REPRO__.skyDirectionAgreement()),
+      skySpectral:await page.evaluate(()=>window.__OCEAN_REPRO__.skySpectral()),
+      shorePersistence:await page.evaluate(()=>window.__OCEAN_REPRO__.shorePersistence()),
+      shoreMemory:await page.evaluate(()=>window.__OCEAN_REPRO__.shoreMemory()),
+      waveAsymmetry:await page.evaluate(()=>window.__OCEAN_REPRO__.waveAsymmetry())
     };
-    for(const kind of ['ldr','hdr','depth','normalFoam','cloud']){
+    for(const kind of ['ldr','hdr','depth','height','normalFoam','cloud','fog']){
       metrics.buffers[kind]=await page.evaluate(k=>window.__OCEAN_REPRO__.metrics(k),kind);
       const cap=await page.evaluate(k=>window.__OCEAN_REPRO__.capture(k),kind);
       const bytes=Buffer.from(cap.data,'base64');
@@ -143,8 +159,24 @@ try{
     const sa=metrics.skyDirectionAgreement;
     console.log(`   ${status.width}×${status.height}, CPU p50 ${status.cpu.medianMs.toFixed(2)} ms, LDR Y50 ${m.luminance.p50.toFixed(3)}, clipped ${(m.clippedFraction*100).toFixed(2)}%`);
     console.log(`   sky registration ${sa.bestOffsetPixels.x},${sa.bestOffsetPixels.y} px (${sa.angularOffsetDeg.toFixed(4)}°), detail r=${sa.bestDetailCorrelation.toFixed(3)}`);
+    const wa=metrics.waveAsymmetry;
+    console.log(`   wave nonlinearity: skewness ${wa.skewness.toFixed(3)}, crest/trough slope ratio ${wa.crestTroughSlopeRatio.toFixed(3)} (${wa.validPixels} px)`);
+    const sp=metrics.skySpectral;
+    console.log(`   sky spectral: core R/B ${sp.coreRB.toFixed(3)} vs rim ${sp.rimRB.toFixed(3)} (core/rim ${sp.aureoleCoreRimRB.toFixed(3)}, aureole/far ${sp.aureoleToFarSkyRB.toFixed(3)}, spectral=${sp.spectralSky})`);
+    const sh=metrics.shorePersistence;
+    console.log(`   shore: foam ${sh.shorelineMeanFoam.toFixed(3)} / mid ${sh.midWaterMeanFoam.toFixed(3)} / open ${sh.openWaterMeanFoam.toFixed(3)} (shore/open ${sh.shorelineToOpenWater.toFixed(3)}, ${sh.validPixels} px)`);
+    const sm=metrics.shoreMemory;
+    console.log(`   swash memory: foam cover ${(sm.foamCoverage*100).toFixed(2)}% (max ${sm.maxFoam.toFixed(3)}), wet cover ${(sm.wetCoverage*100).toFixed(2)}% (max ${sm.maxWet.toFixed(3)})`);
     if(errors.length){failed=true;console.error('   browser errors:',errors.slice(0,5));}
     await page.close();
+    }catch(e){
+      /* One scene failing (GPU context loss, timeout, a navigation that kills
+         the execution context) must not abandon the scenes still queued —
+         especially under --all, where a late crash used to discard every
+         capture that had not been written yet. Report and continue. */
+      failed=true;
+      console.error(`   FAILED ${id}: ${e && e.message ? e.message : e}`);
+    }
   }
 }finally{
   if(browser) await browser.close();

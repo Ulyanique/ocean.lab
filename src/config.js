@@ -23,6 +23,15 @@ export const OCEAN_RMIN = 1.5, OCEAN_RMAX = 24000;
 export const RIP_N    = IS_PHONE ? 256 : 512;   // ripple grid resolution
 export const RIP_SIZE = 170.0;                  // ripple domain extent (m), follows the camera
 
+/* persistent shore-swash memory (G13): a camera-following world-space grid
+   that records how recently each patch of the swash zone was covered by
+   water.  It recharges to 1 where the surface currently covers the beach and
+   decays — channel R (fast) leaves the foam trail, channel G (slow) dries
+   the sand.  Sampled in the VERTEX shaders (surface.js + terrain.js) so it
+   costs no fragment texture unit. */
+export const SHORE_N    = IS_PHONE ? 256 : 512; // swash memory resolution
+export const SHORE_SIZE = 900.0;                // swash memory extent (m), fixed around the island
+
 /* ── F : feature toggles — every component can be switched off at runtime.
         Disabling a feature skips its GPU passes entirely (not just hides it). */
 export const F = {
@@ -58,7 +67,9 @@ export const B = {
      of driving most of the frame to ACES white. */
   tonemap: 'neutral', // neutral | aces | agx | reinhard (post/tonemap)
   clouds:  'raymarch',// physical volumetric layer in every quality mode
-  // planned: water: 'fft', sky: 'preetham', terrain: 'procedural', foam: 'jacobian'
+  water:   'fft',     // fft | gerstner | webgpu
+  fog:     'raymarch',// raymarch | analytical | off
+  sky:     'twoscatter'// twoscatter | preetham
 };
 
 /* Geometry of the volumetric atmosphere, metres.  Only the vertical
@@ -96,6 +107,7 @@ export const Q = {
   cascades:   3,                      // active cascades 1..3 (3 = full detail)
   ssrSteps:   40,                     // SSR ray-march steps 8..64
   cloudSteps: IS_PHONE ? 32 : 48,     // temporal volumetric ray-march steps
+  fogSteps:   IS_PHONE ? 32 : 48,     // low-fog screen-space ray-march steps
   bloomLevels:5,                      // bloom mip chain depth 1..5
   meshRings:  IS_PHONE ? 320 : 480,   // ocean grid rings
   meshSegs:   IS_PHONE ? 480 : 720,   // ocean grid segments
@@ -130,12 +142,15 @@ export const P = {
   // spectrum (JONSWAP + TMA + Donelan-Banner spreading, gravity-capillary dispersion)
   windSpeed: 11.0, windDir: 38.0, fetch: 210.0 /*km*/, depth: 420.0,
   swell: 0.72, spread: 0.62, shortWaves: 0.0075, amplitude: 1.0, choppiness: 1.30,
-  timeScale: 1.0,
+  h2Strength: 1.0, timeScale: 1.0,
   // independent secondary swell (crossed sea)
   swellHs: 0.9, swellPeriod: 11.5, swellDir: 305.0, swellSpread: 0.16,
   // foam
-  foamThreshold: 0.62, foamStrength: 1.05, foamDecay: 0.42, foamAmount: 0.90,
+  foamThreshold: 0.71, foamStrength: 1.05, foamDecay: 1.0, foamAmount: 0.90,
   foamDrift: 1.0, shoreWidth: 2.6, surf: 1.0, sprayAmount: 1.0, marineSnow: 0.6,
+  // persistent shoreline (G13): foam trail left by the receding swash + the
+  // wet sand that dries over time (see ocean/shore.js for the time constants)
+  shoreFoam: 1.0, shoreDecay: 1.0,
   boatSpeed: 7.0, wakeAmp: 1.0,
   // interaction (ripple physics)
   rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0, rainbowGain: 1.0, wetLens: 1.0,
@@ -143,11 +158,16 @@ export const P = {
   // sky / sun
   sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
   mie: 0.0075, mieG: 0.80, sunPower: 2.2, skyGain: 1.0, cloudCover: 0.28,
+  // spectral sky (G6): Ångström wavelength dependence of the aerosol forward
+  // lobe → red core / blue rim on the circumsolar aureole.  The sky-side
+  // counterpart of the water's chromatic refraction (`dispersion`, below).
+  spectralSky: 0.6,
+  fog: 0.45, fogFalloff: 6.0, haze: 1.0,
   nightAmount: 1.0, moonPhase: 1.0, starsCatGain: 1.0, starsProcGain: 1.0,
   eyeAdapt: true, purkinje: 0.7,
   // water optics
   clarity: 1.0, absorbR: 0.34, absorbG: 0.085, absorbB: 0.048,
-  scatter: '#0f5f6b', sss: '#2fbfa2', sssStrength: 1.5, refract: 0.55,
+  scatter: '#0f5f6b', sssStrength: 1.5, refract: 0.55, dispersion: 0.6,
   // render — calibrated for Neutral tonemapping; adaptation is applied on top
   exposure: 0.82, bloom: 0.18, godRays: 0.85, glitter: 1.0,
   wire: false
@@ -166,10 +186,18 @@ export const PRESETS = {
   'Golden hour': { windSpeed: 10.5, fetch: 230, swell: 0.7, choppiness: 1.3, amplitude: 1.0,
     swellHs: 1.1, swellPeriod: 11, sunElev: 5.5, sunAzim: 118, turbidity: 3.4, rayleigh: 2.4,
     cloudCover: 0.42, clarity: 1.0, foamAmount: 0.85, scatter: '#0d5560', exposure: 0.90, bloom: 0.24 },
+  'Закат': { windSpeed: 7.5, fetch: 190, swell: 0.65, choppiness: 1.2, amplitude: 1.0,
+    swellHs: 0.9, swellPeriod: 12, sunElev: -1.5, sunAzim: 270, turbidity: 4.2, rayleigh: 2.7,
+    cloudCover: 0.38, clarity: 0.95, fog: 0.85, foamAmount: 0.7, scatter: '#0c4a55',
+    exposure: 0.78, bloom: 0.26 },
+  'Рассвет': { windSpeed: 5.5, fetch: 150, swell: 0.8, choppiness: 1.05, amplitude: 0.95,
+    swellHs: 0.55, swellPeriod: 14, sunElev: 2.8, sunAzim: 92, turbidity: 3.6, rayleigh: 2.5,
+    cloudCover: 0.26, clarity: 1.25, fog: 0.85, foamAmount: 0.45, scatter: '#0e6270',
+    exposure: 0.88, bloom: 0.22 },
   'Open storm': { windSpeed: 24, fetch: 700, depth: 1500, swell: 0.35, spread: 0.85,
     swellHs: 2.6, swellPeriod: 14, swellDir: 250, choppiness: 1.75, amplitude: 1.15,
     sunElev: 26, turbidity: 7.5, rayleigh: 1.1, clarity: 0.55, cloudCover: 0.8, foamAmount: 1.5,
-    foamStrength: 2.0, foamDecay: 0.28, scatter: '#124049', exposure: 0.74, bloom: 0.16 },
+    foamThreshold: 0.65, foamStrength: 1.0, foamDecay: 0.67, scatter: '#124049', exposure: 0.74, bloom: 0.16 },
   'Glass morning': { windSpeed: 3.2, fetch: 60, swell: 0.95, choppiness: 0.8, amplitude: 0.9,
     swellHs: 0.35, swellPeriod: 15, sunElev: 11, sunAzim: 96, turbidity: 2.0, rayleigh: 2.6,
     cloudCover: 0.08, clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 0.86, bloom: 0.20 },
@@ -189,15 +217,15 @@ export const PRESETS = {
 /* quality presets: one click → coherent set of F/Q switches */
 export const QUALITY_PRESETS = {
   'Минимум': {
-    Q: { scale: 0.6, simRate: 30, cascades: 2, ssrSteps: 12, cloudSteps: 24, bloomLevels: 2, meshRings: 200, meshSegs: 320, gerstner: true },
+    Q: { scale: 0.6, simRate: 30, cascades: 2, ssrSteps: 12, cloudSteps: 24, fogSteps: 24, bloomLevels: 2, meshRings: 200, meshSegs: 320, gerstner: true },
     F: { ssr: false, godRays: false, bloom: false, vignette: false, sss: false, caustics: false }
   },
   'Баланс': {
-    Q: { scale: 1.0, simRate: 0, cascades: 3, ssrSteps: 24, cloudSteps: 36, bloomLevels: 4, meshRings: 360, meshSegs: 540, gerstner: false },
+    Q: { scale: 1.0, simRate: 0, cascades: 3, ssrSteps: 24, cloudSteps: 36, fogSteps: 40, bloomLevels: 4, meshRings: 360, meshSegs: 540, gerstner: false },
     F: { ssr: !IS_PHONE, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
   },
   'Максимум': {
-    Q: { scale: 1.5, simRate: 0, cascades: 3, ssrSteps: 56, cloudSteps: 56, bloomLevels: 5, meshRings: 560, meshSegs: 840, gerstner: false },
+    Q: { scale: 1.5, simRate: 0, cascades: 3, ssrSteps: 56, cloudSteps: 56, fogSteps: 64, bloomLevels: 5, meshRings: 560, meshSegs: 840, gerstner: false },
     F: { ssr: true, godRays: true, bloom: true, vignette: true, sss: true, caustics: true }
   }
 };

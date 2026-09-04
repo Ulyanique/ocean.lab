@@ -2,10 +2,16 @@
    SUN / SKY — Preetham analytic model, CPU-side derived uniforms + dome
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { P, F, ASTRO, SUN_POWER_REF, CLOUD_SLAB, REPRO_MODE } from './config.js';
+import { P, F, ASTRO, SUN_POWER_REF, CLOUD_SLAB, REPRO_MODE, B } from './config.js';
 import { astroNow, starMatrix, planetPositions, astroDate } from './astro.js';
 import { buildStarLUT } from './stars.js';
 import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
+import { defineComponent } from './app/backends.js';
+
+defineComponent('sky', {
+  twoscatter: { label: '2-Scatter + Спектр (G6)' },
+  preetham:   { label: 'Preetham (1-scatter)' }
+}, () => {});
 
 export const SUN = {
   dir:   new THREE.Vector3(0, 1, 0),
@@ -18,6 +24,18 @@ export const SUN = {
      in-scatter, so sun position and the «Сила солнца» slider move all
      components in lockstep. */
   E0: 1,
+  /* Civil-twilight in-scatter energy: the sky is still fed by tangent
+     sunlight after the disc sets (peak just below the horizon, gone by
+     -8°). Carried separately because E0 collapses to zero with the disc. */
+  twilightE: 0,
+  /* Chromaticity of the tangent twilight light (orange at the horizon,
+     deepening toward red as the sun sinks).  A sun below the horizon has
+     zero direct colour, so the afterglow sky band and the marine fog bank
+     borrow this spectrum instead. */
+  twilightColor: new THREE.Vector3(1.0, 0.34, 0.14),
+  /* Scalar intensity of that twilight source, in SUN.color radiance units
+     (dimmed relative to the noon disc). */
+  twilightI: 0,
   /* Spectral source terms retained separately from the active directional
      light. `solarColor` drives the photosphere; `cloudColor` is direct
      sunlight after the slightly shorter path to the cloud layer. */
@@ -80,6 +98,28 @@ export function updateSun(){
                 .multiplyScalar(P.sunPower * vis / SUN_POWER_REF);
   SUN.E0 = (P.sunPower * vis) / SUN_POWER_REF;   // unified E0 (1.0 at default)
 
+  /* Civil-twilight afterglow energy.  Once the disc visibility collapses
+     below the horizon the single-scatter term loses its source, leaving only
+     the neutral L0 floor — the sky goes grey exactly at the moment it should
+     turn warmest.  Feed the in-scatter a decaying tangent-sunlight energy:
+     ramping up from +2°, peaking just under the horizon, gone by -8°. */
+  {
+    const el = P.sunElev;
+    const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    const twUp   = 1.0 - ss(-1.0, 2.0, el);   // 0 at +2° → 1 at -1°
+    const twDown = ss(-8.0, -1.0, el);        // 0 at -8° → 1 at -1°
+    SUN.twilightE = 4.0 * twUp * twDown * (P.sunPower / SUN_POWER_REF);
+    /* Chromaticity of the tangent light: warm orange at the horizon,
+       deepening toward red as the sun sinks deeper below it. */
+    const depth = Math.min(1, Math.max(0, -el / 8.0));  // 0 at 0° → 1 at -8°
+    const tg = 0.34 - 0.20 * depth;
+    const tb = 0.15 - 0.10 * depth;
+    SUN.twilightColor.set(1.0, tg, tb);
+    /* Intensity in SUN.color units: the afterglow is a few tenths of the
+       direct-disc radiance, falling to zero through civil twilight. */
+    SUN.twilightI = 0.20 * twUp * twDown * P.sunPower;
+  }
+
   /* ── night factor: fades in as the sun sinks through twilight ─────── */
   const tw = Math.min(1, Math.max(0, (-P.sunElev - 0.5) / 8.0));   // 0 at -0.5°, 1 at -8.5°
   SUN.night = tw * tw * (3 - 2 * tw) * P.nightAmount;
@@ -99,7 +139,9 @@ export function updateSun(){
      zero when the moon itself is below the horizon */
   const phase = ASTRO.enabled ? astroNow.moonPhase : P.moonPhase;
   const moonUp = Math.max(0, Math.min(1, (SUN.moonDir.y + 0.02) * 12));
-  const moonI = 0.045 * phase * SUN.night * P.sunPower * moonUp;
+  /* Moon irradiance: increased to 0.12 so moonlit sea surfaces produce
+     a rich, beautiful moon glitter path and realistic night ocean exposure. */
+  const moonI = 0.12 * phase * SUN.night * P.sunPower * moonUp;
   SUN.moonColor.set(0.62 * moonI, 0.74 * moonI, 1.0 * moonI);
 
   /* while night rules, the shading light becomes the moon.
@@ -153,7 +195,9 @@ const _moonHeightMap = moonTexture(_moonHeightUrl, false,
 export const SKY_U = {
   uSunDir:{ value: SUN.dir }, uSolarColor:{ value: SUN.solarColor },
   uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
-  uSunE:{ value: SUN.E }, uE0:{ value: SUN.E0 }, uMieG:{ value: P.mieG }, uSkyGain:{ value: P.skyGain },
+  uSunE:{ value: SUN.E }, uE0:{ value: SUN.E0 }, uTwilightE:{ value: 0 }, uTwilightColor:{ value: SUN.twilightColor }, uMieG:{ value: P.mieG }, uSpectral:{ value: P.spectralSky }, uSkyGain:{ value: P.skyGain },
+  uHaze:{ value: 0.0 },
+  uMultiScatter:{ value: 0.13 }, uMSColor:{ value: new THREE.Vector3(1, 1, 1) },
   uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
   /* volumetric cloud backend (clouds.js) — values driven per frame there */
   uCloudMode:{ value: 0 }, uCloudRef:{ value: 1.0 }, uClHalfXZ:{ value: 6000 },
@@ -163,19 +207,44 @@ export const SKY_U = {
   uMoonColorMap:{ value: _moonColorMap }, uMoonHeightMap:{ value: _moonHeightMap },
   uMoonTexel:{ value: _moonTexel },
   uStarRot:{ value: new THREE.Matrix3() }, uSunTrue:{ value: SUN.trueDir },
-  uStarIdx:{ value: _starLUT.idxTex }, uStarList:{ value: _starLUT.listTex },
+  uStarAtlas:{ value: _starLUT.atlasTex },
   uPlanets:{ value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
-  uStarsCat:{ value: 1 }, uStarsProc:{ value: 0 }, uRainbow:{ value: 0 },
+  uStarsCat:{ value: 1 }, uStarsProc:{ value: 0 }, uRainbow:{ value: 0 }, uLightningFlash:{ value: 0 },
   uViewport:{ value: new THREE.Vector2(1, 1) }, uPixelAngle:{ value: 0.001 }
 };
 const _sm = new Float64Array(9);
 let _planetTimer = 0, _reproPlanetsReady = false;
 export function refreshSkyUniforms(skySimple, cloudCover, t){
   updateSun();
+  const isPreetham = B.sky === 'preetham';
   SKY_U.uSunE.value = SUN.E;
   SKY_U.uE0.value = SUN.E0;
+  SKY_U.uTwilightE.value = SUN.twilightE;
+  SKY_U.uTwilightColor.value.copy(SUN.twilightColor);
   SKY_U.uMieG.value = P.mieG;
+  SKY_U.uSpectral.value = isPreetham ? 0.0 : P.spectralSky;
   SKY_U.uSkyGain.value = P.skyGain;
+  /* Marine haze (sea-salt aerosol + humidity, m^-1): the clear-day base is
+     ~9e-5 (~25-40 km visibility, the characteristic hazy marine horizon);
+     it triples through twilight as the air cools and fog forms, giving dawn
+     and dusk their low golden/grey haze.  P.haze scales the whole profile
+     (1 = clear-day reference, 0 = crystal air, up to ~4 = thick haze). */
+  {
+    const s = P.sunElev;
+    const tw = Math.min(1, Math.max(0, 1.0 - Math.abs(s)/8.0));
+    SKY_U.uHaze.value = 9.0e-5*P.haze*(1.0 + 2.2*tw*tw*(3.0 - 2.0*tw));
+  }
+  /* Multiple scattering grows with the slant path (longer at low sun); its
+     colour is the chromaticity of the extincted solar spectrum — white at
+     noon, orange-red at sunset.  Max-channel normalised so the peak channel
+     is 1 and energy is carried by uMultiScatter. */
+  if (isPreetham){
+    SKY_U.uMultiScatter.value = 0.0;
+  } else {
+    SKY_U.uMultiScatter.value = 0.13 + 0.09*(1.0 - Math.min(1, Math.abs(P.sunElev)/14.0));
+    const m = Math.max(SUN.solarColor.x, SUN.solarColor.y, SUN.solarColor.z, 1e-4);
+    SKY_U.uMSColor.value.set(SUN.solarColor.x/m, SUN.solarColor.y/m, SUN.solarColor.z/m);
+  }
   SKY_U.uSkySimple.value = skySimple ? 1 : 0;
   SKY_U.uCloudCover.value = cloudCover;
   SKY_U.uCloudTime.value = t;

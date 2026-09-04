@@ -16,6 +16,7 @@
 
    Usage:  node tools/harness/run.mjs
    ══════════════════════════════════════════════════════════════════════ */
+import { readFileSync } from 'node:fs';
 import { makeGL } from './gl2.js';
 import { installGlobals, W, H } from './dom.js';
 
@@ -146,6 +147,27 @@ check('auto quality cannot replace volumetric clouds at its scale floor',
       BACKENDS.clouds === 'raymarch' && cloudsActive());
 Q.auto = savedAuto; Q.scale = savedScale;
 
+check('fog backend registry provides raymarch, analytical, off',
+      JSON.stringify(listBackends('fog').map(x => x[0])) === JSON.stringify(['raymarch', 'analytical', 'off']));
+check('sky backend registry provides twoscatter, preetham',
+      JSON.stringify(listBackends('sky').map(x => x[0])) === JSON.stringify(['twoscatter', 'preetham']));
+setBackend('fog', 'analytical'); clearFrameErrors(); frames(3);
+check('analytical fog backend frames clean', frameErrors.length === 0,
+      frameErrors[0] && String(frameErrors[0].message));
+setBackend('fog', 'off'); clearFrameErrors(); frames(3);
+check('disabled fog backend frames clean', frameErrors.length === 0,
+      frameErrors[0] && String(frameErrors[0].message));
+setBackend('fog', 'raymarch'); clearFrameErrors(); frames(3);
+check('restored raymarch fog backend frames clean', frameErrors.length === 0,
+      frameErrors[0] && String(frameErrors[0].message));
+
+setBackend('sky', 'preetham'); clearFrameErrors(); frames(3);
+check('preetham sky backend frames clean', frameErrors.length === 0,
+      frameErrors[0] && String(frameErrors[0].message));
+setBackend('sky', 'twoscatter'); clearFrameErrors(); frames(3);
+check('restored twoscatter sky backend frames clean', frameErrors.length === 0,
+      frameErrors[0] && String(frameErrors[0].message));
+
 console.log('── D: every quality mode keeps volumetric clouds');
 clearFrameErrors();
 const resBefore = gl.drawsOf('tCurrent').length;
@@ -158,7 +180,7 @@ check('raymarch frames clean', frameErrors.length === 0, frameErrors[0] && Strin
 console.log('── E: tonemap → agx');
 const { finalPass } = await import('../../src/post.js');
 setBackend('tonemap', 'agx');
-check('composite shader has agx1()', (finalPass.mat.fragmentShader || '').includes('agx1'));
+check('composite shader uses the reference AgX (agxContrast)', (finalPass.mat.fragmentShader || '').includes('agxContrast'));
 clearFrameErrors();
 frames(10);
 check('agx frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
@@ -315,33 +337,59 @@ check('environment refresh is amortized to one face every other frame',
 check('IBL frames clean', frameErrors.length === 0,
   frameErrors[0] && String(frameErrors[0].message));
 
-console.log('── L: foam production calibrated to Monahan spray law');
+console.log('── L: foam — λmin breaking recharge + Monahan-calibrated λT');
 const {
-  foamPass, monahanFactor, MONAHAN_REF_U10, MONAHAN_P,
+  foamPass, monahanFactor, MONAHAN_REF_U10, MONAHAN_P, FOAM_TAU_REF,
+  FOAM_LAMBDA_T_REF, FOAM_LAMBDA_T_SLOPE, MONAHAN_W_REF,
 } = await import('../../src/ocean/foam.js');
-const uMon = () => foamPass.u.uMonahan.value;
-/* normalization anchor: the reference wind maps to 1.0 (default look kept) */
+const { stepFoam } = await import('../../src/ocean/foam.js');
+const { resRT } = await import('../../src/ocean/sim.js');
+const dummyTex = resRT[0].textures[0];
+/* Monahan law anchors the calibration (W = 3.84e-6·U10^3.41) */
 check('monahanFactor(ref U10=11) = 1.0', Math.abs(monahanFactor(MONAHAN_REF_U10) - 1.0) < 1e-12,
   `f(11)=${monahanFactor(MONAHAN_REF_U10)}`);
 check('exponent matches the law (3.41)', MONAHAN_P === 3.41);
-check('production follows W(U10)/W(ref): f(20)≈7.68',
-  Math.abs(monahanFactor(20) - Math.pow(20 / MONAHAN_REF_U10, 3.41)) < 1e-9 &&
-  Math.abs(monahanFactor(20) - 7.681) < 0.02, `f(20)=${monahanFactor(20).toFixed(3)}`);
-check('onset gate: f(5) < 0.1, f(6) > 0.1',
-  monahanFactor(5) < 0.1 && monahanFactor(6) > 0.1,
-  `f(5)=${monahanFactor(5).toFixed(3)} f(6)=${monahanFactor(6).toFixed(3)}`);
-/* live uniform tracks the wind through the sim (stepFoam) */
-check('live uMonahan ≈ 1.0 at default U10=11', Math.abs(uMon() - 1.0) < 1e-6, 'uMon=' + uMon());
-P.windSpeed = 20.0; frames(12);
-check('uMonahan rises with wind (U10=20 → ≈7.68)',
-  Math.abs(uMon() - monahanFactor(20)) < 1e-6, `uMon=${uMon().toFixed(3)}`);
-P.windSpeed = 5.0; frames(12);
-check('uMonahan near-off in light wind (U10=5 → <0.1)', uMon() < 0.1, `uMon=${uMon().toFixed(3)}`);
+check('W(ref U10=11) ≈ 1.37%', Math.abs(MONAHAN_W_REF - 0.01366) < 1e-4,
+  `W(11)=${(MONAHAN_W_REF*100).toFixed(2)}%`);
+/* binary recharge + decay (paper model), not unbounded amplitude injection */
+check('foam FS recharges Θ(λT−λmin) then decays',
+  foamPass.mat.fragmentShader.includes('max(p, recharge)') &&
+  foamPass.mat.fragmentShader.includes('lambdaMin < uThresh'));
+/* λT is wind-dependent: the λmin CDF shifts with U10 (calibrated slope) */
+check('λT slope ≈ 0.0034 per m/s', FOAM_LAMBDA_T_SLOPE > 0.0025 && FOAM_LAMBDA_T_SLOPE < 0.0045,
+  `slope=${FOAM_LAMBDA_T_SLOPE}`);
+check('λT anchors at 0.71 at the reference wind', Math.abs(FOAM_LAMBDA_T_REF - 0.71) < 1e-9);
+/* live uThresh tracks the wind through stepFoam */
+const threshAt = (wind) => { P.windSpeed = wind; stepFoam(0, dummyTex, 1/60); return foamPass.u.uThresh.value; };
+check('uThresh ≈ λT(ref) at U10=11', Math.abs(threshAt(11.0) - FOAM_LAMBDA_T_REF) < 1e-6,
+  `t=${threshAt(11.0).toFixed(4)}`);
+check('uThresh rises at U10=24 (λT + slope·13)',
+  Math.abs(threshAt(24.0) - (FOAM_LAMBDA_T_REF + FOAM_LAMBDA_T_SLOPE*13)) < 1e-6,
+  `t24=${threshAt(24.0).toFixed(4)}`);
+check('uThresh falls at U10=8 (λT − slope·3)',
+  Math.abs(threshAt(8.0) - (FOAM_LAMBDA_T_REF - FOAM_LAMBDA_T_SLOPE*3)) < 1e-6,
+  `t8=${threshAt(8.0).toFixed(4)}`);
 P.windSpeed = 11.0;
+
+/* λmin breaking criterion + persistent cascade-dependent decay */
+{
+  const { CASC_L } = await import('../../src/config.js');
+  const decay = (c) => { stepFoam(c, dummyTex, 1/60); return foamPass.u.uDecay.value; };
+  const d0 = decay(0), d1 = decay(1), d2 = decay(2);
+  /* τ ≈ 3.9·√(L/Lref): longer cascade (larger tile) ⇒ smaller decay rate */
+  check('foam decay τ follows √(L/Lref): cascade 0 slowest', d0 < d1 && d1 < d2,
+        `d0=${d0.toFixed(3)} d1=${d1.toFixed(3)} d2=${d2.toFixed(3)}`);
+  const tau0 = 1/d0;
+  check('foam τ at reference length ≈ 3.9 s',
+        Math.abs(tau0 - FOAM_TAU_REF) < 1e-6, `τ0=${tau0.toFixed(3)}`);
+  /* ratio follows the tile-size square root exactly */
+  check('decay ratio matches √(Lc/L0)',
+        Math.abs(d1/d0 - Math.sqrt(CASC_L[0]/CASC_L[1])) < 1e-6 &&
+        Math.abs(d2/d0 - Math.sqrt(CASC_L[0]/CASC_L[2])) < 1e-6);
+}
 clearFrameErrors();
 frames(5);
-check('restored to 1.0, frames clean', Math.abs(uMon() - 1.0) < 1e-6 && frameErrors.length === 0,
-  `uMon=${uMon().toFixed(3)} ${frameErrors[0] && String(frameErrors[0].message)}`);
+check('foam frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
 
 console.log('── M: WebGPU water backend (lazy init + compute + handoff)');
 {
@@ -387,7 +435,7 @@ console.log('── M: WebGPU water backend (lazy init + compute + handoff)');
 console.log('── N: sky/cloud continuity + physical overcast');
 {
   const { volPass, shadowPass } = await import('../../src/clouds.js');
-  const { skyMat } = await import('../../src/sky.js');
+  const { skyMat, refreshSkyUniforms } = await import('../../src/sky.js');
   const vf = volPass.mat.fragmentShader, sf = shadowPass.mat.fragmentShader;
   check('volume has no finite XZ hit box', !vf.includes('hitBox') && vf.includes('hitLayer'));
   check('a ray missing the layer preserves clear sky and closes overcast seam',
@@ -407,11 +455,28 @@ console.log('── N: sky/cloud continuity + physical overcast');
   check('overcast frames clean', frameErrors.length === 0,
         frameErrors[0] && String(frameErrors[0].message));
   P.cloudCover = 0.28;
+  /* Night: the scattered-sky energy (haze/fog, which also tint the ambient
+     fill and the multiply-scattered glow) must collapse with the sky,
+     otherwise clouds keep a fixed blue floor brighter than the moonless
+     sky (the reported "bright clouds at night"). */
+  P.sunElev = -25; refreshSkyUniforms(false, P.cloudCover, 0);
+  frames(1);
+  check('cloud sky-light (haze) collapses at night',
+        volPass.u.uHazeColor.value.x < 0.10,
+        'got ' + volPass.u.uHazeColor.value.x.toFixed(3));
+  P.sunElev = 17; refreshSkyUniforms(false, P.cloudCover, 0);
+  frames(1);
+  check('cloud sky-light (haze) restored in daylight',
+        volPass.u.uHazeColor.value.x > 0.70,
+        'got ' + volPass.u.uHazeColor.value.x.toFixed(3));
+  check('moon beam keeps physical strength at night (no scotopic boost)',
+        volPass.u.uSunStrength.value === 3.0,
+        'got ' + volPass.u.uSunStrength.value.toFixed(2));
 }
 
 console.log('── O: calibrated celestial sources + gaze adaptation');
 {
-  const { skyMat, SUN, refreshSkyUniforms } = await import('../../src/sky.js');
+  const { skyMat, SUN, SKY_U, refreshSkyUniforms } = await import('../../src/sky.js');
   const { camera } = await import('../../src/gfx.js');
   const { eyeAdaptation, eyeAdaptationState } = await import('../../src/app/uniformSync.js');
   const fs = skyMat.fragmentShader;
@@ -421,7 +486,7 @@ console.log('── O: calibrated celestial sources + gaze adaptation');
   check('moon phase uses a rough-regolith Lommel-Seeliger response',
         fs.includes('float lommel =') && fs.includes('phaseCos = clamp(2.0*uMoonPhase'));
   check('solar photosphere and atmospheric aureole have separate HDR budgets',
-        fs.includes('uSolarColor*(64.0*sunLimb') && fs.includes('res += solarDisc(dir, ct)'));
+        fs.includes('uSolarColor*(64.0*sunLimb') && fs.includes('res += solarDisc(dir, dot(dir, uSunTrue))'));
   check('sky removed non-linear low-sun energy boosts',
         !fs.includes('pow(E*((bR+bM)/tot)*(1.0 - Fex), vec3(1.5))')
         && !fs.includes('pow(E*((bR+bM)/tot)*Fex, vec3(0.5))'));
@@ -444,6 +509,87 @@ console.log('── O: calibrated celestial sources + gaze adaptation');
   const away = eyeAdaptationState();
   check('looking away restores daylight target', away.glare < 0.01 && away.target > 0.65,
         `glare=${away.glare.toFixed(3)} target=${away.target.toFixed(3)}`);
+
+  /* Marine-haze (aerial perspective) driver: a clear-day base that ramps
+     up through twilight — feeds the shared aerialT() in water + terrain. */
+  P.sunElev = 17; refreshSkyUniforms(false, P.cloudCover, 0);
+  const hazeNoon = SKY_U.uHaze.value;
+  P.sunElev = 3; refreshSkyUniforms(false, P.cloudCover, 0);
+  const hazeTwilight = SKY_U.uHaze.value;
+  P.sunElev = 17; refreshSkyUniforms(false, P.cloudCover, 0);
+  check('marine haze is present in daylight', hazeNoon > 8e-5 && hazeNoon < 1e-4,
+        'got ' + hazeNoon.toExponential(2));
+  check('marine haze strengthens through twilight', hazeTwilight > hazeNoon*1.5,
+        `noon=${hazeNoon.toExponential(2)} twilight=${hazeTwilight.toExponential(2)}`);
+
+  /* Multiple scattering: present, and its tint follows the sun's spectral
+     extinction (warm at low sun, near-white at noon). */
+  P.sunElev = 3; refreshSkyUniforms(false, P.cloudCover, 0);
+  const lowR = SKY_U.uMSColor.value.x, lowB = SKY_U.uMSColor.value.z;
+  P.sunElev = 40; refreshSkyUniforms(false, P.cloudCover, 0);
+  const noonR = SKY_U.uMSColor.value.x, noonB = SKY_U.uMSColor.value.z;
+  P.sunElev = 17; refreshSkyUniforms(false, P.cloudCover, 0);
+  check('multiple scattering is active', SKY_U.uMultiScatter.value > 0.10,
+        'got ' + SKY_U.uMultiScatter.value.toFixed(3));
+  check('multiple-scatter tint warms at low sun',
+        (lowR - lowB) > (noonR - noonB) + 0.1,
+        `low=${lowR.toFixed(2)},${lowB.toFixed(2)} noon=${noonR.toFixed(2)},${noonB.toFixed(2)}`);
+
+  /* Volumetric low fog (Phase C): a screen-space raymarch bank that is
+     subtle at noon and thickens through twilight; its light follows the
+     solar spectrum (uniforms carry SUN.color, not a fixed tint). */
+  {
+    const { renderFog } = await import('../../src/app/fog.js');
+    const { fogPass, finalPass } = await import('../../src/post.js');
+    P.sunElev = 17; refreshSkyUniforms(false, P.cloudCover, 0);
+    renderFog(false, 0); const fogNoon = fogPass.u.uDensity.value;
+    P.sunElev = 2; refreshSkyUniforms(false, P.cloudCover, 0);
+    renderFog(false, 0); const fogTwilight = fogPass.u.uDensity.value;
+    P.sunElev = 17; refreshSkyUniforms(false, P.cloudCover, 0);
+    renderFog(false, 0);
+    check('low fog is present in daylight', fogNoon > 0.002 && fogNoon < 0.04,
+          'got ' + fogNoon.toFixed(4));
+    check('low fog thickens through twilight', fogTwilight > fogNoon*1.4,
+          `noon=${fogNoon.toFixed(4)} twilight=${fogTwilight.toFixed(4)}`);
+    check('fog composite gated above water only',
+          finalPass.u.uFogOn.value === 1 && fogPass.u.uDepth.value != null);
+    check('fog FS integrates transmittance × scene + in-scatter',
+          finalPass.mat.fragmentShader.includes('col*fg.a + fg.rgb') ||
+          finalPass.mat.fragmentShader.includes('col*fg.a+fg.rgb'));
+  }
+
+  /* Phase 1 water optics: exact dielectric Fresnel + spectral crest SSS. */
+  {
+    const fs = oceanMat.fragmentShader;
+    check('water: exact dielectric fresnel replaces Schlick',
+          fs.includes('WATER_IOR = 1.34') &&
+          fs.includes('float fresnel(float cosTheta)') &&
+          !fs.includes('0.02 + 0.98*pow(1.0'));
+    check('water: fresnel drives blend, specular and SSR early-out',
+          /Fr\s*=\s*fresnel\(ct\)/.test(fs) &&
+          /Fs\s*=\s*fresnel\(sat\(dot\(H, V\)\)\)/.test(fs) &&
+          /Fr0\s*=\s*fresnel\(ct0\)/.test(fs));
+    check('water: SSS is spectral (sun spectrum × exp(−uAbsorb·d)), no flat tint',
+          fs.includes('exp(-uAbsorb*path)') &&
+          fs.includes('sssCol = sunC*T*hg') &&
+          !fs.includes('uSSSColor*'));
+    check('water: SSS uses a Henyey–Greenstein forward lobe (no pow4)',
+          fs.includes('1.0 + g*g - 2.0*g*mu') &&
+          !fs.includes('pow(sat(dot(V, -rd)), 4.0)'));
+    check('water: flat uSSSColor uniform removed',
+          !('uSSSColor' in oceanU));
+    /* chromatic refraction (G2): three taps, blue shifts less than red */
+    check('water: chromatic refraction (WATER_N + R/G/B taps)',
+          fs.includes('WATER_N = vec3(1.336, 1.340, 1.344)') &&
+          fs.includes('col.r = texture(uSceneColor, clamp(ruv + disp') &&
+          fs.includes('col.g = texture(uSceneColor, ruv)') &&
+          fs.includes('col.b = texture(uSceneColor, clamp(ruv - disp'));
+    const dispSaved = P.dispersion;
+    P.dispersion = 0.75; syncUniforms(1234.0);
+    check('water: uDispersion follows P.dispersion', oceanU.uDispersion.value === 0.75,
+          'uDispersion=' + oceanU.uDispersion.value);
+    P.dispersion = dispSaved; syncUniforms(1234.0);
+  }
 }
 
 console.log('── P: yacht scale, offshore route and preview terrain clearance');
@@ -470,6 +616,120 @@ console.log('── P: yacht scale, offshore route and preview terrain clearance
   check('preview camera is clamped above generated terrain',
         pos.y >= terrainHeightAt(pos.x, pos.z) + 3.99 &&
         look.y >= terrainHeightAt(look.x, look.z) + 1.79);
+}
+
+console.log('── Q: second-order Stokes nonlinearity (H2, G12)');
+{
+  const { P } = await import('../../src/config.js');
+  const { WGSL_SPEC } = await import('../../src/webgpu/wgsl.js');
+  check('h2Strength shipped at 1.0 (physical 2nd harmonic)',
+        Math.abs(P.h2Strength - 1.0) < 1e-9, 'h2=' + P.h2Strength);
+  /* same physics in all three backends */
+  const fftSrc = readFileSync(new URL('../../src/ocean/fft.js', import.meta.url), 'utf8');
+  const gerSrc = readFileSync(new URL('../../src/ocean/gerstner.js', import.meta.url), 'utf8');
+  check('fft specPass: h2(k) = (k/2)·h(k/2)² with the deep-water fade',
+        fftSrc.includes('uH2*(kl*0.5)') && fftSrc.includes('int(uN)/4') &&
+        fftSrc.includes('smoothstep(0.5, 2.0, kl*0.5*uDepth)'));
+  check('gerstner: per-wave η2 = (k·a²/2)·cos 2θ',
+        gerSrc.includes('uH2*(0.5*kl*a*a)') && gerSrc.includes('cos(2.0*ph)'));
+  check('wgsl spec: same h2 harmonic',
+        WGSL_SPEC.includes('h2: f32') && WGSL_SPEC.includes('2.0*hh.x*hh.y'));
+  /* the harmonic is added to the height (and its derivatives) but NOT to
+     the horizontal displacement that feeds the λmin foam criterion */
+  check('fft keeps the Jacobian on the linear field (h, not ht)',
+        fftSrc.includes('cmul(h,  vec2(kn.y, -kn.x))') &&
+        fftSrc.includes('cmul(h,  vec2(k.x*k.x/kl, k.y*k.y/kl))'));
+  /* Pack2 = Dy + i·dDx/dz carries TWO different fields through one complex
+     IFFT: the real half is the height (ht, with the Stokes harmonic), the
+     imaginary half is a Jacobian term and must stay linear (h). A cmul() on
+     ht builds both halves from ht and leaks h2 into dDx/dz, biasing λmin. */
+  check('fft: dDx/dz half of Pack2 stays linear (no h2 leak via cmul(ht))',
+        fftSrc.includes('vec2(ht.x - kxz*h.y, ht.y + kxz*h.x)') &&
+        !/cmul\(ht,\s*vec2\(1\.0/.test(fftSrc));
+  check('wgsl: dDx/dz half of Pack2 stays linear too',
+        WGSL_SPEC.includes('vec2<f32>(ht.x - kxz*h.y, ht.y + kxz*h.x)') &&
+        !/cmul\(ht,\s*vec2<f32>\(1\.0/.test(WGSL_SPEC));
+  /* toggling the strength is crash-free on the live pipeline */
+  P.h2Strength = 0.0; clearFrameErrors(); frames(5);
+  check('h2=0 frames clean (linear ocean)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  P.h2Strength = 2.0; clearFrameErrors(); frames(5);
+  check('h2=2 frames clean (stress)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  P.h2Strength = 1.0; clearFrameErrors(); frames(5);
+  check('h2=1 frames clean (restored)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
+console.log('── R: spectral sky aureole (G6)');
+{
+  const { P } = await import('../../src/config.js');
+  const coreSrc = readFileSync(new URL('../../src/shaders/sky/core.js', import.meta.url), 'utf8');
+  const uniSrc  = readFileSync(new URL('../../src/shaders/sky/uniforms.js', import.meta.url), 'utf8');
+  check('spectralSky shipped on (Ångström aureole, default 0.6)',
+        Math.abs(P.spectralSky - 0.6) < 1e-9, 'spectral=' + P.spectralSky);
+  check('sky core: per-channel HG lobe for the aureole',
+        coreSrc.includes('hgPhase3') && coreSrc.includes('uSpectral'));
+  check('aureole asymmetry λ-ordered (red g > blue g)',
+        coreSrc.includes('uMieG + 0.05*uSpectral') && coreSrc.includes('uMieG - 0.05*uSpectral'));
+  check('uSpectral declared in the shared sky uniforms',
+        uniSrc.includes('uniform float uSpectral'));
+  /* toggling is crash-free on the live pipeline */
+  P.spectralSky = 0.0; clearFrameErrors(); frames(5);
+  check('spectral=0 frames clean (achromatic lobe)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  P.spectralSky = 1.0; clearFrameErrors(); frames(5);
+  check('spectral=1 frames clean (stress)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  P.spectralSky = 0.6; clearFrameErrors(); frames(5);
+  check('spectral=0.6 frames clean (restored)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
+console.log('── S: persistent shore swash (G13)');
+{
+  const { P, F, SHORE_N, SHORE_SIZE } = await import('../../src/config.js');
+  const shoreSrc = readFileSync(new URL('../../src/ocean/shore.js', import.meta.url), 'utf8');
+  const surfSrc  = readFileSync(new URL('../../src/ocean/surface.js', import.meta.url), 'utf8');
+  const terrSrc  = readFileSync(new URL('../../src/terrain.js', import.meta.url), 'utf8');
+  const { SHORE_TAU_FOAM, SHORE_TAU_WET } = await import('../../src/ocean/shore.js');
+  check('swash memory is an island-fixed world grid (SHORE_N/SHORE_SIZE)',
+        Number.isInteger(SHORE_N) && SHORE_N > 0 && SHORE_SIZE > 0,
+        `N=${SHORE_N} size=${SHORE_SIZE}`);
+  /* the receding-wave persistence is two exponentials with different τ */
+  const foamDecay = t => Math.exp(-t / SHORE_TAU_FOAM);
+  const wetDecay  = t => Math.exp(-t / SHORE_TAU_WET);
+  check('fast foam trail reaches 1/e after ~6 s', Math.abs(foamDecay(6) - 1/Math.E) < 1e-6,
+        'tauFoam=' + SHORE_TAU_FOAM);
+  check('slow wet sand reaches 1/e after ~30 s', Math.abs(wetDecay(30) - 1/Math.E) < 1e-6,
+        'tauWet=' + SHORE_TAU_WET);
+  check('wet sand outlasts foam 5× (6 s vs 30 s)', Math.abs(wetDecay(6) - 0.8187) < 1e-3,
+        'wet(6s)=' + wetDecay(6).toFixed(3));
+  check('P.shoreDecay scales both channel rates (faster drying slider)',
+        shoreSrc.includes('P.shoreDecay/SHORE_TAU_FOAM') && shoreSrc.includes('P.shoreDecay/SHORE_TAU_WET'));
+  check('two persistence channels: fast foam (R) + slow wet sand (G)',
+        shoreSrc.includes('uDecayR') && shoreSrc.includes('uDecayG') &&
+        shoreSrc.includes('.rg'));
+  check('recharge-when-covered, decay-when-exposed (max form)',
+        shoreSrc.includes('max(prev') && shoreSrc.includes('covered'));
+  check('edge fade so the clamped border never smears foam',
+        shoreSrc.includes('smoothstep(0.46, 0.5'));
+  check('surface reads the trail in the VERTEX shader (no fragment sampler cost)',
+        surfSrc.includes('vShoreTrail') && surfSrc.includes('uShore'));
+  check('terrain wet sand reads the slow channel in the VERTEX shader',
+        terrSrc.includes('vShoreWet') && terrSrc.includes('uShore'));
+  check('shore foam strength ships on (P.shoreFoam = 1)',
+        Math.abs(P.shoreFoam - 1.0) < 1e-9, 'shoreFoam=' + P.shoreFoam);
+  /* toggling the strength is crash-free on the live pipeline */
+  P.shoreFoam = 0.0; clearFrameErrors(); frames(5);
+  check('shoreFoam=0 frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  P.shoreFoam = 2.0; clearFrameErrors(); frames(5);
+  check('shoreFoam=2 frames clean (stress)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+  P.shoreFoam = 1.0; clearFrameErrors(); frames(5);
+  check('shoreFoam=1 frames clean (restored)', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
 }
 
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));

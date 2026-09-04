@@ -5,7 +5,7 @@
    Wave-derived caustics and aerial fog in the material.
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { TERRAIN_SIZE, TERRAIN_RES, CASC_L, ISL } from './config.js';
+import { TERRAIN_SIZE, TERRAIN_RES, CASC_L, SHORE_SIZE, ISL } from './config.js';
 import { step } from './gfx.js';
 import { SKY_U, SUN, mix2 } from './sky.js';
 import { GL_HEAD, GL_SKY, GL_NOISE } from './shaders/chunks.js';
@@ -235,7 +235,11 @@ export const terrainMat = new THREE.RawShaderMaterial({
     uSunColor:{ value: SUN.color },
     uDeriv1:{ value: null }, uDeriv2:{ value: null },
     uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] },
-    uCaustics:{ value: 1.0 }, uTime:{ value: 0 }, uFogDensity:{ value: 0.000085 },
+    uCaustics:{ value: 1.0 }, uTime:{ value: 0 },
+    /* persistent shore swash memory (G13) — wet sand that dries over time.
+       Sampled in the VERTEX shader (terrain fragment keeps 9 of 16 units). */
+    uShore:{ value: null },
+    uShoreSize:{ value: SHORE_SIZE },
     /* IBL (app/ibl.js): normal-dependent sky irradiance + env reflection */
     uIrrad:{ value: irradRT.texture }, uIrradSpec:{ value: specRT.texture },
     uIrradK:{ value: IBL_GAIN }
@@ -243,18 +247,31 @@ export const terrainMat = new THREE.RawShaderMaterial({
   vertexShader: `${GL_HEAD}
 in vec3 position; in vec3 normal;
 uniform mat4 modelViewMatrix, projectionMatrix, modelMatrix;
-out vec3 vW; out vec3 vN;
+uniform sampler2D uShore;           // island-fixed swash memory (G13)
+uniform float uShoreSize, uTime;
+out vec3 vW; out vec3 vN; out float vShoreWet;
 void main(){
-  vW = (modelMatrix*vec4(position,1.0)).xyz;
+  vec3 wpos = (modelMatrix*vec4(position,1.0)).xyz;
+  /* Wind-driven foliage sway: island jungle canopy sways subtly with wind dynamics */
+  if (wpos.y > 2.0 && normal.y > 0.25){
+    float hFac = clamp((wpos.y - 2.0) * 0.06, 0.0, 1.0);
+    float sway = sin(uTime*2.2 + wpos.x*0.12 + wpos.z*0.18)*0.20 + cos(uTime*1.6 + wpos.z*0.22)*0.14;
+    wpos.x += sway * hFac;
+    wpos.z += sway * 0.75 * hFac;
+  }
+  vW = wpos;
   vN = normalize(mat3(modelMatrix)*normal);
-  gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);
+  /* slow channel (G) = recently covered → wet sand, drying over ~30 s */
+  vec2 suv = vW.xz/uShoreSize + 0.5;
+  vShoreWet = textureLod(uShore, suv, 0.0).g;
+  gl_Position = projectionMatrix*viewMatrix*vec4(vW,1.0);
 }`,
   fragmentShader: `${GL_HEAD}${GL_SKY}${GL_NOISE}
-in vec3 vW; in vec3 vN;
+in vec3 vW; in vec3 vN; in float vShoreWet;
 uniform vec3  uCamPos, uSunColor, uIrradK;
 uniform sampler2D uDeriv1, uDeriv2;
 uniform samplerCube uIrrad, uIrradSpec;
-uniform float uL1, uL2, uCaustics, uTime, uFogDensity;
+uniform float uL1, uL2, uCaustics, uTime;
 layout(location=0) out vec4 oC;
 
 vec2 slopeAt(vec2 p){
@@ -294,16 +311,22 @@ void main(){
   N = normalize(N + vec3(dn, 0.0, -dn)*0.28);
 
   float slope = 1.0 - sat(N.y);
-  float wet   = 1.0 - smoothstep(-0.4, 2.2, vW.y);
+  /* static waterline wetness + the persistent swash memory (G13): the sand
+     stays dark where the receding wave just covered it, then dries. */
+  float wet   = max(1.0 - smoothstep(-0.4, 2.2, vW.y), vShoreWet);
 
-  vec3 sand    = vec3(0.78, 0.70, 0.55)*(0.85 + 0.30*fbm(vW.xz*0.11, 4));
-  vec3 wetSand = vec3(0.40, 0.35, 0.28);
-  vec3 rock    = vec3(0.30, 0.29, 0.28)*(0.7 + 0.6*fbm(vW.xz*0.06, 4));
-  vec3 grass   = vec3(0.20, 0.27, 0.14)*(0.7 + 0.6*fbm(vW.xz*0.09, 3));
+  vec3 sand       = vec3(0.78, 0.70, 0.55)*(0.85 + 0.30*fbm(vW.xz*0.11, 4));
+  vec3 wetSand    = vec3(0.40, 0.35, 0.28);
+  vec3 rock       = vec3(0.30, 0.29, 0.28)*(0.7 + 0.6*fbm(vW.xz*0.06, 4));
+  vec3 palmJungle = vec3(0.12, 0.32, 0.08)*(0.75 + 0.50*fbm(vW.xz*0.18, 4));
+  vec3 alpineMoss = vec3(0.24, 0.30, 0.16)*(0.80 + 0.40*fbm(vW.xz*0.08, 3));
+  vec3 grass      = mix(palmJungle, alpineMoss, smoothstep(12.0, 35.0, vW.y));
 
   vec3 alb = mix(sand, wetSand, wet*0.75);
-  alb = mix(alb, rock,  smoothstep(0.22, 0.52, slope));
-  alb = mix(alb, grass, smoothstep(9.0, 17.0, vW.y)*(1.0 - smoothstep(0.30, 0.62, slope)));
+  float rockWeight = smoothstep(0.22, 0.52, slope);
+  float grassWeight = smoothstep(2.5, 14.0, vW.y)*(1.0 - smoothstep(0.30, 0.62, slope));
+  alb = mix(alb, rock, rockWeight);
+  alb = mix(alb, grass, grassWeight);
 
   vec3 sunL   = uSunColor*cloudShadow(vW.xz, uCamPos.xz);
   float ndl   = sat(dot(N, uSunDir));
@@ -311,6 +334,16 @@ void main(){
      normal-dependent, includes the sea bounce for downward normals */
   vec3  amb   = texture(uIrrad, N).rgb * uIrradK;
   vec3  col   = alb*(sunL*ndl + amb);
+
+  /* Subsurface Foliage Scattering: leaves glow translucent emerald green when backlit by the sun */
+  float backLitLeaf = sat(dot(-N, uSunDir));
+  vec3 leafSSS = vec3(0.18, 0.45, 0.06) * backLitLeaf * grassWeight * sunL;
+  col += leafSSS * 0.35;
+
+  /* Volcanic rock specular sheen on steep cliffs */
+  vec3 V = normalize(uCamPos - vW);
+  vec3 H = normalize(uSunDir + V);
+  col += sunL * pow(sat(dot(N, H)), 32.0) * rockWeight * 0.12 * vec3(0.7, 0.72, 0.75);
 
   /* ── swash mirror: the receding wave leaves a millimetre film of water
      on the flat sand just above the waterline that reflects the sky like
@@ -320,7 +353,9 @@ void main(){
   if (vW.y > -0.15 && vW.y < 0.95 && N.y > 0.93){
     float band = smoothstep(0.95, 0.45, vW.y)*smoothstep(-0.15, 0.05, vW.y);
     float cycle = 0.5 + 0.5*sin(uTime*0.62 + fbm(vW.xz*0.05, 2)*4.0);
-    float film = band*smoothstep(0.93, 0.985, N.y)*cycle;
+    /* the glassy swash film only lives on recently-wet sand (G13): it is
+       strongest right after the wave recedes and dries out with the buffer */
+    float film = band*smoothstep(0.93, 0.985, N.y)*cycle*(0.30 + 0.70*vShoreWet);
     if (film > 0.01){
       vec3 V2 = normalize(uCamPos - vW);
       vec3 R2 = reflect(-V2, N);
@@ -336,18 +371,34 @@ void main(){
 
   if (vW.y < 0.0){
     float depth = -vW.y;
+    /* Shallow Seabed & Coral Reef Shading: sand ripples + coral/algae patches on shallow reefs */
+    float sandRipple = sin(vW.x*1.4 + vW.z*1.8 + fbm(vW.xz*0.25, 2)*3.0)*0.5 + 0.5;
+    vec3 shallowSand = sand * (0.82 + 0.35*sandRipple);
+    float reefMask = smoothstep(-8.0, -1.2, vW.y) * fbm(vW.xz*0.12 + vec2(3.1, -1.7), 4);
+    vec3 coralColor = mix(vec3(0.10, 0.44, 0.30), vec3(0.52, 0.26, 0.20), fbm(vW.xz*0.22, 2));
+    vec3 seaFloorAlb = mix(shallowSand, coralColor, sat(reefMask*1.3) * (0.35 + 0.65*rockWeight));
+
+    /* Apply enriched sea floor albedo underwater */
+    col = seaFloorAlb*(sunL*ndl + amb);
+
     vec3 shape = causticRGB(vW)*(uCaustics > 0.5 ? 1.0 : 0.0);
     float atten = exp(-depth*0.055)*sat(uSunDir.y*3.0);
-    col += alb*sunL*shape*atten*2.4;
+    col += seaFloorAlb*sunL*shape*atten*2.4;
+
+    /* Spectral water depth attenuation: red absorbed fastest, blue penetrates deep */
+    vec3 depthAbsorb = exp(-depth * vec3(0.08, 0.025, 0.012));
+    col *= depthAbsorb;
     col *= mix(1.0, 0.55, sat(depth/45.0));   // ambient occlusion with depth
   }
 
   vec3 v = vW - uCamPos;
   float dist = length(v);
-  float f = 1.0 - exp(-dist*dist*uFogDensity*uFogDensity);
-  /* Point stars are extinct in this horizon haze and evaluating their
-     catalog loop per terrain fragment only wastes GPU time. */
-  col = mix(col, skyRough(normalize(v), 0.10), sat(f)*step(0.0, vW.y + 0.5));
+  /* Aerial perspective: spectral transmittance from the shared sky
+     extinction, so the island dissolves into warm haze at sunset and
+     blue-grey haze at noon instead of a flat grey veil. */
+  vec3 skyH = skyRough(normalize(v), 0.10);
+  vec3 T = aerialT(normalize(v), dist);
+  col = col*T + skyH*(vec3(1.0) - T)*step(0.0, vW.y + 0.5);
   oC = vec4(min(col, vec3(900.0)), 1.0);
 }`
 });

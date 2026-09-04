@@ -19,12 +19,14 @@ import {
   REPRO_SCENES, DEFAULT_REPRO_SCENE, DEFAULT_REPRO_FRAME, REPRO_FIXED_DT
 } from './reproScenes.js';
 import { updateSun, SUN, SKY_U } from '../sky.js';
+import { setBackend } from './backends.js';
+import { shoreTarget } from '../ocean/shore.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const requestedScene = QS.get('scene') || DEFAULT_REPRO_SCENE;
 const sceneId = REPRO_SCENES[requestedScene] ? requestedScene : DEFAULT_REPRO_SCENE;
 const scene = REPRO_SCENES[sceneId];
-const captureFrame = clamp(parseInt(QS.get('frame') || DEFAULT_REPRO_FRAME, 10) || DEFAULT_REPRO_FRAME, 12, 240);
+const captureFrame = clamp(parseInt(QS.get('frame') || DEFAULT_REPRO_FRAME, 10) || DEFAULT_REPRO_FRAME, 12, 960);
 const seed = (parseInt(QS.get('seed') || '1337', 10) >>> 0) || 1337;
 
 let initialized = false;
@@ -85,6 +87,31 @@ void main(){
   uDepth:{ value:null }, uNear:{ value:camera.near }, uFar:{ value:camera.far }
 }) : null;
 
+/* World-space water height: reconstruct the surface point from the depth
+   buffer and output its Y (the mesh base sits at y=0, so Y is the spectral
+   elevation including the H2 nonlinearity).  Channel 3 flags water pixels
+   (0 = sky / far plane).  Feeds waveAsymmetry() — the Stokes crest/trough
+   skewness measurement for the G12 validation. */
+const heightPass = REPRO_MODE ? makePass(`${GL_HEAD}${GL_DEPTH}
+in vec2 vUv;
+uniform sampler2D uDepth;
+uniform mat4 uInvProj, uInvView;
+layout(location=0) out vec4 oC;
+void main(){
+  float raw = texture(uDepth, vUv).r;
+  /* exact world position from the NDC depth (no far-plane/direction
+     approximation — off-axis pixels stay on the water surface) */
+  vec4 v = uInvProj*vec4(vUv*2.0 - 1.0, raw*2.0 - 1.0, 1.0);
+  v /= v.w;
+  vec3 wpos = (uInvView*vec4(v.xyz, 1.0)).xyz;
+  oC = vec4(wpos.y, -v.z, 0.0, (raw > 0.0 && raw < 1.0) ? 1.0 : 0.0);
+}
+`, {
+  uDepth:{ value:null }, uInvProj:{ value:new THREE.Matrix4() },
+  uInvView:{ value:new THREE.Matrix4() },
+  uNear:{ value:camera.near }, uFar:{ value:camera.far }
+}) : null;
+
 function floatRT(w, h){
   const rt = new THREE.WebGLRenderTarget(w, h, {
     type: THREE.FloatType, format: THREE.RGBAFormat,
@@ -118,8 +145,10 @@ function ensureTargets(){
     ldr: byteRT(T.RW, T.RH),
     hdr: floatRT(T.RW, T.RH),
     depth: floatRT(T.RW, T.RH),
+    height: floatRT(T.RW, T.RH),
     normalFoam: floatRT(T.RW, T.RH),
     cloud: floatRT(T.RW, T.RH),
+    fog: floatRT(T.RW, T.RH),
     skyScreen: floatRT(T.RW, T.RH),
     skyEnvironment: floatRT(T.RW, T.RH)
   };
@@ -145,7 +174,7 @@ export function initRepro(){
   Object.assign(Q, {
     scale: clamp(parseFloat(QS.get('refScale') || '1') || 1, 0.5, 2),
     auto: false, simRate: 0, fftInterleave: false, gerstner: false,
-    cascades: 3, ssrSteps: 40, cloudSteps: 48, bloomLevels: 5,
+    cascades: 3, ssrSteps: 40, cloudSteps: 48, fogSteps: 48, bloomLevels: 5,
     meshRings: 480, meshSegs: 720
   });
   Object.assign(F, {
@@ -159,12 +188,51 @@ export function initRepro(){
     timeScale: 1, rain: 0, eyeAdapt: true, wetLens: 0,
     starsProcGain: 0
   }, scene.P || {});
-  Object.assign(B, { water:'fft', clouds:'raymarch', tonemap:'neutral' });
+  /* A/B the low-fog bank independently of a scene's P: ?fog=0 isolates the
+     atmospheric pass, ?fog=1.2 stress-tests it. Same shape as ?fov/tonemap. */
+  const fogQ = QS.get('fog');
+  if (fogQ !== null) P.fog = clamp(parseFloat(fogQ) || 0, 0, 4);
+  /* A/B the foam production (Monahan calibration): ?foamThresh=?foamStrength=? */
+  const ftQ = QS.get('foamThresh');
+  if (ftQ !== null) P.foamThreshold = clamp(parseFloat(ftQ) || 0, -0.5, 1.5);
+  const fsQ = QS.get('foamStrength');
+  if (fsQ !== null) P.foamStrength = clamp(parseFloat(fsQ) || 0, 0, 8);
+  /* ?wind= dials U10 on an open-ocean scene so the foam coverage can be
+     swept against the Monahan law without a bespoke scene per wind. */
+  const windQ = QS.get('wind');
+  if (windQ !== null) P.windSpeed = clamp(parseFloat(windQ) || 0, 3, 30);
+  /* A/B the second-order (Stokes H2) nonlinearity: ?h2=0 linear ocean,
+     ?h2=1 shipped, ?h2=2 stress-test. */
+  const h2Q = QS.get('h2');
+  if (h2Q !== null) P.h2Strength = clamp(parseFloat(h2Q) || 0, 0, 3);
+  /* ?chop= isolates the H2 metric from the choppiness remap (x+D(x)) */
+  const chopQ = QS.get('chop');
+  if (chopQ !== null) P.choppiness = clamp(parseFloat(chopQ) || 0, 0, 3);
+  /* A/B the chromatic refraction (G2): ?disp=0 monochromatic, ?disp=0.3
+     default rim, ?disp=1.0 stress-test. */
+  const dispQ = QS.get('disp');
+  if (dispQ !== null) P.dispersion = clamp(parseFloat(dispQ) || 0, 0, 2);
+  /* A/B the spectral sky aureole (G6): ?spectral=0 achromatic aerosol lobe,
+     ?spectral=1 full red-core/blue-rim separation. */
+  const specQ = QS.get('spectral');
+  if (specQ !== null) P.spectralSky = clamp(parseFloat(specQ) || 0, 0, 1);
+  /* A/B the persistent shoreline (G13): ?shore=0 disables the swash trail,
+     ?shore=1 shipped, ?shore=2 stress-test. */
+  const shoreQ = QS.get('shore');
+  if (shoreQ !== null) P.shoreFoam = clamp(parseFloat(shoreQ) || 0, 0, 3);
+  Object.assign(B, { water:'fft', clouds:'raymarch', tonemap:'neutral', fog:'raymarch', sky:'twoscatter' });
+  if (QS.get('fogBackend')) setBackend('fog', QS.get('fogBackend'));
+  if (QS.get('skyBackend')) setBackend('sky', QS.get('skyBackend'));
+  /* A/B the tone mapper deterministically: ?tonemap=agx rebuilds the final
+     composite shader the same way the UI switch does. setBackend assigns
+     B.tonemap itself (its no-op guard compares B[comp] === id), so do not
+     pre-assign B.tonemap here. */
+  if (QS.get('tonemap')) setBackend('tonemap', QS.get('tonemap'));
   Object.assign(ASTRO, {
     enabled: false, dateISO: '2026-08-30', timeH: 12, speed: 0,
     lat: 35.23, lon: -80.84
   });
-  Object.assign(C, { mode:'fly', fov:scene.camera.fov, inertia:0, collide:false });
+  Object.assign(C, { mode:'fly', fov:clamp(parseFloat(QS.get('fov') || '') || scene.camera.fov, 4, 100), inertia:0, collide:false });
   setRandomSeed(seed);
 
   camera.fov = C.fov;
@@ -217,6 +285,12 @@ function takeSnapshot({ sceneTexture, finalPass, renderNormalFoam }){
   depthPass.u.uNear.value = camera.near;
   depthPass.u.uFar.value = camera.far;
   depthPass.to(snapshotTargets.depth);
+  heightPass.u.uDepth.value = T.mainRT.depthTexture;
+  heightPass.u.uInvProj.value.copy(camera.projectionMatrix).invert();
+  heightPass.u.uInvView.value.copy(camera.matrixWorld);
+  heightPass.u.uNear.value = camera.near;
+  heightPass.u.uFar.value = camera.far;
+  heightPass.to(snapshotTargets.height);
   if (renderNormalFoam) renderNormalFoam(snapshotTargets.normalFoam);
   else {
     renderer.setRenderTarget(snapshotTargets.normalFoam);
@@ -228,6 +302,9 @@ function takeSnapshot({ sceneTexture, finalPass, renderNormalFoam }){
     renderer.setRenderTarget(snapshotTargets.cloud);
     renderer.clear(true, false, false);
   }
+  /* volumetric fog pass (in-scatter RGB + transmittance A), same reasoning
+     as the cloud buffer: A/B the atmospheric bank independently */
+  renderCopy(T.fogRT.texture, snapshotTargets.fog);
   const environment = cloudEnvironmentTexture();
   if (clouds && environment && SKY_U.uSkyEnvReady.value > 0.5){
     skyComparePass.u.uCompareInvProj.value.copy(camera.projectionMatrix).invert();
@@ -253,6 +330,12 @@ function takeSnapshot({ sceneTexture, finalPass, renderNormalFoam }){
      forbids a synchronous client-memory readPixels while that PBO is bound. */
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
   for (const [name, target] of Object.entries(snapshotTargets)) readTarget(name, target);
+  /* the shore swash-memory grid (G13) — read at its native resolution */
+  const st = shoreTarget();
+  const sw = st.width, shh = st.height;
+  const sdata = new Float32Array(sw*shh*4);
+  renderer.readRenderTargetPixels(st, 0, 0, sw, shh, sdata);
+  snapshotBuffers.set('shore', { data:sdata, width:sw, height:shh, format:'rgba32f' });
 }
 
 export function reproFrameComplete(context){
@@ -333,15 +416,19 @@ function summarize(name){
     regions
   };
   if (name === 'normalFoam'){
-    let foam05 = 0, foam25 = 0, lenErr = 0, n = 0;
+    let foam05 = 0, foam25 = 0, foamSum = 0, lenErr = 0, n = 0;
     for (let i = 0; i < data.length; i += 4){
       const nx=data[i]*2-1, ny=data[i+1]*2-1, nz=data[i+2]*2-1, f=data[i+3];
       if (nx === -1 && ny === -1 && nz === -1) continue;
       foam05 += f > 0.05 ? 1 : 0; foam25 += f > 0.25 ? 1 : 0;
-      lenErr += Math.abs(Math.hypot(nx, ny, nz) - 1); n++;
+      foamSum += f; lenErr += Math.abs(Math.hypot(nx, ny, nz) - 1); n++;
     }
+    /* Monahan whitecap fraction W is the *mean* foam field value (the paper
+       calibrates λT so mean(O) matches W = 3.84e-6·U10^3.41), not a binary
+       threshold count — coverage05/25 stay as secondary diagnostics. */
     result.normalFoam = {
       validPixels:n,
+      meanFoam:foamSum/Math.max(1,n),
       foamCoverage05:foam05/Math.max(1,n), foamCoverage25:foam25/Math.max(1,n),
       meanNormalLengthError:lenErr/Math.max(1,n)
     };
@@ -391,7 +478,11 @@ function cpuProfile(){
 }
 function status(){
   return {
-    enabled:REPRO_MODE, ready:captured, error:captureError,
+    /* A lost GPU context can never produce the capture — report it as a
+       normal error so the harness fails fast with the real reason instead
+       of waiting out its timeout. */
+    enabled:REPRO_MODE, ready:captured,
+    error:captureError || (typeof window !== 'undefined' && window.__OCEAN_CONTEXT_LOST__) || '',
     scene:sceneId, label:scene.label, frame, captureFrame, seed,
     fixedDt:REPRO_FIXED_DT, simulationTime:scene.time,
     width:T.RW, height:T.RH,
@@ -476,6 +567,229 @@ function skyDirectionAgreement(){
     environmentTexelOffset:angularOffsetDeg/(90/128)
   };
 }
+/* ── wave nonlinearity metric (G12 validation) ─────────────────────────
+   The Stokes 2nd-order (H2) correction η2 = (k/2)·|η1|² sharpens crests and
+   flattens troughs.  Its signatures on the *height* field are:
+     • elevation skewness > 0  (a linear Gaussian sea is symmetric, skew 0),
+     • crest/trough amplitude ratio > 1 (p99.9 crest deeper than the p0.1
+       trough, because η2 raises the crest by +(k/2)a² and fills the trough).
+   NOTE: H2 does NOT change the upwind/downwind *slope* ratio — cos2θ's slope
+   vanishes exactly at the linear slope's inflection points, so the steepest
+   faces stay symmetric.  The upwind/downwind slope asymmetry is produced by
+   the horizontal displacement (choppiness, x → x + D(x)), which leans the
+   crests forward.  `crestTroughSlopeRatio` below therefore measures
+   choppiness, not H2; it is kept as a diagnostic but is not the G12 gate.
+   Both single-frame readings are noise-dominated (a 768 m tile holds only
+   ~(L/λ)² independent patches), so G12 is validated against the ensemble
+   CPU mirror tools/h2-numeric.mjs, with pxprobe as a monotonicity smoke
+   check across h2 = 0 / 1 / 2. */
+function waveAsymmetry(){
+  const h = snapshotBuffers.get('height');
+  const nf = snapshotBuffers.get('normalFoam');
+  if (!h || !nf) throw new Error('wave buffers are not ready');
+  const { data } = h;
+  const ys = [];
+  for (let i = 0; i < data.length; i += 4){
+    if (data[i + 3] < 0.5) continue;          // sky / far plane
+    ys.push(finite(data[i]));
+  }
+  const n = ys.length;
+  let sum = 0, sum2 = 0, sum3 = 0;
+  for (const y of ys){ sum += y; sum2 += y*y; sum3 += y*y*y; }
+  const mean = n ? sum/n : 0;
+  const variance = n ? Math.max(1e-12, sum2/n - mean*mean) : 1;
+  const sd = Math.sqrt(variance);
+  const skewness = n ? (sum3/n - 3*mean*variance - mean*mean*mean)/(sd*sd*sd) : 0;
+  /* crest/trough amplitude ratio: H2 raises crests, fills troughs */
+  const sorted = ys.slice().sort((a, b) => a - b);
+  const crest = sorted[Math.min(n - 1, Math.floor((n - 1)*0.999))];
+  const trough = sorted[Math.floor((n - 1)*0.001)];
+  const crestTroughAmpRatio = (n && trough < 0) ? crest/(-trough) : 1;
+  /* slope asymmetry along the wind direction, from the encoded normal */
+  const ang = P.windDir*Math.PI/180, wx = Math.cos(ang), wz = Math.sin(ang);
+  const nd = nf.data;
+  let posSum = 0, posN = 0, negSum = 0, negN = 0;
+  for (let i = 0; i < nd.length; i += 4){
+    const nx = nd[i]*2 - 1, ny = nd[i+1]*2 - 1, nz = nd[i+2]*2 - 1;
+    if (nx === -1 && ny === -1 && nz === -1) continue;
+    if (Math.abs(ny) < 1e-4) continue;
+    const sx = -nx/ny, sz = -nz/ny;           // world slope (−N.x/N.y, −N.z/N.y)
+    const sw = sx*wx + sz*wz;                  // slope along the wind
+    if (sw > 0){ posSum += sw; posN++; }
+    else { negSum -= sw; negN++; }
+  }
+  const posMean = posN ? posSum/posN : 0, negMean = negN ? negSum/negN : 0;
+  const lo = Math.min(posMean, negMean), hi = Math.max(posMean, negMean);
+  const crestTroughSlopeRatio = lo > 1e-6 ? hi/lo : 1;
+  return {
+    source:'water height (depth reconstruction) + encoded surface normal',
+    validPixels:n,
+    meanElevation:mean, rmsElevation:sd,
+    skewness,
+    crestTroughAmpRatio,
+    windDirectionDeg:P.windDir,
+    upwindFaceSlope:posMean, downwindFaceSlope:negMean,
+    crestTroughSlopeRatio
+  };
+}
+
+/* ── spectral sky metric (G6 validation) ────────────────────────────────
+   Sky R/B ratio as a function of angular distance from the sun, sampled from
+   the pre-tonemap HDR buffer (sky pixels only, water masked by the height
+   buffer's alpha).  The Ångström-wavelength-dependent aerosol lobe (uSpectral)
+   makes the circumsolar aureole red at the core and blue at the rim, so
+   `aureoleToFarSkyRB` > 1 is the signature: redder near the sun, bluer away.
+   At noon the same physics holds but the aureole is tiny and the R/B spread
+   is small; at sunset the long aerosol path amplifies it. */
+function skySpectral(){
+  const hdr = snapshotBuffers.get('hdr');
+  const hgt = snapshotBuffers.get('height');
+  if (!hdr || !hgt) throw new Error('hdr/height buffers are not ready');
+  const { width:w, height:h } = hdr;
+  const hd = hdr.data, ht = hgt.data;
+  const ip = camera.projectionMatrix.clone().invert().elements;
+  const m = camera.matrixWorld.elements;
+  const sx = SUN.trueDir.x, sy = SUN.trueDir.y, sz = SUN.trueDir.z;
+  /* bins: angular distance from the sun in degrees */
+  const bins = [[0,3],[3,8],[8,20],[20,45],[45,100],[100,180]];
+  const sum = bins.map(() => 0), cnt = bins.map(() => 0);
+  for (let y = 0; y < h; y++){
+    const u = (y + 0.5)/h, ndcY = u*2 - 1;
+    for (let x = 0; x < w; x++){
+      const i = (y*w + x)*4;
+      if (ht[i + 3] >= 0.5) continue;          // water (mask = 1)
+      const ndcX = ((x + 0.5)/w)*2 - 1;
+      /* view-space far-plane point → world direction */
+      const vx = ip[0]*ndcX + ip[4]*ndcY + ip[8] + ip[12];
+      const vy = ip[1]*ndcX + ip[5]*ndcY + ip[9] + ip[13];
+      const vz = ip[2]*ndcX + ip[6]*ndcY + ip[10] + ip[14];
+      const vw = ip[3]*ndcX + ip[7]*ndcY + ip[11] + ip[15];
+      const dx = vx/vw, dy = vy/vw, dz = vz/vw;
+      const wx = m[0]*dx + m[4]*dy + m[8]*dz;
+      const wy = m[1]*dx + m[5]*dy + m[9]*dz;
+      const wz = m[2]*dx + m[6]*dy + m[10]*dz;
+      const il = 1/Math.max(1e-6, Math.hypot(wx, wy, wz));
+      const ct = Math.min(1, Math.max(-1, (wx*sx + wy*sy + wz*sz)*il));
+      const deg = Math.acos(ct)*180/Math.PI;
+      const r = finite(hd[i]), b = finite(hd[i + 2]);
+      const rb = r/Math.max(b, 1e-6);
+      for (let k = 0; k < bins.length; k++){
+        if (deg >= bins[k][0] && deg < bins[k][1]){ sum[k] += rb; cnt[k]++; break; }
+      }
+    }
+  }
+  const out = bins.map(([lo, hi], k) => ({ degLo:lo, degHi:hi, pixels:cnt[k],
+    rOverB: cnt[k] ? sum[k]/cnt[k] : 0 }));
+  const inner = (cnt[0] + cnt[1]) ? (sum[0] + sum[1])/(cnt[0] + cnt[1]) : 0;
+  const far = (cnt[4] + cnt[5]) ? (sum[4] + sum[5])/(cnt[4] + cnt[5]) : 0;
+  const core = cnt[0] ? sum[0]/cnt[0] : 0;                       // 0–3°
+  const rim = (cnt[2] + cnt[3]) ? (sum[2] + sum[3])/(cnt[2] + cnt[3]) : 0;  // 8–45°
+  return {
+    source:'sky R/B vs angular distance from the sun (pre-tonemap HDR)',
+    bins:out,
+    aureoleRB:inner,
+    farSkyRB:far,
+    /* classic sunset chromaticity: reddening toward the sun */
+    aureoleToFarSkyRB: far > 1e-6 ? inner/far : 0,
+    /* the spectral aureole structure (G6): red core vs blue rim */
+    coreRB:core, rimRB:rim,
+    aureoleCoreRimRB: rim > 1e-6 ? core/rim : 0,
+    spectralSky:P.spectralSky,
+    sunElevDeg:P.sunElev
+  };
+}
+
+/* ── persistent shoreline metric (G13 validation) ───────────────────────
+   The swash-memory buffer (ocean/shore.js) records where the receding wave
+   just covered the beach: channel R (fast, foam trail) and G (slow, wet
+   sand).  This samples the encoded normal+foam buffer — the normalFoam.alpha
+   channel carries the full foam field (whitecaps + shore + trail) — and
+   separates pixels by distance from the island so the shoreline trail is
+   measurable against the open-water whitecap baseline. */
+function shorePersistence(){
+  const nf = snapshotBuffers.get('normalFoam');
+  const dep = snapshotBuffers.get('depth');
+  if (!nf || !dep) throw new Error('normalFoam/depth buffers are not ready');
+  const { width:w, height:h, data } = nf;
+  const ddata = dep.data;                  // depth snapshot: [0]=metres, [1]=raw device z
+  /* Island centre is the world origin in every island scene (terrain is
+     always centred on it), so the distance bins must radiate from (0,0),
+     NOT from the camera.  Binning by camera position made "shoreline" mean
+     "near the lens" — e.g. the storm scene reported 74% "shore" foam over
+     open water. */
+  const ip = camera.projectionMatrix.clone().invert().elements;
+  const m  = camera.matrixWorld.elements;
+  let inner = 0, innerN = 0, mid = 0, midN = 0, far = 0, farN = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+    const i = (y*w + x)*4;
+    const nx = data[i]*2 - 1, ny = data[i+1]*2 - 1, nz = data[i+2]*2 - 1;
+    if (nx === -1 && ny === -1 && nz === -1) continue;   // non-water
+    /* Exact world position of the water-surface pixel from the device depth
+       (the previous ground-plane intersection used the unnormalized view
+       direction with no camera position/height, so "distance from the
+       island" was a unit-less quantity that never matched the terrain). */
+    const raw = ddata[i + 1];
+    /* Only the exact far plane (raw == 1.0) marks "no water here" — the
+       depth texture quantizes the distant-but-finite water (e.g. the open-
+       ocean horizon) to raw ≈ 0.9999, and the old `raw < 0.9995` gate
+       silently discarded every water pixel farther than ~500 m, so the
+       open-water bin was always empty (farN = 0). */
+    if (!(raw > 0.0 && raw < 1.0)) continue;
+    const u = (x + 0.5)/w, v = (y + 0.5)/h;
+    const ndcX = u*2 - 1, ndcY = v*2 - 1, ndcZ = raw*2 - 1;
+    const cvx = ip[0]*ndcX + ip[4]*ndcY + ip[8]*ndcZ  + ip[12];
+    const cvy = ip[1]*ndcX + ip[5]*ndcY + ip[9]*ndcZ  + ip[13];
+    const cvz = ip[2]*ndcX + ip[6]*ndcY + ip[10]*ndcZ + ip[14];
+    const cvw = ip[3]*ndcX + ip[7]*ndcY + ip[11]*ndcZ + ip[15];
+    const vx = cvx/cvw, vy = cvy/cvw, vz = cvz/cvw;
+    const wx = m[0]*vx + m[4]*vy + m[8]*vz  + m[12];
+    const wz = m[2]*vx + m[6]*vy + m[10]*vz + m[14];
+    const hitDist = Math.hypot(wx, wz);
+    const foam = data[i + 3];
+    if (hitDist < 260){ inner += foam; innerN++; }
+    else if (hitDist < 700){ mid += foam; midN++; }
+    else { far += foam; farN++; }
+  }
+  return {
+    source:'encoded normal+foam alpha, world xz from device depth, binned by distance from the island',
+    shorelineMeanFoam: innerN ? inner/innerN : 0,
+    midWaterMeanFoam: midN ? mid/midN : 0,
+    openWaterMeanFoam: farN ? far/farN : 0,
+    shorelineToOpenWater: (innerN && farN && far > 0) ? (inner/innerN)/(far/farN) : 0,
+    validPixels: innerN + midN + farN,
+    shoreFoam:P.shoreFoam, shoreDecay:P.shoreDecay
+  };
+}
+
+/* ── shore swash-memory metric (G13) ────────────────────────────────────
+   Reads the raw swash-memory grid (island-fixed, SHORE_N²).  Channel R is
+   the fast foam-trail memory, channel G the slow wet-sand memory.  A
+   nonzero mean near the island proves the field records the receding wave;
+   the two channels decay at different rates (6 s vs 30 s), which is the
+   persistence/drying behaviour G13 requires. */
+function shoreMemory(){
+  const snap = snapshotBuffers.get('shore');
+  if (!snap) throw new Error('shore buffer is not ready');
+  const { data } = snap;
+  const n = data.length/4;
+  let sumR = 0, sumG = 0, covR = 0, covG = 0, maxR = 0, maxG = 0;
+  for (let i = 0; i < data.length; i += 4){
+    const r = finite(data[i]), g = finite(data[i + 1]);
+    sumR += r; sumG += g;
+    maxR = Math.max(maxR, r); maxG = Math.max(maxG, g);
+    if (r > 0.05) covR++;
+    if (g > 0.05) covG++;
+  }
+  return {
+    source:'shore swash-memory grid (R = foam trail ~6 s, G = wet sand ~30 s)',
+    cells:n,
+    meanFoamMemory:sumR/n, meanWetMemory:sumG/n,
+    foamCoverage:covR/n, wetCoverage:covG/n,
+    maxFoam:maxR, maxWet:maxG,
+    shoreFoam:P.shoreFoam, shoreDecay:P.shoreDecay
+  };
+}
+
 function installApi(){
   window.__OCEAN_REPRO__ = Object.freeze({
     status,
@@ -483,6 +797,10 @@ function installApi(){
     capture,
     metrics:summarize,
     skyDirectionAgreement,
+    skySpectral,
+    shorePersistence,
+    shoreMemory,
+    waveAsymmetry,
     pixel
   });
 }

@@ -57,7 +57,9 @@ float cdens(vec3 p){
   float yl;
   float prof = cprof(p, yl);
   if (prof <= 0.0) return 0.0;
-  vec3 q = p*uNoiseScale + uDrift;
+  /* Atmospheric wind shear: wind direction shifts and speeds up with altitude yl */
+  vec3 shearDrift = uDrift * (1.0 + yl * 0.40) + vec3(-uDrift.z, 0.0, uDrift.x) * (yl * 0.25);
+  vec3 q = p*uNoiseScale + shearDrift;
   float macro = cvn(q*0.19 + vec3(11.0, 3.0, -7.0));
   float n = cfbm(q + vec3((macro - 0.5)*0.7), 3)*1.07;
   float cov = uCoverage*(1.0 - uHeightFalloff*yl) + (macro - 0.5)*0.12;
@@ -80,7 +82,9 @@ uniform float uFrame, uDetail, uDetailScale, uSteps, uMaxSpan, uLightStepSize,
 float cdensFull(vec3 p, out float yl){
   float prof = cprof(p, yl);
   if (prof <= 0.0) return 0.0;
-  vec3 q = p*uNoiseScale + uDrift;
+  /* Atmospheric wind shear: wind direction shifts and speeds up with altitude yl */
+  vec3 shearDrift = uDrift * (1.0 + yl * 0.40) + vec3(-uDrift.z, 0.0, uDrift.x) * (yl * 0.25);
+  vec3 q = p*uNoiseScale + shearDrift;
   float macro = cvn(q*0.19 + vec3(11.0, 3.0, -7.0));
   /* Mild domain warp removes the unmistakable stacked-fBm look. */
   q += vec3(cvn(q*0.43 + 5.0), cvn(q*0.37 + 13.0), cvn(q*0.41 - 9.0))*0.42;
@@ -88,8 +92,13 @@ float cdensFull(vec3 p, out float yl){
   float cov = uCoverage*(1.0 - uHeightFalloff*yl) + (macro - 0.5)*0.12;
   float th = 1.0 - cov;
   float d = smoothstep(th - uCoverageEdge, th + uCoverageEdge, n);
-  if (d > 0.001 && uDetail > 0.0)
-    d = clamp(d - (1.0 - d)*cfbm(q*uDetailScale + uDrift*2.0 + 19.0, 3)*uDetail, 0.0, 1.0);
+  if (d > 0.001 && uDetail > 0.0){
+    /* Fade high-frequency detail noise beyond 6 km to eliminate distant
+       sub-pixel aliasing / temporal shimmering on half-res buffers */
+    float effDetail = uDetail * smoothstep(6000.0, 1200.0, length(p - uCamPos));
+    if (effDetail > 0.001)
+      d = clamp(d - (1.0 - d)*cfbm(q*uDetailScale + uDrift*2.0 + 19.0, 3)*effDetail, 0.0, 1.0);
+  }
   d = max(d, uOvercast*(0.48 + 0.16*cvn(q*1.7 + 29.0)));
   return d*prof*uDensity;
 }
@@ -154,6 +163,13 @@ vec4 marchCloud(vec3 ro, vec3 rd, float dither){
       float multiple = ph1*0.55*exp(-tau*0.40)
                      + ph2*0.25*exp(-tau*0.15);
       float pw = 1.0 - 0.6*exp(-d*10.0);                     // Beer–Powder
+      /* Sunset/twilight silver lining & crimson under-lighting: low sun rays
+         illuminate cloud bases from below and create brilliant edge rims */
+      float silverLining = hg(cosT, 0.82)*exp(-tau*0.35)*(1.0 - uOvercast);
+      float sunsetGlow = sat((0.20 - uSunDir.y)*5.0)*(1.0 - smoothstep(0.0, 0.45, yl));
+      vec3 sunsetColor = mix(uSunColor, vec3(0.98, 0.38, 0.22), 0.55);
+      vec3 sunsetRim = sunsetColor * (sunsetGlow * 1.8 * exp(-tau*0.25) * (1.0 - uOvercast));
+
       /* Low cloud bases see warm horizon radiance at sunset; tops see more
          blue zenith skylight. This is ambient fill, not leaked direct sun. */
       vec3 ambTint = mix(uHazeColor, uFogColor, smoothstep(0.12, 0.88, yl));
@@ -164,7 +180,9 @@ vec4 marchCloud(vec3 ro, vec3 rd, float dither){
          diffuse/multiply-scattered skylight can illuminate its interior. */
       vec3 multiTint = mix(uSunColor, uHazeColor, 0.28 + 0.24*sat(tau*0.08));
       vec3 beam = uSunColor*(single*(1.0 - uOvercast))
-                + multiTint*(multiple*(1.0 - 0.55*uOvercast));
+                + multiTint*(multiple*(1.0 - 0.55*uOvercast))
+                + uSunColor*(silverLining*0.45)
+                + sunsetRim;
       vec3 lum = beam*(uSunStrength*pw) + amb;
       float ai = 1.0 - exp(-d*stepLen);
       scat += trans*ai*lum;
@@ -212,12 +230,19 @@ void main(){
   float tF = (uBase + uHeight - p0.y)/uSunDir.y;
   float st = (tF - tN)/12.0;
   float tau = 0.0;
-  /* Interleaved rotation in the map prevents a visible twelve-band comb
-     while keeping this pass cheap enough to update every second frame. */
+  /* Interleaved rotation + solar angular subtense penumbra offset.
+     Distance to cloud layer creates physical penumbra blur. */
   float j = fract(52.9829189*fract(dot(gl_FragCoord.xy,
                                       vec2(0.06711056, 0.00583715))));
-  for (int i = 0; i < 12; i++)
-    tau += cdens(p0 + uSunDir*(tN + st*(float(i) + j)))*st;
+  vec3 upRef = abs(uSunDir.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+  vec3 pU = normalize(cross(uSunDir, upRef));
+  vec3 pV = cross(pU, uSunDir);
+  for (int i = 0; i < 12; i++){
+    float dist = tN + st*(float(i) + j);
+    float penumbraR = dist * 0.0085; // 0.53° solar angular disk
+    vec2 pOff = vec2(sin(float(i)*2.4 + j*6.28), cos(float(i)*2.4 + j*6.28))*penumbraR;
+    tau += cdens(p0 + uSunDir*dist + pU*pOff.x + pV*pOff.y)*st;
+  }
   float tr = exp(-tau);
   /* Complete overcast is a hard physical upper bound on transmission. */
   tr = min(tr, mix(1.0, 0.015, uOvercast));

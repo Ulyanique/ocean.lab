@@ -6,6 +6,7 @@ import { P, F, Q, C, ISL, ASTRO, B, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from
 import { astroNow } from './astro.js';
 import { markDirty } from './ocean/sim.js';
 import { listBackends, setBackend } from './app/backends.js';
+import { WEATHER_PROFILES, applyWeatherProfile, fetchLiveWeather } from './app/weather.js';
 
 const uiRoot = document.getElementById('ui');
 const REFRESH = [];
@@ -100,6 +101,21 @@ export function buildUI(hooks){
     }));
   });
 
+  group('Реальная погода Земли', b => {
+    Object.keys(WEATHER_PROFILES).forEach(key => {
+      const prof = WEATHER_PROFILES[key];
+      buttonRow(b, `🌊 ${prof.name}`, () => {
+        applyWeatherProfile(key);
+        if (onTerrainRebuild) onTerrainRebuild();
+        refreshUI();
+      });
+    });
+    buttonRow(b, '📡 Живая метеостанция (Open-Meteo API)', async () => {
+      await fetchLiveWeather();
+      refreshUI();
+    });
+  });
+
   group('Качество', b => {
     Object.keys(QUALITY_PRESETS).forEach(name => buttonRow(b, name, () => {
       const qp = QUALITY_PRESETS[name];
@@ -180,6 +196,7 @@ export function buildUI(hooks){
     slider(b, P, 'shortWaves', 'Срез коротких', 0, 0.05, 0.0005, '', { dirty: true, dig: 4 });
     slider(b, P, 'amplitude', 'Амплитуда', 0, 3, 0.01, '', { dirty: true });
     slider(b, P, 'choppiness', 'Острота', 0, 2.5, 0.01, '');
+    slider(b, P, 'h2Strength', 'Нелинейность (H2)', 0, 2, 0.05, '×');
     slider(b, P, 'timeScale', 'Скорость времени', 0, 3, 0.01, '×');
   }, true);
 
@@ -220,11 +237,13 @@ export function buildUI(hooks){
   group('Пена', b => {
     slider(b, P, 'foamThreshold', 'Порог обрушения', -0.5, 1.5, 0.01, '');
     slider(b, P, 'foamStrength', 'Инъекция', 0, 4, 0.01, '');
-    slider(b, P, 'foamDecay', 'Затухание', 0.02, 2, 0.01, '');
+    slider(b, P, 'foamDecay', 'Затухание', 0.02, 2, 0.01, '×');
     slider(b, P, 'foamAmount', 'Покрытие', 0, 2, 0.01, '');
     slider(b, P, 'foamDrift', 'Дрейф ветром', 0, 3, 0.05, '×');
     slider(b, P, 'shoreWidth', 'Прибойная полоса', 0.2, 12, 0.1, ' м', { dig: 1 });
     slider(b, P, 'surf', 'Прибой (сила)', 0, 2, 0.05, '×');
+    slider(b, P, 'shoreFoam', 'След пены у берега', 0, 2, 0.05, '');
+    slider(b, P, 'shoreDecay', 'Скорость высыхания', 0.25, 4, 0.05, '×');
     check(b, F, 'spray', 'Брызги с гребней');
     slider(b, P, 'sprayAmount', 'Брызги (кол-во)', 0, 2, 0.05, '×');
     slider(b, P, 'marineSnow', 'Морской снег', 0, 2, 0.05, '×');
@@ -263,6 +282,8 @@ export function buildUI(hooks){
     slider(b, P, 'rayleigh', 'Рэлей', 0, 4, 0.01, '');
     slider(b, P, 'mie', 'Ми', 0, 0.05, 0.0005, '', { dig: 4 });
     slider(b, P, 'mieG', 'Ми G', 0, 0.99, 0.005, '', { dig: 3 });
+    slider(b, P, 'spectralSky', 'Спектр неба', 0, 1, 0.01, '');
+    backendRow(b, 'sky', 'Небо (реализация)');
     slider(b, P, 'sunPower', 'Яркость солнца', 0, 8, 0.05, '');
     slider(b, P, 'skyGain', 'Яркость неба', 0.1, 3, 0.01, '');
     slider(b, P, 'cloudCover', 'Облачность', 0, 1, 0.01, '');
@@ -273,15 +294,26 @@ export function buildUI(hooks){
     slider(b, P, 'purkinje', 'Эффект Пуркинье', 0, 1, 0.05, '');
   }, true);
 
+  group('Атмосфера', b => {
+    slider(b, P, 'fog', 'Низкий туман', 0, 2, 0.01, '×');
+    slider(b, P, 'fogFalloff', 'Высота тумана', 2, 20, 0.1, ' м', { dig: 1 });
+    slider(b, P, 'haze', 'Дымка', 0, 4, 0.01, '×');
+    backendRow(b, 'fog', 'Туман (реализация)');
+    slider(b, Q, 'fogSteps', 'Шаги тумана', 16, 96, 4, '', { dig: 0 });
+    const n = document.createElement('div'); n.className = 'note';
+    n.textContent = 'туман — низкая банка у воды; дымка — морская аэрозоль до горизонта';
+    b.appendChild(n);
+  }, true);
+
   group('Оптика воды', b => {
     slider(b, P, 'clarity', 'Прозрачность', 0.2, 4, 0.01, '×');
     slider(b, P, 'absorbR', 'Поглощение R', 0, 1.2, 0.005, '', { dig: 3 });
     slider(b, P, 'absorbG', 'Поглощение G', 0, 1.2, 0.005, '', { dig: 3 });
     slider(b, P, 'absorbB', 'Поглощение B', 0, 1.2, 0.005, '', { dig: 3 });
     colorRow(b, P, 'scatter', 'Цвет рассеяния');
-    colorRow(b, P, 'sss', 'Цвет SSS');
     slider(b, P, 'sssStrength', 'Сила SSS', 0, 5, 0.01, '');
     slider(b, P, 'refract', 'Рефракция', 0, 2, 0.01, '');
+    slider(b, P, 'dispersion', 'Хроматика', 0, 1.5, 0.005, '');
   }, true);
 
   group('Рендер', b => {

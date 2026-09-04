@@ -264,16 +264,28 @@ export function renderClouds(t){
   _cloudLightColor.copy(SUN.color).divideScalar(SUN_POWER_REF);
   u.uSunColor.value.copy(SUN.cloudColor).lerp(_cloudLightColor, SUN.night);
   /* Volume particles intercept beam radiance rather than horizontal-plane
-     irradiance, so no extra low-elevation cosine belongs here.  A modest
-     night multiplier compensates for display/scotopic compression only. */
-  u.uSunStrength.value = 3.0*(1.0 + 1.2*SUN.night);
-  u.uFogColor.value.set((0.30 + 0.18*el)*(1 - 0.80*SUN.night),
-                        (0.40 + 0.16*el)*(1 - 0.80*SUN.night),
-                        (0.55 + 0.12*el)*(1 - 0.80*SUN.night));
+     irradiance, so no extra low-elevation cosine belongs here.  The beam
+     keeps its physical daytime strength all night: SUN.color already carries
+     the ~400 000× moonlight dimming plus moon phase and elevation, so a
+     night boost would only wash moonlit clouds into a grey band. */
+  u.uSunStrength.value = 3.0;
+  /* Scattered-sky energy (haze, fog and the ambient-fill tint) collapses
+     with the sun at night.  The old 0.75/0.80 factors dimmed the haze only
+     ~4-5× and left TWO fixed night-time floors on top of moonlight: the
+     ambient fill, and — worse — the multiply-scattered "glow" (multiTint
+     mixes in uHazeColor), which is brighter than the moon beam itself.
+     Both read as "bright clouds at night".  Moonlight keeps lighting
+     clouds through the beam (uSunColor → moon): the only non-zero cloud
+     light source at deep night.  uAmbient stays a scalar (its tint carries
+     the energy). */
+  const skyLight = 1.0 - 0.95*SUN.night;
+  u.uFogColor.value.set((0.30 + 0.18*el)*skyLight,
+                        (0.40 + 0.16*el)*skyLight,
+                        (0.55 + 0.12*el)*skyLight);
   const k = Math.min(1, el*2.2);
-  u.uHazeColor.value.set((1.0 + (0.60 - 1.0)*k)*(1 - 0.75*SUN.night),
-                         (0.62 + (0.74 - 0.62)*k)*(1 - 0.75*SUN.night),
-                         (0.42 + (0.90 - 0.42)*k)*(1 - 0.75*SUN.night));
+  u.uHazeColor.value.set((1.0 + (0.60 - 1.0)*k)*skyLight,
+                         (0.62 + (0.74 - 0.62)*k)*skyLight,
+                         (0.42 + (0.90 - 0.42)*k)*skyLight);
   /* Meteorological cover: zero is genuinely clear; the last quarter of
      the control closes into stratus so 100% never leaks sun pinholes. */
   u.uCoverage.value = Math.min(0.98, Math.max(0, P.cloudCover)*0.98);

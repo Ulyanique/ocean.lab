@@ -35,36 +35,47 @@ vec3 tonemap(vec3 x){
   return sat3(m2*(a/b));
 }`,
   agx: `
-/* AgX filmic tonemap — NVIDIA / Chris Hill (2021), luma-preserving port.
-   "A Simple Analytic Filmic Tonemapping Operator Based on Extended
-   Colorimetric Data", SIGGRAPH 2021. Softer highlight rolloff and better
-   hue behaviour in shadows than the ACES fit. */
-const float AGX_A0 = 0.7819006711386465;
-const float AGX_A1 = 0.06136128152078561;
-const float AGX_A2 = 0.00062856177323917;
-const float AGX_B0 = 0.5027218635051246;
-const float AGX_B1 = 0.21445526873593547;
-const float AGX_B2 = 0.00010008889125767;
-const float AGX_C0 = 0.23360219343323422;
-const float AGX_C1 = 0.6753255923943721;
-const float AGX_C2 = 0.29913132468423856;
-const float AGX_C3 = 0.17294527419341642;
-const float AGX_C4 = 0.0000000015970475;
-float agx1(float x){
-  float ca  = AGX_A0*x + AGX_A2;
-  float cb  = AGX_A1*x + AGX_A2;
-  float den = AGX_B0 + AGX_B1*x + AGX_B2*x*x;
-  float f   = (ca*cb)/den;
-  return f/(AGX_C0 + AGX_C1*x + AGX_C2*x*x + AGX_C3*x*x*x + AGX_C4*x*x*x*x);
+/* AgX filmic tonemap — reference implementation (Filament / Blender, rec.2020
+   primaries), identical to three.js AgXToneMapping. The input is log2-encoded
+   into a bounded EV range BEFORE the sigmoid, so arbitrarily bright sources
+   roll off toward white. A previous luma-preserving port fed the rational
+   AgX curve raw linear HDR, where it peaks near x≈1.45 and then decays
+   ~1/x³ — the solar disc (HDR 30–50×) mapped to near-black. */
+const mat3 AGX_SRGB_TO_REC2020 = mat3(
+  vec3( 0.6274, 0.0691, 0.0164 ),
+  vec3( 0.3293, 0.9195, 0.0880 ),
+  vec3( 0.0433, 0.0113, 0.8956 ) );
+const mat3 AGX_REC2020_TO_SRGB = mat3(
+  vec3( 1.6605, - 0.1246, - 0.0182 ),
+  vec3( - 0.5876, 1.1329, - 0.1006 ),
+  vec3( - 0.0728, - 0.0083, 1.1187 ) );
+const mat3 AGX_INSET = mat3(
+  vec3( 0.856627153315983, 0.137318972929847, 0.11189821299995 ),
+  vec3( 0.0951212405381588, 0.761241990602591, 0.0767994186031903 ),
+  vec3( 0.0482516061458583, 0.101439036467562, 0.811302368396859 ) );
+const mat3 AGX_OUTSET = mat3(
+  vec3( 1.1271005818144368, - 0.1413297634984383, - 0.14132976349843826 ),
+  vec3( - 0.11060664309660323, 1.157823702216272, - 0.11060664309660294 ),
+  vec3( - 0.016493938717834573, - 0.016493938717834257, 1.2519364065950405 ) );
+const float AGX_MIN_EV = - 12.47393;   // log2( pow(2,-10) * 0.18 )
+const float AGX_MAX_EV = 4.026069;     // log2( pow(2, 6.5) * 0.18 )
+vec3 agxContrast(vec3 x){
+  vec3 x2 = x*x, x4 = x2*x2;
+  return 15.5*x4*x2 - 40.14*x4*x + 31.96*x4
+       - 6.868*x2*x + 0.4298*x2 + 0.1191*x - 0.00232;
 }
 vec3 tonemap(vec3 x){
-  vec3 xc = max(x, vec3(0.0));
-  vec3 q  = vec3(
-    agx1(dot(xc, vec3(0.8426189426685386, 0.1573810573314614, 0.0000000000000000))),
-    agx1(dot(xc, vec3(0.2242596738272763, 0.5792283371432682, 0.1965119890294555))),
-    agx1(dot(xc, vec3(0.1015225394624065, 0.2819042117793411, 0.6165732487582523))));
-  float luma = dot(xc, vec3(0.287931514648718, 0.589654486127727, 0.121767997862672));
-  return q*(xc/max(luma, 1e-8));
+  vec3 c = AGX_SRGB_TO_REC2020 * x;
+  c = AGX_INSET * c;
+  c = max(c, vec3(1e-10));
+  c = log2(c);
+  c = (c - AGX_MIN_EV) / (AGX_MAX_EV - AGX_MIN_EV);
+  c = clamp(c, 0.0, 1.0);
+  c = agxContrast(c);
+  c = AGX_OUTSET * c;
+  c = pow(max(c, vec3(0.0)), vec3(2.2));
+  c = AGX_REC2020_TO_SRGB * c;
+  return clamp(c, 0.0, 1.0);
 }`,
   reinhard: `
 /* Classic Reinhard (2002) — a dim baseline, useful for comparison */

@@ -31,6 +31,26 @@ export const REPRO_SCENES = Object.freeze({
          exposure: 0.90, bloom: 0.24, rain: 0 },
     F: { island: true, boat: false, buoys: false, birds: false }
   },
+  sunset: {
+    label: 'Sun below the horizon: twilight sky, warm low fog bank',
+    time: 24,
+    camera: { pos: [40, 12, 640], look: 'sun-horizon', fov: 52 },
+    P: { windSpeed: 7.5, fetch: 190, swell: 0.65, choppiness: 1.2,
+         swellHs: 0.9, swellPeriod: 12, sunElev: -1.5, sunAzim: 270,
+         turbidity: 4.2, rayleigh: 2.7, cloudCover: 0.38, clarity: 0.95,
+         fog: 1.1, exposure: 0.95, bloom: 0.26, rain: 0 },
+    F: { island: false, boat: false, buoys: false, birds: false }
+  },
+  sunrise: {
+    label: 'Sun just risen: golden morning light and marine haze',
+    time: 30,
+    camera: { pos: [-60, 12, 640], look: 'sun-horizon', fov: 52 },
+    P: { windSpeed: 5.5, fetch: 150, swell: 0.8, choppiness: 1.05,
+         amplitude: 0.95, swellHs: 0.55, swellPeriod: 14, sunElev: 2.8,
+         sunAzim: 92, turbidity: 3.6, rayleigh: 2.5, cloudCover: 0.26,
+         clarity: 1.25, fog: 0.85, exposure: 0.88, bloom: 0.22, rain: 0 },
+    F: { island: true, boat: false, buoys: false, birds: false }
+  },
   overcast: {
     label: 'Closed stratus and attenuated direct light',
     time: 14,
@@ -47,7 +67,7 @@ export const REPRO_SCENES = Object.freeze({
          swellHs: 2.6, swellPeriod: 14, swellDir: 250, choppiness: 1.75,
          amplitude: 1.15, sunElev: 26, turbidity: 7.5, rayleigh: 1.1,
          clarity: 0.55, cloudCover: 0.82, foamAmount: 1.5,
-         foamStrength: 2, foamDecay: 0.28, exposure: 0.74, bloom: 0.16,
+         foamThreshold: 0.65, foamStrength: 1.0, foamDecay: 0.67, exposure: 0.74, bloom: 0.16,
          rain: 55 },
     F: { island: false, boat: false, buoys: false, birds: false }
   },

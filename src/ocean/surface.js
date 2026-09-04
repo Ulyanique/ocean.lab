@@ -5,7 +5,7 @@
    via uniforms (no shader recompilation, no quality loss when off).
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { OCEAN_RMIN, OCEAN_RMAX, CASC_L, TERRAIN_SIZE, RIP_SIZE, Q, P, REPRO_MODE } from '../config.js';
+import { OCEAN_RMIN, OCEAN_RMAX, CASC_L, TERRAIN_SIZE, RIP_SIZE, SHORE_SIZE, Q, P, REPRO_MODE } from '../config.js';
 import { camera, step } from '../gfx.js';
 import { SKY_U, SUN, mix2 } from '../sky.js';
 import { terrainTex } from '../terrain.js';
@@ -60,20 +60,24 @@ export const oceanU = mix2(SKY_U, {
   uTime:{ value: 0 },
   uAbsorb:{ value: new THREE.Vector3(0.34, 0.085, 0.048) },
   uScatter:{ value: new THREE.Vector3(0.06, 0.37, 0.42) },
-  uSSSColor:{ value: new THREE.Vector3(0.18, 0.75, 0.63) },
   uFoamColor:{ value: new THREE.Vector3(0.92, 0.96, 0.98) },
   uSSSStrength:{ value: 1.5 }, uFoamAmount:{ value: 0.9 }, uShoreWidth:{ value: 2.6 },
-  uRefract:{ value: 0.55 }, uUseRefract:{ value: 1.0 },
+  uRefract:{ value: 0.55 }, uUseRefract:{ value: 1.0 }, uDispersion:{ value: 0.6 },
   uSSR:{ value: 1.0 }, uSSRSteps:{ value: 40 },
   uUnderwater:{ value: 0.0 },
-  uFogDensity:{ value: 0.000085 }, uGlitter:{ value: 1.0 },
+  uGlitter:{ value: 1.0 },
   /* sub-grid capillary ripples (see FS micro-ripple block) */
   uWindSpeed:{ value: P.windSpeed },
+  uWindDir:{ value: new THREE.Vector2(1, 0) },
   uMicro:{ value: [ new THREE.Vector4(), new THREE.Vector4(),
                     new THREE.Vector4(), new THREE.Vector4() ] },
   /* interactive ripple field */
   uRip:{ value: null }, uRipCenter:{ value: new THREE.Vector2() },
   uRipSize:{ value: RIP_SIZE }, uRippleAmp:{ value: 1.0 }, uUseRip:{ value: 1.0 },
+  /* persistent shore swash memory (G13) — sampled in the VERTEX shader so it
+     costs no fragment texture unit (the fragment shader sits at 15 of 16) */
+  uShore:{ value: null },
+  uShoreSize:{ value: SHORE_SIZE }, uShoreFoam:{ value: 1.0 },
   /* 1×1 per-frame zenith ambient cache (see app/zenith.js) */
   uZenith:{ value: null },
   /* parametric shoaling breaker on the island shelf (0 = off) */
@@ -92,10 +96,14 @@ in vec3 position;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos;
 uniform sampler2D uD0, uD1, uD2, uTerrain;
+uniform sampler2D uShore;            // island-fixed swash memory (G13)
+uniform float uShoreSize;
 uniform float uL0, uL1, uL2, uTerrainSize, uIsland, uUseRip, uSurf, uTime;
 uniform int uCasc;
 out vec3 vW; out vec3 vDisp; out float vDist; out float vShoal; out float vViewZ;
 out vec3 vSurf;                       // (breaker phase, amplitude, breaking)
+out float vBed;                       // seabed height under this vertex (m, -400 = open water)
+out float vShoreTrail;                // receding-swash foam memory (0..1)
 float bedAt(vec2 p){
   vec2 uv = p/uTerrainSize + 0.5;
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return -400.0;
@@ -112,9 +120,11 @@ void main(){
   if (uCasc > 1) disp += textureLod(uD1, p.xz/uL1, 0.0).xyz*w1;
   if (uCasc > 2) disp += textureLod(uD2, p.xz/uL2, 0.0).xyz*w2;
   float shoal = 1.0;
+  vBed = -400.0;
   vSurf = vec3(0.0);
   if (uIsland > 0.5){
     float bed = bedAt(p.xz);
+    vBed = bed;
     shoal = smoothstep(0.0, 9.0, -bed);
     disp.xz *= mix(0.12, 1.0, shoal);
     disp.y  *= mix(0.20, 1.0, shoal);
@@ -125,6 +135,16 @@ void main(){
   /* Kelvin wake of the circling boat */
   if (uWakeAmp > 0.001) disp.y += wakeH(p.xz);
   p += disp;
+  /* persistent swash foam trail (G13): the receding-wave memory shows foam
+     where the water has JUST pulled back (not covered now, but the buffer
+     still holds a recent coverage). */
+  float shoreTrail = 0.0;
+  if (uIsland > 0.5 && vBed > -3.0){
+    float coveredNow = step(0.0, p.y - vBed);
+    vec2 suv = p.xz/uShoreSize + 0.5;
+    shoreTrail = textureLod(uShore, suv, 0.0).r*(1.0 - coveredNow);
+  }
+  vShoreTrail = shoreTrail;
   vW = p; vDisp = disp; vShoal = shoal; vDist = d;
   vec4 mv = viewMatrix*vec4(p, 1.0);
   vViewZ = -mv.z;
@@ -132,22 +152,41 @@ void main(){
 }`,
   fragmentShader: `${GL_HEAD}${GL_SKY}${GL_NOISE}${GL_DEPTH}${GL_RIPPLE}${GL_WAKE}
 in vec3 vW; in vec3 vDisp; in float vDist; in float vShoal; in float vViewZ;
-in vec3 vSurf;
+in vec3 vSurf; in float vBed; in float vShoreTrail;
 uniform mat4 viewMatrix, projectionMatrix;
-uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uSSSColor, uFoamColor;
-uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uTerrain,uZenith;
+uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uFoamColor;
+uniform sampler2D uV0,uV1,uV2,uF0,uF1,uF2,uSceneColor,uSceneDepth,uZenith;
 uniform float uL0,uL1,uL2,uTerrainSize,uIsland,uTime,uFoamAmount,uShoreWidth,
-              uSSSStrength,uRefract,uUseRefract,uSSR,uUnderwater,uFogDensity,uGlitter,uUseRip,uSurf,
-              uWindSpeed${REPRO_MODE ? ',uReproOutput' : ''};
+              uSSSStrength,uRefract,uUseRefract,uDispersion,uSSR,uUnderwater,uGlitter,uUseRip,uSurf,
+              uShoreFoam,uWindSpeed${REPRO_MODE ? ',uReproOutput' : ''};
+uniform vec2 uWindDir;
 uniform vec4 uMicro[4];    /* (dirx, dirz, k 1/m, slope) — sub-grid capillary ripples */
 uniform int uCasc, uSSRSteps;
 uniform vec2 uResolution;
 layout(location=0) out vec4 oC;
 
-float bedAt(vec2 p){
-  vec2 uv = p/uTerrainSize + 0.5;
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return -400.0;
-  return texture(uTerrain, uv).r;
+/* ── exact dielectric Fresnel (air→water, n = 1.34) ───────────────────
+   R(θ) = ½(Rs² + Rp²) for unpolarised light.  Replaces Schlick
+   (0.02 + 0.98·(1−ct)⁵), which underestimates reflectance by up to ~4
+   percentage points near the Brewster/mid range and is wrong beyond it.
+   F0 = ((n−1)/(n+1))² = 0.0211 at normal incidence, → 1 at grazing.
+   One shared constant so the fresnel/refraction/Snell path use the same
+   sea-water index. */
+const float WATER_IOR = 1.34;
+/* Spectral refractive indices of sea water across the visible band —
+   blue (shorter λ) has the higher index, so it refracts *more* than red.
+   R↔B spread ≈ 0.6% (real water: ~1.331 red → ~1.340 blue at the display
+   primaries).  Used by the chromatic refraction taps below. */
+const vec3 WATER_N = vec3(1.336, 1.340, 1.344);   // R, G, B
+float fresnel(float cosTheta){
+  cosTheta = clamp(cosTheta, 0.0, 1.0);
+  float sin2 = 1.0 - cosTheta*cosTheta;
+  float t = 1.0 - sin2/(WATER_IOR*WATER_IOR);   // cos² of the transmitted angle
+  if (t < 0.0) return 1.0;                       // total internal reflection
+  float cosT = sqrt(t);
+  float rs = (cosTheta - WATER_IOR*cosT)/(cosTheta + WATER_IOR*cosT);
+  float rp = (WATER_IOR*cosTheta - cosT)/(WATER_IOR*cosTheta + cosT);
+  return 0.5*(rs*rs + rp*rp);
 }
 
 void main(){
@@ -182,8 +221,10 @@ void main(){
     vec2 sq = wakeCoords(vW.xz);
     float arm = exp(-pow((abs(sq.y) - 0.36397*sq.x)*0.30, 2.0));
     float stern = exp(-sq.x*0.04)*exp(-sq.y*sq.y*0.06);
+    float propBeam = 2.4 + sq.x * 0.035;
+    float propWash = exp(-sq.y*sq.y / (propBeam*propBeam)) * exp(-sq.x * 0.022);
     if (sq.x > 1.0 && sq.x < 420.0)
-      wakeF = sat(uWakeAmp*(arm*0.5*exp(-sq.x*0.007) + stern*1.4));
+      wakeF = sat(uWakeAmp*(arm*0.5*exp(-sq.x*0.007) + stern*1.4 + propWash*1.2));
   }
   /* ---- micro-ripples: capillary tail below the grid's resolution -----
      The coarsest cascade (cell ~1.5 m) resolves nothing shorter than
@@ -217,10 +258,17 @@ void main(){
     foam = texture(uF0, vW.xz/uL0).r*0.7;
     if (uCasc > 1) foam += texture(uF1, vW.xz/uL1).r*n1;
     if (uCasc > 2) foam += texture(uF2, vW.xz/uL2).r*n2*0.85;
+    /* Langmuir Circulation Wind-Blown Foam Streaks: wind sweeps whitecaps into parallel streaks */
+    vec2 wDir = (length(uWindDir) > 0.1) ? normalize(uWindDir) : vec2(1.0, 0.0);
+    vec2 wPerp = vec2(-wDir.y, wDir.x);
+    vec2 langUV = vec2(dot(vW.xz, wDir)*0.35 - uTime*0.12*uWindSpeed, dot(vW.xz, wPerp)*1.85);
+    float langStreak = smoothstep(0.30, 0.85, fbm(langUV, 3));
+    float langFactor = smoothstep(7.0, 18.0, uWindSpeed);
     float fn = fbm(vW.xz*0.85 + vec2(uTime*0.04, -uTime*0.03), 4);
+    fn = mix(fn, mix(fn, langStreak, 0.65), langFactor);
     foam = sat(foam*uFoamAmount*(0.45 + 1.05*fn));
     if (uIsland > 0.5){
-      float bed = bedAt(vW.xz);
+      float bed = vBed;
       if (bed > -200.0){
         float wd = max(0.0, vW.y - bed);
         float shore = 1.0 - smoothstep(0.0, uShoreWidth, wd);
@@ -238,6 +286,9 @@ void main(){
         float stk  = 0.55 + 0.75*fbm(vW.xz*0.9 + vec2(uTime*0.10, -uTime*0.07), 3);
         foam = sat(foam + vSurf.z*(face*1.6 + wash)*stk);
       }
+      /* persistent swash trail (G13): the receding-water foam memory — shows
+         where the wave JUST pulled back, fading over ~6 s */
+      foam = sat(foam + vShoreTrail*uShoreFoam);
     }
     /* splash rings whiten slightly */
     foam = sat(foam + abs(rip.x)*rw*4.5);
@@ -262,7 +313,19 @@ void main(){
     float zr = linearZ(texture(uSceneDepth, ruv).r);
     if (zr < vViewZ){ ruv = suv; zr = z0; }
     float path = max(zr - vViewZ, 0.0);
-    behind = texture(uSceneColor, ruv).rgb;
+    /* Chromatic refraction (G2): three screen-space taps with the water's
+       spectral indices.  Blue (higher n) bends the ray closer to the
+       normal, so its image shifts *less* than red's — the two outer taps
+       sit a fraction of the refraction offset apart and fringe red/blue on
+       crests and along the Snell-window edge.  The physical index spread is
+       ~0.6% (sub-pixel at screen scale), so uDispersion is the angular
+       amplification that lifts it to a visible rim (0 = monochromatic). */
+    vec2 disp = off*uDispersion;
+    vec3 col;
+    col.r = texture(uSceneColor, clamp(ruv + disp, vec2(0.0015), vec2(0.9985))).r;
+    col.g = texture(uSceneColor, ruv).g;
+    col.b = texture(uSceneColor, clamp(ruv - disp, vec2(0.0015), vec2(0.9985))).b;
+    behind = col;
     vec3 T = exp(-uAbsorb*min(path, 600.0));
     refracted = behind*T + inScat*(vec3(1.0) - T);
   } else {
@@ -273,14 +336,35 @@ void main(){
     refracted = inScat*(vec3(1.0) - T);
   }
 
-  /* ---- subsurface scattering through wave crests --------------------- */
+  /* ---- subsurface scattering through wave crests (Poseidon-style) ---- */
   vec3 sssCol = vec3(0.0);
   if (uSSSStrength > 0.001){
-    vec3 rd = refract(-uSunDir, N, 1.0/1.333);
-    float sss = pow(sat(dot(V, -rd)), 4.0);
-    sss *= sat(vDisp.y*0.5 + 0.30);
-    sss *= sat(1.0 - dot(N, uSunDir))*sat(uSunDir.y*4.0);
-    sssCol = uSSSColor*sunC*sss*uSSSStrength;
+    /* Sunlight refracts into the crest and is forward-scattered (HG,
+       g≈0.55) while crossing a short translucent path.  A single spectral
+       exponential exp(-uAbsorb·d) carries the colour — thin crest tips
+       stay sun-gold (short path), thicker water turns jade (red absorbed)
+       — so the flat uSSSColor is gone and the tint now follows the sun
+       spectrum and the water's own absorption.  The far-face (water→air)
+       exit transmittance is applied by the main composite's (1 − Fr)
+       mix, so it is not double-counted here. */
+    vec3  L  = normalize(-uSunDir);               // light travel direction
+    vec3  rd = refract(L, N, 1.0/WATER_IOR);      // transmitted in-water beam
+    float crest = sat(vDisp.y*0.5 + 0.30);
+    /* path through the crest: grows with crest height and when the sun is
+       edge-on (low sun → light crosses the crest at a shallow angle) */
+    float path = (0.25 + 1.4*crest)*(1.0 + 0.6*(1.0 - sat(dot(N, uSunDir))));
+    /* Henyey–Greenstein forward-scatter lobe (g=0.45) with physical energy cap,
+       preventing sun-facing crests from exceeding horizon sky radiance */
+    float mu = sat(dot(V, -rd));
+    float g  = 0.45;
+    float hg = (1.0 - g*g)/pow(1.0 + g*g - 2.0*g*mu, 1.5);
+    vec3  T  = exp(-uAbsorb*path);                // spectral transmittance
+    /* back-lit gate: only the far (sun-shadowed) side of the crest glows */
+    float back  = sat(1.0 - dot(N, uSunDir));
+    float sunUp = sat(uSunDir.y*4.0);
+    vec3  maxSSS = sunC*T*1.25;                    // physical energy ceiling
+    sssCol = sunC*T*hg*crest*back*sunUp*uSSSStrength;
+    sssCol = min(sssCol, maxSSS);
   }
 
   /* ---- reflection: sky + screen-space ray march ---------------------- */
@@ -294,7 +378,7 @@ void main(){
        rest — for most pixels the potential SSR contribution is under
        0.5% and the 40-step march is wasted. Skip those pixels. */
     float ct0  = sat(max(dot(N, V), 1e-3));
-    float Fr0  = 0.02 + 0.98*pow(1.0 - ct0, 5.0);
+    float Fr0  = fresnel(ct0);
     float wPot = Fr0*(1.0 - sat(rough*3.0));
     if (wPot > 0.005){
     vec3 pos = vW + N*0.06;
@@ -331,26 +415,26 @@ void main(){
     }
   }
 
-  /* ---- sun specular (GGX, widened by solar disc) --------------------- */
+  /* ---- sun specular (GGX, widened by solar disc / moon glitter) ------- */
   vec3 spec = vec3(0.0);
   if (uGlitter > 0.001){
-    /* under moonlight widen the lobe and clamp the energy: with a razor
-       roughness single facets flash like sparks and bloom blows them up */
-    float aF = 0.013 + uNight*0.045;
+    /* under moonlight widen the lobe into a full moon glitter path across
+       the sea surface */
+    float aF = 0.013 + uNight*0.080;
     float a  = max(rough, aF) + 0.0047; a *= a;
     vec3  H  = normalize(uSunDir + V);
     float nh = sat(dot(N, H)), nv = max(dot(N, V), 1e-3), nl = sat(dot(N, uSunDir));
     float D  = a*a/(PI*pow(nh*nh*(a*a - 1.0) + 1.0, 2.0));
     float kk = a*0.5;
     float G  = (nv/(nv*(1.0-kk)+kk))*(nl/(nl*(1.0-kk)+kk));
-    float Fs = 0.02 + 0.98*pow(1.0 - sat(dot(H, V)), 5.0);
+    float Fs = fresnel(sat(dot(H, V)));
     spec = min(sunC*(D*G*Fs)/(4.0*nv)*uGlitter,
-               vec3(600.0)*mix(1.0, 0.02, uNight));
+               vec3(600.0)*mix(1.0, 0.08, uNight));
   }
 
   /* ---- composite ----------------------------------------------------- */
   float ct = sat(max(dot(N, V), 1e-3));
-  float Fr = 0.02 + 0.98*pow(1.0 - ct, 5.0);
+  float Fr = fresnel(ct);
   Fr *= (1.0 - foam*0.85);
   vec3 col = mix(refracted + sssCol, refl, Fr) + spec*(1.0 - foam*0.7);
 
@@ -361,7 +445,7 @@ void main(){
   /* ---- seen from below: Snell's window + total internal reflection --- */
   if (facing < 0.0){
     vec3 Nb = -N;
-    vec3 rr = refract(-V, Nb, 1.333);
+    vec3 rr = refract(-V, Nb, WATER_IOR);
     vec3 uc;
     if (dot(rr, rr) < 1e-6){
       /* total internal reflection: mirror of the dark water body,
@@ -382,12 +466,14 @@ void main(){
     col = uc;
   }
 
-  /* ---- horizon fog blends water into the sky ------------------------- */
+  /* ---- aerial perspective: spectral haze melts water into the sky -----
+     Physical single-scatter transmittance from the shared sky extinction
+     (Rayleigh + Mie + marine haze), so the water reddens at sunset and stays
+     blue-hazed at noon, and the horizon dissolves seamlessly. */
   if (uUnderwater < 0.5){
-    float f = 1.0 - exp(-dist*dist*uFogDensity*uFogDensity);
-    /* Horizon extinction has already removed point sources here; avoid a
-       catalog lookup in every distant water fragment. */
-    col = mix(col, skyRough(-V, 0.10), sat(f));
+    vec3 skyH = skyRough(-V, 0.10);
+    vec3 T = aerialT(-V, dist);
+    col = col*T + skyH*(vec3(1.0) - T);
   }
   ${REPRO_MODE
     ? 'vec4 normalFoam = vec4(N*0.5 + 0.5, foam);\n  oC = uReproOutput > 0.5 ? normalFoam : vec4(min(col, vec3(900.0)), 1.0);'

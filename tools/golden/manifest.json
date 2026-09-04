@@ -8,6 +8,8 @@
     "daylight",
     "sun-gaze",
     "golden-hour",
+    "sunset",
+    "sunrise",
     "overcast",
     "storm",
     "night",
@@ -24,6 +26,7 @@
     "hdr": "RGBA32F linear scene radiance before bloom, exposure and tone mapping",
     "depth": "RGBA32F: linear metres, raw device depth, logarithmic visualization, 1",
     "normalFoam": "RGBA32F: world-space normal encoded to 0..1, visible foam mask",
-    "cloud": "RGBA32F: volume scatter RGB and view transmittance A"
+    "cloud": "RGBA32F: volume scatter RGB and view transmittance A",
+    "fog": "RGBA32F: volumetric low-fog in-scatter RGB and transmittance A"
   }
 }

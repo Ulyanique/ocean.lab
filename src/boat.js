@@ -29,7 +29,7 @@ export function updateBoat(dt, speed){
   if (dt <= 0) boatState.radius = targetR;
   else boatState.radius += (targetR - boatState.radius)*(1 - Math.exp(-dt*0.35));
   boatState.angle += (speed / Math.max(boatState.radius, 1)) * dt;
-  if (boatState.angle > TWO_PI) boatState.angle -= TWO_PI;   // keep shader mod() precise
+  boatState.angle = (boatState.angle % TWO_PI + TWO_PI) % TWO_PI;   // keep shader mod() precise across large dt jumps
   const a = boatState.angle, r = boatState.radius;
   boatState.x  =  Math.cos(a) * r;
   boatState.z  =  Math.sin(a) * r;
@@ -75,6 +75,7 @@ export const boatU = mix2(SKY_U, {
   uPos:{ value: new THREE.Vector2(BOAT_R, 0) },
   uFwd:{ value: new THREE.Vector2(0, 1) },
   uHeel:{ value: 0 },                      // roll on the turn, radians
+  uPitchTrim:{ value: 0 },                 // planing bow lift pitch trim, radians
   uD0:{ value: null }, uD1:{ value: null }, uD2:{ value: null },
   uV0:{ value: null }, uV1:{ value: null }, uV2:{ value: null },
   uL0:{ value: CASC_L[0] }, uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] },
@@ -90,7 +91,7 @@ in vec3 position; in vec3 normal; in vec3 color;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform sampler2D uD0,uD1,uD2,uV0,uV1,uV2;
 uniform vec2 uPos, uFwd;
-uniform float uL0,uL1,uL2,uHeel;
+uniform float uL0,uL1,uL2,uHeel,uPitchTrim;
 out vec3 vW; out vec3 vN; out vec3 vL; out vec3 vAlb;
 void main(){
   vec2 p = uPos;
@@ -105,11 +106,14 @@ void main(){
   vec3 up  = normalize(mix(vec3(0.0, 1.0, 0.0), upW, 0.55));
   vec3 fwd = normalize(vec3(uFwd.x, 0.0, uFwd.y));
   vec3 rt  = normalize(cross(up, fwd));
-  /* heel on the turn: roll the up/right pair around the forward axis */
+  /* heel on turns & hydrodynamic pitch trim (planing bow lift) */
   float ch = cos(uHeel), sh = sin(uHeel);
   vec3 up2 = up*ch + rt*sh;
   rt = rt*ch - up*sh; up = up2;
   vec3 fw  = cross(rt, up);
+  float cp = cos(uPitchTrim), sp = sin(uPitchTrim);
+  vec3 fw3 = fw*cp + up*sp;
+  up = up*cp - fw*sp; fw = fw3;
   vec3 anchorPos = vec3(uPos.x, 0.0, uPos.y) + disp;
   vW = anchorPos + mat3(rt, up, fw)*position + vec3(0.0, 0.30, 0.0);
   vN = normalize(mat3(rt, up, fw)*normal);
@@ -134,11 +138,20 @@ void main(){
   vec3 amb = texture(uIrrad, N).rgb * uIrradK;
   vec3 col = alb*(sunL*ndl*0.9 + amb*0.75);
   vec3 H = normalize(uSunDir + V);
-  col += sunL*pow(sat(dot(N,H)), 90.0)*0.4;
-  /* environment reflection: painted fibreglass sheen */
   vec3 R = reflect(-V, N);
-  float fr = 0.02 + 0.98*pow(1.0 - sat(dot(V, N)), 5.0);
-  col += texture(uIrradSpec, R).rgb * fr * 0.18;
+
+  /* dark glazing vs painted gelcoat hull layer */
+  bool isGlass = (vL.y > 1.80 && vL.y < 2.70 && alb.r < 0.10 && alb.g < 0.15 && alb.b < 0.20);
+  if (isGlass){
+    float frG = 0.08 + 0.92*pow(1.0 - sat(dot(V, N)), 5.0);
+    vec3 glassRef = texture(uIrradSpec, R).rgb;
+    col = mix(col, glassRef*1.1, frG*0.82);
+    col += sunL*pow(sat(dot(N, H)), 180.0)*1.4;
+  } else {
+    float fr = 0.04 + 0.96*pow(1.0 - sat(dot(V, N)), 5.0);
+    col += texture(uIrradSpec, R).rgb * fr * 0.35;
+    col += sunL*pow(sat(dot(N, H)), 120.0)*0.6;
+  }
   oC = vec4(min(col, vec3(900.0)), 1.0);
 }`
 });
