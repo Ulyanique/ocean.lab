@@ -127,6 +127,7 @@ vec3 skySimpleBaseC(vec3 dir, float cloudOn){
   float sunAmt = pow(sat(dot(dir, uSunDir)), 8.0);
   c += vec3(1.0, 0.75, 0.45)*sunAmt*0.55*uE0;   // follows the unified E0
   c *= (1.0 - uNight*0.96);      // gradient sky dims to near-black at night
+  c += vec3(0.75, 0.85, 1.0)*uFlash*0.9;        // lightning: broadband flash
   c = c*uSkyGain*sat(uSunDir.y*3.0 + 0.25);
   /* Add the photosphere after scaling the atmospheric gradient. */
   c += solarDisc(dir, dot(dir, uSunTrue));
@@ -216,6 +217,10 @@ vec3 skyAmbientC(vec3 dir, float cloudOn){
     res += solarDisc(dir, dot(dir, uSunTrue));
     /* moonlit ambient floor so the night ocean is not pure black */
     res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
+    /* lightning flash: a broadband ambient lift of the whole dome, slightly
+       forward-biased toward the storm cell, so the flash reads as scattered
+       light from above rather than a flat exposure change. */
+    res += vec3(0.85, 0.92, 1.05)*uFlash*uSkyGain*(0.5 + 0.5*sat(ct + 0.6));
     res = applyRainbow(applyTwilight(res, dir), dir);
   }
   return cloudOn < 0.5 ? res : applyClouds(res, dir);

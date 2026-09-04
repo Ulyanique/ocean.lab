@@ -286,6 +286,15 @@ export function renderClouds(t){
   u.uHazeColor.value.set((1.0 + (0.60 - 1.0)*k)*skyLight,
                          (0.62 + (0.74 - 0.62)*k)*skyLight,
                          (0.42 + (0.90 - 0.42)*k)*skyLight);
+  /* lightning flash lights the cloud DECK diffusely (the flash is inside the
+     cloud layer), not just the beam: lift both the scattered-sky fill and the
+     multiply-scattered ambient tint by the same envelope that drives the
+     sky dome and SUN.color, so an overcast storm brightens coherently. */
+  if (SUN.flash > 1e-4){
+    const fl = 1.0 + SUN.flash * 2.5;
+    u.uFogColor.value.multiplyScalar(fl);
+    u.uHazeColor.value.multiplyScalar(fl);
+  }
   /* Meteorological cover: zero is genuinely clear; the last quarter of
      the control closes into stratus so 100% never leaks sun pinholes. */
   u.uCoverage.value = Math.min(0.98, Math.max(0, P.cloudCover)*0.98);

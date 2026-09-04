@@ -232,6 +232,32 @@ clearFrameErrors();
 frames(5);
 check('post-E0 frames clean', frameErrors.length === 0, frameErrors[0] && String(frameErrors[0].message));
 
+console.log('── K: lightning flash (sky + surface coherent lift)');
+/* CPU→uniform wiring: the flash scalar must reach the sky dome (uFlash) and
+   lift SUN.color (shared by water/clouds/hull direct light). */
+const baseY = SUN.color.y;
+SUN.flash = 0.6;
+refreshSkyUniforms(false, P.cloudCover, 0);
+check('uFlash follows SUN.flash', SKY_U.uFlash.value === 0.6, '' + SKY_U.uFlash.value);
+check('SUN.color lifted by the flash', SUN.color.y > baseY * 1.5,
+  `${baseY.toFixed(2)} → ${SUN.color.y.toFixed(2)}`);
+SUN.flash = 0;
+refreshSkyUniforms(false, P.cloudCover, 0);
+check('flash off → uFlash 0 and SUN.color restored',
+      SKY_U.uFlash.value === 0 && Math.abs(SUN.color.y - baseY) < 1e-9,
+      `uFlash=${SKY_U.uFlash.value}, y=${SUN.color.y.toFixed(4)}`);
+/* full-loop trigger: the storm knob fires a stroke that decays, and stays
+   finite; off → zero. */
+P.lightning = 1.0;
+let sawFlash = 0;
+for (let i = 0; i < 120; i++){ env.win.__pumpFrame(16.67); sawFlash = Math.max(sawFlash, SUN.flash); }
+check('stroke fires and decays within [0,1]', finite(SUN.flash) && sawFlash > 0.5 && sawFlash <= 1.0,
+  `peak=${sawFlash.toFixed(3)}, now=${SUN.flash.toFixed(3)}`);
+P.lightning = 0.0;
+env.win.__pumpFrame(16.67);
+check('lightning off → flash = 0', SUN.flash === 0, '' + SUN.flash);
+clearFrameErrors();
+
 console.log('── J: micro-ripple normals (sub-grid capillary tail)');
 const { oceanU, oceanMat } = await import('../../src/ocean/surface.js');
 const { syncUniforms } = await import('../../src/app/uniformSync.js');

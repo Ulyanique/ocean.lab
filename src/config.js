@@ -152,6 +152,9 @@ export const P = {
   boatSpeed: 7.0, wakeAmp: 1.0,
   // interaction (ripple physics)
   rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0, rainbowGain: 1.0, wetLens: 1.0,
+  // lightning: 0 = off, 1 = a storm flash every few seconds (flash intensity
+  // follows the knob; the sky/clouds/water all brighten from SUN.color + uFlash)
+  lightning: 0.0,
   volume: 0.7,
   // sky / sun
   sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
@@ -195,7 +198,8 @@ export const PRESETS = {
   'Open storm': { windSpeed: 24, fetch: 700, depth: 1500, swell: 0.35, spread: 0.85,
     swellHs: 2.6, swellPeriod: 14, swellDir: 250, choppiness: 1.75, amplitude: 1.15,
     sunElev: 26, turbidity: 7.5, rayleigh: 1.1, clarity: 0.55, cloudCover: 0.8, foamAmount: 1.5,
-    foamThreshold: 0.65, foamStrength: 1.0, foamDecay: 0.67, scatter: '#124049', exposure: 0.74, bloom: 0.16 },
+    foamThreshold: 0.65, foamStrength: 1.0, foamDecay: 0.67, lightning: 0.7,
+    scatter: '#124049', exposure: 0.74, bloom: 0.16 },
   'Glass morning': { windSpeed: 3.2, fetch: 60, swell: 0.95, choppiness: 0.8, amplitude: 0.9,
     swellHs: 0.35, swellPeriod: 15, sunElev: 11, sunAzim: 96, turbidity: 2.0, rayleigh: 2.6,
     cloudCover: 0.08, clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 0.86, bloom: 0.20 },

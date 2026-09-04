@@ -232,6 +232,24 @@ clearShore();
 let simTime = reproStartTime(), last = performance.now();
 let waterY = 0, under = 0, ready = false, simAccum = 0, probeCounter = 0, wetLens = 0;
 
+/* ── lightning (stateless in the shaders, one scalar of CPU state) ──────
+   P.lightning (0..1) is the stroke frequency/intensity: a stroke fires every
+   few seconds (denser as the knob rises), then decays exponentially over
+   ~0.3 s.  SUN.flash feeds uFlash (sky dome/IBL ambient) AND lifts
+   SUN.color (water/clouds/hull direct light) in refreshSkyUniforms, so the
+   whole scene brightens together.  Uses the seeded random() → bit-stable
+   under ?repro=1, unlike a wall-clock trigger. */
+let flash = 0, nextFlash = 0;
+function stepLightning(simTime, dt){
+  if (P.lightning <= 0.001){ flash = 0; nextFlash = simTime; SUN.flash = 0; return; }
+  if (simTime >= nextFlash){
+    flash = 1.0;                                   // sharp attack
+    nextFlash = simTime + (2.0 + random() * 6.0) / Math.min(P.lightning, 1.0);
+  }
+  flash *= Math.exp(-dt * 8.0);                    // ~0.35 s to 1/e
+  SUN.flash = flash;
+}
+
 /* surface a per-frame exception in the HUD (throttled) instead of letting it
    silently skip the composite → black canvas with a live UI and no clue. */
 let _lastLoopErr = '', _lastLoopErrAt = 0;
@@ -266,6 +284,7 @@ function loop(now){
   }
   if (updateAstro(dt)) refreshAstroUI();
   eyeAdaptation(dt);
+  stepLightning(simTime, dt);
   syncUniforms(simTime);
   taaJitter();               // sub-pixel jitter for temporal supersampling
 

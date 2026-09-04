@@ -122,6 +122,7 @@ try{
     if(args.disp !== undefined) url.searchParams.set('disp',String(args.disp));
     if(args.spectral !== undefined) url.searchParams.set('spectral',String(args.spectral));
     if(args.shore !== undefined) url.searchParams.set('shore',String(args.shore));
+    if(args.lightning !== undefined) url.searchParams.set('lightning',String(args.lightning));
     console.log(`── ${id}: ${REPRO_SCENES[id].label}`);
     await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:120_000});
     /* SwiftShader warms up the FFT + shaders on the CPU: heavy scenes

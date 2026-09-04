@@ -220,6 +220,9 @@ export function initRepro(){
      ?shore=1 shipped, ?shore=2 stress-test. */
   const shoreQ = QS.get('shore');
   if (shoreQ !== null) P.shoreFoam = clamp(parseFloat(shoreQ) || 0, 0, 3);
+  /* A/B the lightning flash: ?lightning=0 off, ?lightning=0.7 storm. */
+  const lightningQ = QS.get('lightning');
+  if (lightningQ !== null) P.lightning = clamp(parseFloat(lightningQ) || 0, 0, 1);
   Object.assign(B, { water:'fft', clouds:'raymarch', tonemap:'neutral' });
   /* A/B the tone mapper deterministically: ?tonemap=agx rebuilds the final
      composite shader the same way the UI switch does. setBackend assigns

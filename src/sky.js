@@ -39,7 +39,12 @@ export const SUN = {
   night: 0,                                  // 0 day … 1 deep night
   moonDir: new THREE.Vector3(0, 1, 0),
   moonColor: new THREE.Vector3(0, 0, 0),     // shading light from the moon
-  trueDir: new THREE.Vector3(0, 1, 0)        // real sun dir, no moon crossfade
+  trueDir: new THREE.Vector3(0, 1, 0),       // real sun dir, no moon crossfade
+  /* lightning: 0..1 flash envelope, set by main.js from P.lightning each
+     frame.  A single scalar lifts SUN.color (water/clouds/hull direct light)
+     and, via uFlash, the sky dome + IBL ambient, so the whole scene lights
+     up coherently for the ~0.3 s a real stroke lasts. */
+  flash: 0
 };
 const MIE_K = [0.686, 0.678, 0.666];
 const MIE_CONST = 1.8399918514433978e14;
@@ -202,12 +207,18 @@ export const SKY_U = {
   uStarAtlas:{ value: _starLUT.atlasTex },
   uPlanets:{ value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
   uStarsCat:{ value: 1 }, uStarsProc:{ value: 0 }, uRainbow:{ value: 0 },
+  uFlash:{ value: 0 },
   uViewport:{ value: new THREE.Vector2(1, 1) }, uPixelAngle:{ value: 0.001 }
 };
 const _sm = new Float64Array(9);
 let _planetTimer = 0, _reproPlanetsReady = false;
 export function refreshSkyUniforms(skySimple, cloudCover, t){
   updateSun();
+  /* lightning flash lifts the direct-sun colour for everything that reads
+     SUN.color by reference (water, hull, buoys, spray, fog, clouds) — the
+     whole scene brightens coherently with the sky-dome uFlash term below. */
+  if (SUN.flash > 1e-4) SUN.color.multiplyScalar(1.0 + SUN.flash * 2.5);
+  SKY_U.uFlash.value = SUN.flash;
   SKY_U.uSunE.value = SUN.E;
   SKY_U.uE0.value = SUN.E0;
   SKY_U.uTwilightE.value = SUN.twilightE;

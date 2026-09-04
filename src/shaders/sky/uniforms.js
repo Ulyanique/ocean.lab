@@ -68,6 +68,7 @@ uniform vec4  uPlanets[4];     // xyz = world dir, w = linear flux (0 = hidden)
 uniform float uStarsCat;       // catalog star brightness (0 = off)
 uniform float uStarsProc;      // procedural star brightness (0 = off)
 uniform float uRainbow;        // rainbow strength (follows the rain knob)
+uniform float uFlash;          // lightning flash 0..1: broadband sky + surface lift
 uniform vec2  uViewport;       // main HDR target size, exact screen-space cloud UV
 uniform float uPixelAngle;     // vertical radians per pixel (celestial antialiasing)
 const float RAY_ZENITH = 8.4e3;

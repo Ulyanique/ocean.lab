@@ -211,6 +211,7 @@ export function buildUI(hooks){
 
   group('Взаимодействие', b => {
     slider(b, P, 'rain', 'Дождь', 0, 200, 1, ' /с', { dig: 0 });
+    slider(b, P, 'lightning', 'Молнии', 0, 1, 0.05, '');
     slider(b, P, 'splashStrength', 'Сила всплеска', 0.2, 4, 0.05, '');
     slider(b, P, 'rippleAmp', 'Видимость ряби', 0, 3, 0.05, '');
     const n = document.createElement('div'); n.className = 'note';
