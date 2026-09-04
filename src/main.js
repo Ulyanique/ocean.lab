@@ -418,7 +418,9 @@ function loop(now){
 
   /* ---- IBL probe cubes for the island / boat / buoys (after the cloud
      buffers, before the scene pass that consumes them) ---- */
-  if (F.island || F.boat || F.buoys) renderIBL();
+  /* a lightning flash lasts ~120 ms: force the 1-in-3 IBL refresh while it
+     is lit so the hull/island ambient does not lag the sky by 2 frames */
+  if (F.island || F.boat || F.buoys) renderIBL(WX.flash > 0.05);
   gpuPassEnd();
 
   gpuPassBegin('opaque-scene');

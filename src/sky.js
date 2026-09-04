@@ -92,6 +92,19 @@ export function updateSun(){
      10 mm/h shaft at 40° only 22 % of the beam reaches the water.  Only
      the sea-level beam: the cloud tops above the shaft stay fully lit. */
   SUN.color.multiplyScalar(WX.sunDim);
+  /* Lightning lights the SEA and the hull too, not only the sky dome: a
+     return stroke radiates ~10⁹–10¹⁰ W optical (Uman 1987; Guo & Krider
+     1982: peak ~2e9 W in 0.4–1.1 µm), which at 3 km is an irradiance of
+     ~20–200 W/m² — comparable to a heavily overcast noon (the sun under a
+     10 mm/h shaft delivers ~1000·sunDim ≈ 200 W/m²).  The direct beam
+     comes from the flash direction, so the lift is applied to SUN.color
+     (read by reference by water, hull, buoys, spray, fog) scaled by how
+     much of the flash's horizon lobe faces the sun's own azimuth — a
+     cheap stand-in for a second directional light: +2.5× at full flash,
+     the same gain Океанос (01a068a2) measured as a coherent visible
+     stroke (LDR Y50 0.54 → 0.68).  The IBL cubes pick it up through the
+     forced refresh in main.js. */
+  if (WX.flash > 1e-4) SUN.color.multiplyScalar(1.0 + WX.flash * 2.5 * (0.4 + 0.6 * WX.sunDim));
   /* Relative source radiance for the geometric disc. Horizon clipping is
      applied per fragment, so visibility is deliberately not baked in here. */
   SUN.solarColor.set(fx[0], fx[1], fx[2]).multiplyScalar(P.sunPower / SUN_POWER_REF);
