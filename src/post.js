@@ -289,6 +289,9 @@ void main(){
         + texture(uScene, uvW + vec2( uTexel.x, -uTexel.y)*0.75).rgb
         + texture(uScene, uvW + vec2(-uTexel.x, -uTexel.y)*0.75).rgb)*0.15;
 
+  float up = sat(worldRayDir(vUv).y);
+  float snellGate = smoothstep(0.18, 0.60, up);
+
   if (uUnder > 0.5){
     float d = linearZ(texture(uDepth, vUv).r);
     float f = 1.0 - exp(-d*uUWDensity);
@@ -296,8 +299,6 @@ void main(){
        looking up toward the bright surface inside Snell's window.
        Outside Snell's window (up < 0.35) Total Internal Reflection blocks
        direct sky glow so the horizon underwater darkens with depth. */
-    float up = sat(worldRayDir(vUv).y);
-    float snellGate = smoothstep(0.18, 0.60, up);
     vec3 fog = uUWColor*(0.10 + 1.25*snellGate);
     fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.65);   // deeper = darker overall
     col = mix(col, fog, sat(f));
