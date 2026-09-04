@@ -165,6 +165,9 @@ export const P = {
   fog: 0.45, fogFalloff: 6.0, haze: 1.0,
   nightAmount: 1.0, moonPhase: 1.0, starsCatGain: 1.0, starsProcGain: 1.0,
   eyeAdapt: true, purkinje: 0.7,
+  // measured auto-exposure (app/exposure.js): log-average luminance metering
+  // on top of the solar-elevation heuristic; key = mid-grey target multiplier
+  autoExposure: true, autoExposureKey: 1.0,
   // water optics
   clarity: 1.0, absorbR: 0.34, absorbG: 0.085, absorbB: 0.048,
   scatter: '#0f5f6b', sssStrength: 1.5, refract: 0.55, dispersion: 0.6,

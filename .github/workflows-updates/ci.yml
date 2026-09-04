@@ -24,6 +24,10 @@ jobs:
         run: npm run samplers
       - name: Headless app harness (fake GL2, boot + backend switching)
         run: npm run harness
+      - name: Reference-scene contract (repro scenes, RNG, image metrics)
+        run: npm run repro:check
+      - name: Stokes H2 CPU mirror (skewness sign must be positive)
+        run: node tools/h2-numeric.mjs --check
       - name: Production build
         run: npm run build
 

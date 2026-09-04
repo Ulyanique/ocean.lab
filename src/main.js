@@ -17,7 +17,7 @@ import {
   renderer, camera, viewSize, updateCamera, setSplashHandler, hotkeys, ctl,
   step, bootDone
 } from './gfx.js';
-import { skyMesh, SUN } from './sky.js';
+import { skyMesh, skyMat, SUN } from './sky.js';
 import { updateAstro } from './astro.js';
 import { terrainMat, terrainMesh, rebuildTerrain } from './terrain.js';
 import { buoyMeshes } from './buoys.js';
@@ -48,6 +48,7 @@ import { renderIBL } from './app/ibl.js';
 import { renderRays } from './app/rays.js';
 import { renderFog } from './app/fog.js';
 import { renderBloom } from './app/bloom.js';
+import { measureExposure } from './app/exposure.js';
 import { hudTick } from './app/hud.js';
 import { shaderWatch } from './app/shaderWatch.js';
 import { autoQualityTick } from './app/autoQuality.js';
@@ -366,6 +367,8 @@ function loop(now){
   const wasUnder = under;
   under = camera.position.y < waterY - 0.06 ? 1 : 0;
   oceanU.uUnderwater.value = under;
+  skyMat.uniforms.uUnderSky.value = under;
+  skyMat.uniforms.uUnderBody.value.copy(finalPass.u.uUWColor.value).multiplyScalar(0.55);
   finalPass.u.uUnder.value = under;
   finalPass.u.uCamDepth.value = under ? Math.max(0, waterY - camera.position.y) : 0;
   /* wet lens: droplets cling to the camera for ~3 s after surfacing */
@@ -423,7 +426,12 @@ function loop(now){
   /* ---- post chain ---- */
   const sceneTex = taaResolve();       // TAA history (or mainRT when off)
   renderRays(under, sceneTex);
-  renderFog(under, simTime);
+  const fogOn = renderFog(under, simTime);
+  /* log-average metering of what will be composited (scene ⊕ fog); async
+     readback, the gain lands one frame later through syncUniforms */
+  const adaptTex = measureExposure(sceneTex, T.RW, T.RH, dt, T.fogRT.texture, fogOn);
+  finalPass.u.uAdapt.value = adaptTex;
+  finalPass.u.uAEOn.value = adaptTex ? 1.0 : 0.0;
   const nBloom = renderBloom(sceneTex);
 
   finalPass.u.uScene.value = sceneTex;
@@ -434,6 +442,8 @@ function loop(now){
   finalPass.u.uFog.value   = T.fogRT.texture;
   finalPass.u.uTexel.value.set(1 / T.RW, 1 / T.RH);
   finalPass.u.uNear.value = camera.near; finalPass.u.uFar.value = camera.far;
+  finalPass.u.uProjInv.value.copy(camera.projectionMatrixInverse);
+  finalPass.u.uViewInv.value.copy(camera.matrixWorld);
   finalPass.to(null);
   gpuPassEnd();
 

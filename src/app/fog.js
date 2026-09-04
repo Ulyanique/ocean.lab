@@ -29,10 +29,13 @@ export function renderFog(under, simTime){
   const el = P.sunElev;
   const tw = Math.min(1, Math.max(0, 1.0 - Math.abs(el)/12.0));
   /* Surface scattering coefficient (m⁻¹): a clear-day hint that condenses
-     into a proper low bank through twilight.  A visibility of ~1 km
-     (σ ≈ 4e-3) keeps the near water clear while a few-hundred-metre look
-     along the bank saturates the horizon band. */
-  const sigma0 = P.fog * (0.020 + 0.055*tw*tw*(3.0 - 2.0*tw));
+     into a proper low bank through twilight.  At the default P.fog = 0.45
+     the day term gives σ ≈ 4e-3 (Koschmieder visibility ≈ 1 km at sea
+     level, ~10 km at the 16 m camera height with the 6 m falloff).  The
+     former 0.020 coefficient put σ at 9e-3 — a 430 m visibility "clear
+     day" whose horizon transmittance measured 0.26 in the daylight probe
+     and bleached the whole horizon band brighter than the sky behind it. */
+  const sigma0 = P.fog * (0.009 + 0.055*tw*tw*(3.0 - 2.0*tw));
   const mode = B.fog || 'raymarch';
   const want = !under && sigma0 > 2e-4 && mode !== 'off';
   finalPass.u.uFogOn.value = want ? 1.0 : 0.0;
@@ -41,6 +44,7 @@ export function renderFog(under, simTime){
   fogPass.u.uMode.value = (mode === 'analytical') ? 1.0 : 0.0;
   fogPass.u.uDepth.value = T.mainRT.depthTexture;
   fogPass.u.uTexel.value.set(1/T.fogRT.width, 1/T.fogRT.height);
+  finalPass.u.uFogTexel.value.set(1/T.fogRT.width, 1/T.fogRT.height);
   fogPass.u.uCamPos.value.copy(camera.position);
   fogPass.u.uProjInv.value.copy(camera.projectionMatrixInverse);
   fogPass.u.uViewInv.value.copy(camera.matrixWorld);

@@ -5,7 +5,7 @@
    via uniforms (no shader recompilation, no quality loss when off).
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { OCEAN_RMIN, OCEAN_RMAX, CASC_L, TERRAIN_SIZE, RIP_SIZE, SHORE_SIZE, Q, P, REPRO_MODE } from '../config.js';
+import { OCEAN_RMIN, OCEAN_RMAX, CASC_L, TERRAIN_SIZE, RIP_SIZE, SHORE_SIZE, Q, P, N, REPRO_MODE } from "../config.js";
 import { camera, step } from '../gfx.js';
 import { SKY_U, SUN, mix2 } from '../sky.js';
 import { terrainTex } from '../terrain.js';
@@ -52,6 +52,7 @@ export const oceanU = mix2(SKY_U, {
   uF0:{ value: null }, uF1:{ value: null }, uF2:{ value: null },
   uL0:{ value: CASC_L[0] }, uL1:{ value: CASC_L[1] }, uL2:{ value: CASC_L[2] },
   uCasc:{ value: 3 },                                     // active cascade count
+  uRingGrowth:{ value: Math.pow(OCEAN_RMAX/OCEAN_RMIN, 1/Q.meshRings) - 1 },
   uTerrain:{ value: terrainTex }, uTerrainSize:{ value: TERRAIN_SIZE },
   uIsland:{ value: 0.0 },                                 // 0 → infinite open ocean
   uSceneColor:{ value: null }, uSceneDepth:{ value: null },
@@ -98,7 +99,9 @@ uniform sampler2D uD0, uD1, uD2, uTerrain;
 uniform sampler2D uShore;            // island-fixed swash memory (G13)
 uniform float uShoreSize;
 uniform float uL0, uL1, uL2, uTerrainSize, uIsland, uUseRip, uSurf, uTime;
+uniform float uRingGrowth;           // (growth − 1) of the log-spaced ring grid
 uniform int uCasc;
+const float OCEAN_RMIN_M = ${OCEAN_RMIN.toFixed(2)};
 out vec3 vW; out vec3 vDisp; out float vDist; out float vShoal; out float vViewZ;
 out vec3 vSurf;                       // (breaker phase, amplitude, breaking)
 out float vBed;                       // seabed height under this vertex (m, -400 = open water)
@@ -115,9 +118,15 @@ void main(){
   float w0 = 1.0 - smoothstep(6000.0, 15000.0, d);
   float w1 = 1.0 - smoothstep(3000.0, 11000.0, d);
   float w2 = 1.0 - smoothstep( 300.0,  1600.0, d);
-  vec3 disp = textureLod(uD0, p.xz/uL0, 0.0).xyz*w0;
-  if (uCasc > 1) disp += textureLod(uD1, p.xz/uL1, 0.0).xyz*w1;
-  if (uCasc > 2) disp += textureLod(uD2, p.xz/uL2, 0.0).xyz*w2;
+  /* vertex footprint = local ring spacing (radial) — pick the mip whose
+     texel matches it so sub-grid waves average out instead of aliasing */
+  float foot = max(d*uRingGrowth, OCEAN_RMIN_M);
+  float lod0 = log2(max(foot*float(${N})/uL0, 1.0));
+  float lod1 = log2(max(foot*float(${N})/uL1, 1.0));
+  float lod2 = log2(max(foot*float(${N})/uL2, 1.0));
+  vec3 disp = textureLod(uD0, p.xz/uL0, lod0).xyz*w0;
+  if (uCasc > 1) disp += textureLod(uD1, p.xz/uL1, lod1).xyz*w1;
+  if (uCasc > 2) disp += textureLod(uD2, p.xz/uL2, lod2).xyz*w2;
   float shoal = 1.0;
   vBed = -400.0;
   vSurf = vec3(0.0);
@@ -247,6 +256,25 @@ void main(){
   /* microfacet roughness rises as we lose cascades to distance --------- */
   float lodBoost = (uCasc > 2) ? 0.0 : 0.05;      // fewer cascades ⇒ rougher micro-scale
   float rough = clamp(0.008 + lodBoost + 0.115*(1.0 - n2) + 0.075*(1.0 - n1), 0.006, 0.32);
+  /* Toksvig-style pixel-footprint roughness: the slope variance the pixel
+     integrates but the shading normal no longer resolves.  Screen-space
+     derivatives of the (unnormalised) slope give the sub-pixel spread; the
+     micro-ripple slope amplitude that faded out by distance is added back
+     as variance, so the specular lobe widens exactly where the ripples
+     stop being resolvable instead of collapsing to a razor-thin lobe that
+     lights single fragments as fireflies (golden-hour/sun-gaze probes:
+     isolated HDR 26–67 pixels on flat normals). */
+  {
+    vec2 slope = -N.xz/max(N.y, 1e-3);
+    vec2 dsx = dFdx(slope), dsy = dFdy(slope);
+    float footVar = 0.25*(dot(dsx, dsx) + dot(dsy, dsy));
+    /* variance of the four analytic ripples at full strength (Σ s²/2 with
+       the uMicro slopes) scaled by the wind factor, times the fraction that
+       the distance fade removed from the shading normal */
+    float muFull = 0.35 + 0.085*max(0.0, uWindSpeed - 3.0);
+    float ripVar = 0.0021*muFull*muFull*(1.0 - sat(mu/max(muFull, 1e-3)));
+    rough = clamp(sqrt(rough*rough + footVar + ripVar), rough, 0.42);
+  }
 
   /* ---- foam: whitecaps (Jacobian) + ambient breakup + shoreline ------ */
   float foam = 0.0;
@@ -414,8 +442,13 @@ void main(){
     float kk = a*0.5;
     float G  = (nv/(nv*(1.0-kk)+kk))*(nl/(nl*(1.0-kk)+kk));
     float Fs = fresnel(sat(dot(H, V)));
-    spec = min(sunC*(D*G*Fs)/(4.0*nv)*uGlitter,
-               vec3(600.0)*mix(1.0, 0.02, uNight));
+    /* Energy bound: a mirror facet can at most reflect the photosphere's
+       own radiance (solarDisc: uSolarColor·64·uSkyGain) times Fresnel and
+       the local cloud transmittance.  The former flat 600 cap sat far
+       above that, so single facets flashed as fireflies that TAA's
+       neighbourhood clamp lets through. */
+    vec3 discRad = uSolarColor*(64.0*uSkyGain)*Fs*cShad*mix(1.0, 0.02, uNight);
+    spec = min(sunC*(D*G*Fs)/(4.0*nv)*uGlitter, discRad);
   }
 
   /* ---- composite ----------------------------------------------------- */
@@ -433,16 +466,20 @@ void main(){
     vec3 Nb = -N;
     vec3 rr = refract(-V, Nb, WATER_IOR);
     vec3 uc;
+    /* what the underside mirrors: the water body below (in-scatter along
+       the reflected path, darkening with depth) — never the bright sky */
+    vec3 body = inScat*0.55;
     if (dot(rr, rr) < 1e-6){
-      /* total internal reflection: mirror of the dark water body,
-         never the bright sky */
-      uc = inScat*0.55;
+      /* total internal reflection outside the ~97° Snell cone */
+      uc = body;
     } else {
-      /* Snell window: transmitted sky, fading toward the critical angle
-         (Fresnel transmittance for water→air collapses near grazing) */
-      float cw   = sat(dot(rr, vec3(0.0, 1.0, 0.0)));
-      float edge = smoothstep(0.0, 0.30, cw);
-      uc = skyRough(normalize(rr), rough*0.5)*edge*0.92 + inScat*(1.0 - edge*0.70);
+      /* Snell window: exact dielectric Fresnel for the water→air exit.
+         By reciprocity R(θ_water) = R(θ_air), so the air-side cosine goes
+         through the same fresnel(); transmittance collapses to zero at the
+         critical angle, which gives the window its bright core and dark
+         rim without an ad-hoc smoothstep. */
+      float Ft = 1.0 - fresnel(sat(dot(rr, N)));
+      uc = skyRough(normalize(rr), rough*0.5)*Ft + body*(1.0 - Ft);
     }
     uc = mix(uc, foamLit*0.8, foam*0.6);
     /* extinction along the underwater path: a distant surface patch is
@@ -474,5 +511,6 @@ oceanMesh.frustumCulled = false;
 export function rebuildOceanMesh(){
   const old = oceanMesh.geometry;
   oceanMesh.geometry = buildOceanGeo(Q.meshRings, Q.meshSegs);
+  oceanU.uRingGrowth.value = Math.pow(OCEAN_RMAX/OCEAN_RMIN, 1/Q.meshRings) - 1;
   old.dispose();
 }

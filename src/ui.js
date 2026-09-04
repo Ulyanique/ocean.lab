@@ -275,6 +275,8 @@ export function buildUI(hooks){
     slider(b, P, 'moonPhase', 'Фаза луны', 0, 1, 0.01, '');
     slider(b, P, 'nightAmount', 'Глубина ночи', 0, 1, 0.01, '');
     check(b, P, 'eyeAdapt', 'Адаптация глаза');
+    check(b, P, 'autoExposure', 'Автоэкспозиция (замер кадра)');
+    slider(b, P, 'autoExposureKey', 'Ключ экспозиции', 0.4, 2.5, 0.05, '×');
     slider(b, P, 'purkinje', 'Эффект Пуркинье', 0, 1, 0.05, '');
   }, true);
 
