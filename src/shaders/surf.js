@@ -13,10 +13,12 @@ vec3 surfDisplace(vec2 pxz, float bed, inout vec3 disp){
   const float GS = 9.81;
   float dw  = max(-bed, 0.25);                    // local water depth
   float om  = 0.90;                               // ~7 s breaker period
-  /* alongshore variation so the breaker line is not a ruler */
-  float mod1 = 0.80 + 0.22*sin(pxz.x*0.043 + pxz.y*0.031 + uTime*0.13)
-                    + 0.14*sin(pxz.x*0.011 - pxz.y*0.017);
-  float ph  = 2.0*om*sqrt(dw/GS)*10.0 - uTime*om;
+  /* 2D turbulent phase warping so breaker lines curve naturally instead of forming rigid ruler rings */
+  float phNoise = 1.85*fbm(pxz*0.048 + vec2(uTime*0.04, -uTime*0.03), 3)
+                + 0.75*sin(pxz.x*0.028 - pxz.y*0.035 + uTime*0.12);
+  float ph  = 2.0*om*sqrt(dw/GS)*10.0 - uTime*om + phNoise;
+  /* alongshore amplitude modulation for organic breaker gaps */
+  float mod1 = 0.75 + 0.35*fbm(pxz*0.025 + vec2(uTime*0.08), 2);
   float A   = 0.42*pow(3.5/dw, 0.25)*uSurf*mod1;  // Green's-law shoaling
   float Ab  = min(A, 0.39*dw);                    // McCowan cap (H=2A)
   float brk = sat((A - Ab)/max(A, 1e-4)*2.2);     // clipped excess → breaking

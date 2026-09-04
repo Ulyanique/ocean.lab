@@ -389,7 +389,7 @@ void main(){
   if (vW.y < 0.0){
     float depth = -vW.y;
     /* Shallow Seabed & Coral Reef Shading: sand ripples + coral/algae patches on shallow reefs */
-    float sandRipple = sin(vW.x*1.4 + vW.z*1.8 + fbm(vW.xz*0.25, 2)*3.0)*0.5 + 0.5;
+    float sandRipple = sin(dot(vW.xz, vec2(1.2, 0.9)) + fbm(vW.xz*0.18, 3)*4.5)*0.5 + 0.5;
     vec3 shallowSand = sand * (0.82 + 0.35*sandRipple);
     float reefMask = smoothstep(-8.0, -1.2, vW.y) * fbm(vW.xz*0.12 + vec2(3.1, -1.7), 4);
     vec3 coralColor = mix(vec3(0.10, 0.44, 0.30), vec3(0.52, 0.26, 0.20), fbm(vW.xz*0.22, 2));
