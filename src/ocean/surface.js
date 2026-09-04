@@ -224,17 +224,30 @@ void main(){
      in reflections even where the vertex grid is coarse */
   vec2 wakeG = vec2(0.0);
   float wakeF = 0.0;
-  if (uWakeAmp > 0.001 && dist < 900.0){
+  /* Radius from the first real-GPU profile (docs/GPU-BASELINE-2026-09-04.md):
+     the regatta preset — the one that turns the wake up — is the most
+     expensive scene at 22.8 ms, and this block is 3 wakeH taps per water
+     pixel, each with an atan and an exp.
+
+     The wedge amplitude decays as exp(-s/200)/(1+0.012s), so measured
+     against the projected size of one pixel at 818 px and a 55° FOV it is
+     already only 0.10 px tall at 300 m and 0.02 px at 450 m — far below
+     anything the shading normal can express. The old 900 m radius paid for
+     three transcendentals per pixel over a band where the result is
+     provably invisible. Fade out over 300–450 m instead of cutting hard, so
+     the wedge does not pop as the boat recedes. */
+  if (uWakeAmp > 0.001 && dist < 450.0){
+    float wakeFade = 1.0 - smoothstep(300.0, 450.0, dist);
     float e = 0.55;
     float w0 = wakeH(vW.xz);
     wakeG = vec2(wakeH(vW.xz + vec2(e, 0.0)) - w0,
-                 wakeH(vW.xz + vec2(0.0, e)) - w0)/e;
+                 wakeH(vW.xz + vec2(0.0, e)) - w0)/e*wakeFade;
     /* churned water along the wedge arms and close behind the stern */
     vec2 sq = wakeCoords(vW.xz);
     float arm = exp(-pow((abs(sq.y) - 0.36397*sq.x)*0.30, 2.0));
     float stern = exp(-sq.x*0.04)*exp(-sq.y*sq.y*0.06);
     if (sq.x > 1.0 && sq.x < 420.0)
-      wakeF = sat(uWakeAmp*(arm*0.5*exp(-sq.x*0.007) + stern*1.4));
+      wakeF = sat(uWakeAmp*(arm*0.5*exp(-sq.x*0.007) + stern*1.4))*wakeFade;
   }
   /* ---- micro-ripples: capillary tail below the grid's resolution -----
      The coarsest cascade (cell ~1.5 m) resolves nothing shorter than
