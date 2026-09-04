@@ -52,6 +52,8 @@ export const F = {
   godRays:   true,          // underwater light shafts
   bloom:     true,          // bloom post-pass
   vignette:  true,          // vignette + grain in the composite
+  snow:      true,          // precipitation phase follows P.airTemp (app/weather.js, Dai 2008)
+  lightning: true,          // convective-rain lightning flashes + thunder cue (app/weather.js)
   probe:     true,          // GPU water-height probe (underwater detection)
   sky:       true,          // analytic sky (off → simple gradient, cheaper)
   starsCat:  true,          // real stars: Yale catalog + analytic bright ones
@@ -159,7 +161,11 @@ export const P = {
   shoreFoam: 1.0, shoreDecay: 1.0,
   boatSpeed: 7.0, wakeAmp: 1.0,
   // interaction (ripple physics)
-  rain: 0.0, splashStrength: 1.4, rippleAmp: 1.0, rainbowGain: 1.0, wetLens: 1.0,
+  // weather (app/weather.js): rain rate in mm/h liquid equivalent (WMO
+  // classes: drizzle < 0.5, light < 2.5, moderate < 10, heavy < 50, violent
+  // ≥ 50).  airTemp (°C at 2 m) sets the rain/snow phase and snow wetness.
+  rain: 0.0, airTemp: 18.0,
+  splashStrength: 1.4, rippleAmp: 1.0, rainbowGain: 1.0, wetLens: 1.0,
   volume: 0.7,
   // sky / sun
   sunElev: 17.0, sunAzim: 128.0, turbidity: 2.7, rayleigh: 1.9,
@@ -211,7 +217,7 @@ export const PRESETS = {
     swellHs: 0.35, swellPeriod: 15, sunElev: 11, sunAzim: 96, turbidity: 2.0, rayleigh: 2.6,
     cloudCover: 0.08, clarity: 2.0, foamAmount: 0.25, scatter: '#0f6b78', exposure: 0.86, bloom: 0.20 },
   'Monsoon rain': { windSpeed: 15, fetch: 320, swell: 0.5, spread: 0.7, choppiness: 1.5,
-    amplitude: 1.05, swellHs: 1.4, swellPeriod: 10, rain: 60, sunElev: 33, turbidity: 9.5,
+    amplitude: 1.05, swellHs: 1.4, swellPeriod: 10, rain: 30, airTemp: 27, sunElev: 33, turbidity: 9.5,  /* 30 mm/h: WMO 'heavy', a real monsoon cell */
     rayleigh: 0.8, clarity: 0.7, cloudCover: 0.95, foamAmount: 1.1, scatter: '#0e4750', exposure: 0.76, bloom: 0.14 },
   'Moonlit night': { windSpeed: 7.5, fetch: 180, swell: 0.8, choppiness: 1.1, amplitude: 1.0,
     swellHs: 0.7, swellPeriod: 12, sunElev: -12, sunAzim: 128, turbidity: 2.0, rayleigh: 2.2,

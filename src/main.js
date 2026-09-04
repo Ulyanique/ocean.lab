@@ -31,7 +31,8 @@ import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './
 import { stepShore, shoreTexture, clearShore } from './ocean/shore.js';
 import { oceanU, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
 import { sprayMesh, sprayU } from './app/spray.js';
-import { rainMesh, rainU } from './app/rain.js';
+import { rainMesh, rainScene, driveRain } from './app/rain.js';
+import { updateWeather, WX, takeThunder } from './app/weather.js';
 import { birdsMesh, birdsU } from './app/birds.js';
 import { startDemo, stopDemo, updateDemo, demoActive } from './app/demo.js';
 import { initAudio, updateAudio } from './app/audio.js';
@@ -120,7 +121,7 @@ sceneA.add(skyMesh, terrainMesh, birdsMesh);
 buoyMeshes.forEach(b => sceneA.add(b));
 boatMeshes.forEach(b => sceneA.add(b));
 const sceneO = new THREE.Scene();          // water surface
-sceneO.add(oceanMesh, sprayMesh, rainMesh);
+sceneO.add(oceanMesh, sprayMesh);   // rain has its own post-TAA scene (app/rain.js)
 
 function syncSceneToggles(){
   terrainMesh.visible = F.island;
@@ -269,6 +270,9 @@ function loop(now){
   }
   if (updateAstro(dt)) refreshAstroUI();
   eyeAdaptation(dt);
+  /* weather first: WX (precipitation, visibility, sun dimming, lightning)
+     is read by syncUniforms, sky, clouds, ripples, audio in this frame */
+  updateWeather(dt, simTime);
   syncUniforms(simTime);
   taaJitter();               // sub-pixel jitter for temporal supersampling
 
@@ -356,21 +360,24 @@ function loop(now){
     birdsU.uTime.value = simTime;
     birdsU.uCenter.value.set(F.island ? 120 : camera.position.x,
                              F.island ? -80 : camera.position.z);
-    birdsU.uDay.value = (1 - SUN.night) * (P.rain > 20 ? 0.3 : 1); // storms ground most birds
+    birdsU.uDay.value = (1 - SUN.night) * (WX.rain > 10 ? 0.3 : 1); // heavy rain grounds most birds
     const ba = 1 - SUN.night * 0.9;
     birdsU.uAmbient.value.set(0.38 * ba, 0.43 * ba, 0.50 * ba);
   }
 
-  /* ---- falling rain (streak pool; density = the splash-ring knob) ---- */
-  rainMesh.visible = F.ripples && P.rain > 0.5 && !under;
+  /* ---- falling precipitation (streak pool driven by the mm/h rate) ----
+     WX (app/weather.js) already holds the DSD-derived flux, fall speed
+     and snow phase for this frame; the pool only converts them.  Drawn
+     later, after the TAA resolve (see renderRainLayer below). */
+  rainMesh.visible = F.ripples && WX.rain > 0.05 && !under;
   if (rainMesh.visible){
-    rainU.uCamPos.value.copy(camera.position);
-    rainU.uTime.value = simTime;
     const ra = P.windDir * Math.PI / 180;
-    rainU.uWind.value.set(Math.cos(ra) * P.windSpeed, Math.sin(ra) * P.windSpeed);
-    rainU.uDensity.value = Math.min(1, P.rain / 80);
+    const pixelM = 2 * Math.tan(camera.fov * Math.PI / 360) / T.RH;
+    driveRain(WX.rain, WX.snow, ra, P.windSpeed, camera.position, simTime, pixelM);
     const rna = 1 - SUN.night * 0.9;
-    rainU.uAmbient.value.set(0.38 * rna, 0.43 * rna, 0.50 * rna);
+    rainMesh.material.uniforms.uAmbient.value.set(0.38 * rna, 0.43 * rna, 0.50 * rna);
+    rainMesh.material.uniforms.uSunColor.value.copy(SUN.color);
+    rainMesh.material.uniforms.uSunDir.value.copy(SUN.dir);
   }
 
   /* ---- water-height probe: read back every 3rd frame ---- */
@@ -392,7 +399,8 @@ function loop(now){
 
   /* ---- procedural audio driven by live sim state ---- */
   updateAudio(dt, {
-    on: F.audio, volume: P.volume, wind: P.windSpeed, rain: P.rain,
+    on: F.audio, volume: P.volume, wind: P.windSpeed, rain: WX.rain,
+    rainFlux: WX.dropFluxVisible, snow: WX.snow, thunder: takeThunder(simTime),
     island: F.island, under: !!under, night: SUN.night,
     camH: camera.position.y,
     shoreDist: F.island ? Math.max(0, Math.hypot(camera.position.x, camera.position.z) - 260) : 1e5
@@ -439,6 +447,18 @@ function loop(now){
   gpuPassBegin('post');
   /* ---- post chain ---- */
   const sceneTex = taaResolve();       // TAA history (or mainRT when off)
+  /* precipitation layer AFTER temporal AA (app/rain.js header explains
+     why): its own premultiplied target, main depth for occlusion */
+  const rainOn = rainMesh.visible;
+  if (rainOn){
+    renderer.setRenderTarget(T.rainRT);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear(true, false, false);
+    renderer.render(rainScene, camera);
+    renderer.setClearColor(0x000000, 1);   // restore the global clear (gfx.js)
+  }
+  finalPass.u.uRain.value = T.rainRT.texture;
+  finalPass.u.uRainOn.value = rainOn ? 1.0 : 0.0;
   renderRays(under, sceneTex);
   const fogOn = renderFog(under, simTime);
   /* log-average metering of what will be composited (scene ⊕ fog); async
@@ -467,7 +487,7 @@ function loop(now){
 
   hudTick(dt, {
     casc: oceanU.uCasc.value, rw: T.RW, rh: T.RH,
-    paused: ctl.paused, under, waterY
+    paused: ctl.paused, under, waterY, wx: WX
   }, fps => {
     if (autoQualityTick(fps)){ allocTargets(); refreshUI(); }
   });

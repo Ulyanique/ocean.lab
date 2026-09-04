@@ -8,6 +8,7 @@ import { RIP_N, RIP_SIZE, P } from '../config.js';
 import { makePass, renderer } from '../gfx.js';
 import { GL_HEAD } from '../shaders/chunks.js';
 import { random } from '../app/random.js';
+import { WX } from '../app/weather.js';
 
 /* rg = (height, velocity) — half-float, linear, clamped */
 function ripRT(){
@@ -101,7 +102,7 @@ export function ripplesActive(){ return idleT < 12; }
 export function stepRipples(dt, camX, camZ){
   /* idle sleep: with no rain and no queued drops the field decays to
      nothing in ~10 s (damp 0.72^t) — stop burning a GPU pass on it */
-  if (P.rain > 0 || drops.length > 0) idleT = 0; else idleT += dt;
+  if (WX.ringFlux > 0 || drops.length > 0) idleT = 0; else idleT += dt;
   if (!ripplesActive()) return;
 
   /* recentre the grid on the camera in whole-texel steps so the field
@@ -113,16 +114,30 @@ export function stepRipples(dt, camX, camZ){
   ripCenter.x += tx * texel;
   ripCenter.y += tz * texel;
 
-  /* rain: Poisson-ish drop injection over the visible domain */
-  if (P.rain > 0){
-    let n = P.rain * dt;
+  /* Rain: Poisson drop injection over the visible domain.
+     The expected number per frame is the PHYSICAL flux of drops large
+     enough to leave a resolvable ring (D ≥ 2 mm, precip.dropFlux — 3.5 m⁻²s⁻¹
+     at 1 mm/h, 136 at 10, 849 at 50) × the field area (RIP_SIZE² ≈ 2.9 ha).
+     That is 10⁵–10⁷ impacts per second: far beyond MAX_DROPS per frame,
+     so the injected rings are a sub-sample whose STATISTICS are right
+     (crater size ∝ D, Poisson arrivals) while the diffuse roughness of
+     the unresolved millions is carried by uRainMSS in the surface shader.
+     Crater radius and amplitude follow Worthington (1908) / Rein (1993):
+     the cavity radius is ~3–4 D at closure and the first capillary ring
+     travels out from it; with the 33 cm texel a ring below ~25 cm radius
+     cannot be represented, so radius = 0.25 + 0.12·D m, amplitude
+     (6 + 4·D) mm × splashStrength. */
+  if (WX.ringFlux > 0){
+    const area = RIP_SIZE * RIP_SIZE * 0.85;
+    let n = Math.min(WX.ringFlux * area * dt, MAX_DROPS);
     while (n > 0 && drops.length < MAX_DROPS){
       if (n < 1 && random() > n) break;
+      const D = 2.0 - Math.log(Math.max(random(), 1e-4)) / WX.lambda;   // mm, DSD tail ≥ 2 mm
       addDrop(
         ripCenter.x + (random() - 0.5) * RIP_SIZE * 0.92,
         ripCenter.y + (random() - 0.5) * RIP_SIZE * 0.92,
-        0.35 + random() * 0.45,
-        (0.010 + random() * 0.022) * P.splashStrength
+        0.25 + 0.12 * D,
+        (0.006 + 0.004 * D) * P.splashStrength
       );
       n -= 1;
     }

@@ -123,6 +123,8 @@ try{
     if(args.disp !== undefined) url.searchParams.set('disp',String(args.disp));
     if(args.spectral !== undefined) url.searchParams.set('spectral',String(args.spectral));
     if(args.shore !== undefined) url.searchParams.set('shore',String(args.shore));
+    if(args.rain !== undefined) url.searchParams.set('rain',String(args.rain));
+    if(args.airTemp !== undefined) url.searchParams.set('airTemp',String(args.airTemp));
     console.log(`── ${id}: ${REPRO_SCENES[id].label}`);
     await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:90_000});
     await page.waitForFunction(()=>{
@@ -141,7 +143,8 @@ try{
       shorePersistence:await page.evaluate(()=>window.__OCEAN_REPRO__.shorePersistence()),
       shoreMemory:await page.evaluate(()=>window.__OCEAN_REPRO__.shoreMemory()),
       waveAsymmetry:await page.evaluate(()=>window.__OCEAN_REPRO__.waveAsymmetry()),
-      waterSkyRatio:await page.evaluate(()=>window.__OCEAN_REPRO__.waterSkyRatio())
+      waterSkyRatio:await page.evaluate(()=>window.__OCEAN_REPRO__.waterSkyRatio()),
+      weather:await page.evaluate(()=>window.__OCEAN_REPRO__.weather?.()||null)
     };
     for(const kind of ['ldr','hdr','depth','height','normalFoam','cloud','fog']){
       metrics.buffers[kind]=await page.evaluate(k=>window.__OCEAN_REPRO__.metrics(k),kind);
@@ -169,6 +172,8 @@ try{
     console.log(`   shore: foam ${sh.shorelineMeanFoam.toFixed(3)} / mid ${sh.midWaterMeanFoam.toFixed(3)} / open ${sh.openWaterMeanFoam.toFixed(3)} (shore/open ${f3(sh.shorelineToOpenWater)}, ${sh.validPixels} px)`);
     const wsr=metrics.waterSkyRatio;
     if(wsr) console.log(`   water/sky luminance ${f3(wsr.waterToSky)} (water p50 ${f3(wsr.waterMedian)}, sky p50 ${f3(wsr.skyMedian)}, ${wsr.waterPixels} water px)`);
+    const wx=metrics.weather;
+    if(wx&&wx.rain>0) console.log(`   weather: ${wx.rainClass} ${wx.rain} mm/h, snow ${f3(wx.snow)}, vis ${Math.round(wx.visibilityM)} m, sunDim ${f3(wx.sunDim)}, ringMSS ${wx.ringMSS.toFixed(4)}, drops/m²s ${Math.round(wx.dropFluxVisible)}, pool ${f3(wx.rainDensity)} ${wx.rainVisible?'drawing':'HIDDEN'}, Bft ${wx.beaufort}`);
     const sm=metrics.shoreMemory;
     console.log(`   swash memory: foam cover ${(sm.foamCoverage*100).toFixed(2)}% (max ${sm.maxFoam.toFixed(3)}), wet cover ${(sm.wetCoverage*100).toFixed(2)}% (max ${sm.maxWet.toFixed(3)})`);
     if(errors.length){failed=true;console.error('   browser errors:',errors.slice(0,5));}

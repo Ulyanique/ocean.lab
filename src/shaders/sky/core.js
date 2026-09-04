@@ -218,7 +218,20 @@ vec3 skyAmbientC(vec3 dir, float cloudOn){
     res += vec3(0.0035, 0.0045, 0.0075)*uNight*(0.35 + 0.65*sat(uMoonDir.y*2.5))*uSkyGain;
     res = applyRainbow(applyTwilight(res, dir), dir);
   }
-  return cloudOn < 0.5 ? res : applyClouds(res, dir);
+  res = cloudOn < 0.5 ? res : applyClouds(res, dir);
+  /* Lightning glow (app/weather.js): a distant flash lights the cloud
+     base and the rain column between — the whole sky brightens a little,
+     the sector toward the flash a lot, strongest near the horizon where
+     the channel is.  Colour ~6 500 K bluish-white (Uman 1987: the return
+     stroke is a 30 000 K plasma seen through air).  Additive after the
+     clouds: the flash is *behind/inside* them and they are what glows. */
+  if (uFlash > 0.001){
+    float cf = max(dot(dir, uFlashDir), 0.0);
+    float lobe = pow(cf, 6.0);
+    float horizonHug = 1.0 - sat(dir.y*2.5);
+    res += uFlash*(0.15 + 2.4*lobe*horizonHug)*vec3(0.80, 0.88, 1.0)*uSkyGain;
+  }
+  return res;
 }
 vec3 skyAmbient(vec3 dir){ return skyAmbientC(dir, 1.0); }
 /* ── aerial perspective: shared spectral transmittance ─────────────────
@@ -233,7 +246,8 @@ vec3 skyAmbient(vec3 dir){ return skyAmbientC(dir, 1.0); }
    inside the haze, steeply down/up paths leave it. */
 vec3 aerialT(vec3 dir, float d){
   float h = 1.0 - sat((dir.y - 0.001)/0.06);   // 1 at/below the horizon → 0 above ~60 m
-  return exp(-(uBetaR + uBetaM + vec3(uHaze*h))*max(d, 0.0));
+  /* rain/snow fill the whole column below the cloud base: no height grading */
+  return exp(-(uBetaR + uBetaM + vec3(uHaze*h + uPrecipExt))*max(d, 0.0));
 }
 /* full sky = base + stars/planets/Milky Way/moon compositor */
 vec3 skyRadiance(vec3 dir){

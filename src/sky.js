@@ -7,6 +7,7 @@ import { astroNow, starMatrix, planetPositions, astroDate } from './astro.js';
 import { buildStarLUT } from './stars.js';
 import { GL_HEAD, GL_SKY } from './shaders/chunks.js';
 import { defineComponent } from './app/backends.js';
+import { WX } from './app/weather.js';
 
 defineComponent('sky', {
   twoscatter: { label: '2-Scatter + Спектр (G6)' },
@@ -86,6 +87,11 @@ export function updateSun(){
   const t = Math.min(1, Math.max(0, (SUN.dir.y + 0.010) / 0.045));
   const vis = t * t * (3 - 2 * t);
   SUN.color.set(fx[0], fx[1], fx[2]).multiplyScalar(P.sunPower * vis);
+  /* direct sun through the rain column between the cloud base and the sea
+     (app/weather.js sunDim = exp(−β_rain·L), L = 620 m / sin h): under a
+     10 mm/h shaft at 40° only 22 % of the beam reaches the water.  Only
+     the sea-level beam: the cloud tops above the shaft stay fully lit. */
+  SUN.color.multiplyScalar(WX.sunDim);
   /* Relative source radiance for the geometric disc. Horizon clipping is
      applied per fragment, so visibility is deliberately not baked in here. */
   SUN.solarColor.set(fx[0], fx[1], fx[2]).multiplyScalar(P.sunPower / SUN_POWER_REF);
@@ -194,7 +200,8 @@ export const SKY_U = {
   uSunDir:{ value: SUN.dir }, uSolarColor:{ value: SUN.solarColor },
   uBetaR:{ value: SUN.betaR }, uBetaM:{ value: SUN.betaM },
   uSunE:{ value: SUN.E }, uE0:{ value: SUN.E0 }, uTwilightE:{ value: 0 }, uTwilightColor:{ value: SUN.twilightColor }, uMieG:{ value: P.mieG }, uSpectral:{ value: P.spectralSky }, uSkyGain:{ value: P.skyGain },
-  uHaze:{ value: 0.0 },
+  uHaze:{ value: 0.0 }, uPrecipExt:{ value: 0.0 }, uRainWet:{ value: 0.0 },
+  uFlash:{ value: 0.0 }, uFlashDir:{ value: new THREE.Vector3(0, 0.3, 1) },
   uMultiScatter:{ value: 0.13 }, uMSColor:{ value: new THREE.Vector3(1, 1, 1) },
   uSkySimple:{ value: 0 }, uCloudCover:{ value: 0 }, uCloudTime:{ value: 0 },
   /* volumetric cloud backend (clouds.js) — values driven per frame there */
@@ -232,6 +239,12 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
     const tw = Math.min(1, Math.max(0, 1.0 - Math.abs(s)/8.0));
     SKY_U.uHaze.value = 9.0e-5*P.haze*(1.0 + 2.2*tw*tw*(3.0 - 2.0*tw));
   }
+  /* precipitation (app/weather.js): column extinction, ground wetness,
+     lightning — all read from the per-frame WX state */
+  SKY_U.uPrecipExt.value = WX.extinction;
+  SKY_U.uRainWet.value = WX.groundWet;
+  SKY_U.uFlash.value = WX.flash;
+  SKY_U.uFlashDir.value.set(WX.flashDir[0], WX.flashDir[1], WX.flashDir[2]);
   /* Multiple scattering grows with the slant path (longer at low sun); its
      colour is the chromaticity of the extincted solar spectrum — white at
      noon, orange-red at sunset.  Max-channel normalised so the peak channel
@@ -251,7 +264,17 @@ export function refreshSkyUniforms(skySimple, cloudCover, t){
   SKY_U.uStarsCat.value = F.starsCat ? P.starsCatGain : 0;
   SKY_U.uStarsProc.value = F.starsProc ? P.starsProcGain : 0;
   /* rainbow: needs sunlit rain — strength follows the rain knob */
-  SKY_U.uRainbow.value = Math.min(P.rain / 40, 1) * P.rainbowGain;
+  /* Rainbow: the primary bow's radiance is the direct beam scattered by
+     drops at 42° — proportional to the liquid water the beam meets
+     (LWC ∝ R^0.84, Marshall–Palmer) up to the point the sheet is optically
+     thick, which we place at ~10 mm/h (moderate rain; Lee & Fraser "The
+     Rainbow Bridge" 2001: bows are brightest in moderate showers, not in
+     cloudbursts).  Snow makes no bow (no spherical refractors).  The beam
+     that lights the bow comes from BEHIND the observer, through the edge
+     of the shaft — about half the slant column an observer under the cell
+     sees the sun through — hence √sunDim rather than sunDim. */
+  SKY_U.uRainbow.value = Math.min(Math.pow(WX.rain / 10, 0.84), 1) * (1 - WX.snow)
+                       * Math.sqrt(WX.sunDim) * P.rainbowGain;
   /* celestial orientation: stars wheel with sidereal time */
   const m = starMatrix(_sm);
   SKY_U.uStarRot.value.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);

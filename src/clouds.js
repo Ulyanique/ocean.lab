@@ -48,6 +48,7 @@ import { GL_CLOUD_LAYER_UNIFORMS, GL_CLOUD_UNIFORMS, GL_CLOUD_NOISE,
          GL_CLOUD_MARCH, GL_CLOUD_VOL, GL_CLOUD_SHADOW,
          GL_CLOUD_RESOLVE } from './shaders/clouds.js';
 import { P, B, Q, CLOUD_SLAB, SUN_POWER_REF } from './config.js';
+import { WX } from './app/weather.js';
 import { SUN, SKY_U } from './sky.js';
 import { T } from './app/targets.js';
 import { defineComponent } from './app/backends.js';
@@ -279,6 +280,13 @@ export function renderClouds(t){
      light source at deep night.  uAmbient stays a scalar (its tint carries
      the energy). */
   const skyLight = 1.0 - 0.95*SUN.night;
+  /* rain darkens the deck from below: the precipitating cloud is thick
+     (large LWC) and the rain shaft under it absorbs the up-welling sea
+     light the base is lit by.  Nimbostratus bases measure 1/4–1/3 of the
+     luminance of a fair-weather stratocumulus base (Hulburt 1941; WMO
+     Cloud Atlas: "dark grey, uniform base").  Scale the ambient fill by
+     the same rain-column transmittance the sea-level sun gets. */
+  u.uAmbient.value = 0.72*(0.35 + 0.65*WX.sunDim);
   u.uFogColor.value.set((0.30 + 0.18*el)*skyLight,
                         (0.40 + 0.16*el)*skyLight,
                         (0.55 + 0.12*el)*skyLight);
