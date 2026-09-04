@@ -97,7 +97,7 @@ void main(){
 
 /* ── render targets + passes (allocated lazily on first activation) ──── */
 let rtCur = null, rtA = null, rtB = null, rtShadow = null, rtEnvironment = null;
-let frame = 0, histValid = false, shadowValid = false;
+let frame = 0, histValid = false, shadowValid = false, clearValid = false;
 let environmentReady = false, environmentFace = 0, environmentTick = 0;
 const _prevVP = new THREE.Matrix4().identity();
 const _prevEnvironmentCamera = new THREE.Vector3(Number.POSITIVE_INFINITY, 0, 0);
@@ -251,7 +251,7 @@ export function renderClouds(t){
   ru.uPrevViewProj.value.copy(_prevVP);
   ru.uTexel.value.set(1/rtA.width, 1/rtA.height);
   ru.uMidY.value = S.base + S.height*0.5;
-  ru.uBlend.value = histValid ? 0.88 : 0.0;
+  ru.uBlend.value = histValid ? 0.93 : 0.0;   // ~14-frame window under variance clipping
 
   /* Wavelength-aware beam radiance, evaluated once on the CPU.  The old
      luminance normalisation made a heavily extinguished sunset as energetic
@@ -303,6 +303,30 @@ export function renderClouds(t){
   u.uFrame.value = frame;
 
   const prev = renderer.getRenderTarget();
+  /* Clear-sky gate: below 2 % cover the shaped density is zero everywhere
+     (threshold 1 − cov − edge > the fbm range), so the screen march, the
+     shadow map and the environment faces would all integrate an empty
+     slab.  The sun-gaze reference scene (cloudCover 0) spent 1.1 s of
+     SwiftShader time per frame doing exactly that.  Clear the buffers once
+     to transmittance 1 and skip until the cover returns. */
+  const clearSky = P.cloudCover < 0.02;
+  if (clearSky){
+    if (!clearValid){
+      for (const rt of [rtCur, rtA, rtB]){
+        renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 1); renderer.clear(true, false, false);
+      }
+      renderer.setRenderTarget(rtShadow); renderer.setClearColor(0xffffff, 1); renderer.clear(true, false, false);
+      renderer.setClearColor(0x000000, 1);
+      clearValid = true; histValid = false; shadowValid = false;
+    }
+    SKY_U.uClouds.value = rtA.texture;
+    renderEnvironment();                 // sky-only faces keep IBL/reflections valid
+    _prevVP.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    frame++;
+    renderer.setRenderTarget(prev);
+    return;
+  }
+  clearValid = false;
   /* Cloud motion is far below one shadow texel per two frames.  Reusing one
      frame removes a 512²×12 density march with no image-quality loss. */
   if (!shadowValid || (frame & 1) === 0){

@@ -127,6 +127,10 @@ vec4 marchCloud(vec3 ro, vec3 rd, float dither){
     return vec4(uHazeColor*(1.0 - tr), tr);
   }
 
+  /* clear-sky guard (see clouds.js renderClouds): coverage below 2 % shapes
+     to zero density everywhere — skip the slab entirely */
+  if (uCoverage < 0.02 && uOvercast <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+
   float span = tF - tN;
   float stepLen = span/uSteps;
   float cosT = dot(rd, uSunDir);
@@ -237,14 +241,25 @@ uniform vec2 uTexel;
 uniform float uMidY, uBlend;
 layout(location=0) out vec4 oC;
 void main(){
+  /* 3×3 neighbourhood: variance clipping (Salvi) instead of a raw min/max
+     box.  The march is jittered per frame, so the current sample is one
+     noisy draw; a min/max clamp against a 5-tap plus-shaped box rejected
+     most of the history whenever that draw was an outlier and the buffer
+     never converged (sunset probe: 4 % per-pixel neighbour noise at frame
+     48).  μ ± γσ tracks the true signal envelope and lets the history
+     accumulate while still rejecting genuine disocclusion. */
   vec4 cur = texture(tCurrent, vUv);
-  vec4 c1 = texture(tCurrent, vUv + vec2( uTexel.x, 0.0));
-  vec4 c2 = texture(tCurrent, vUv + vec2(-uTexel.x, 0.0));
-  vec4 c3 = texture(tCurrent, vUv + vec2(0.0,  uTexel.y));
-  vec4 c4 = texture(tCurrent, vUv + vec2(0.0, -uTexel.y));
-  vec4 mn = min(cur, min(min(c1, c2), min(c3, c4)));
-  vec4 mx = max(cur, max(max(c1, c2), max(c3, c4)));
-  vec4 ex = (mx - mn)*0.25 + 0.002;
+  vec4 m1 = vec4(0.0), m2 = vec4(0.0);
+  for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++){
+      vec4 c = texture(tCurrent, vUv + vec2(float(x), float(y))*uTexel);
+      m1 += c; m2 += c*c;
+    }
+  m1 /= 9.0; m2 /= 9.0;
+  vec4 sigma = sqrt(max(m2 - m1*m1, vec4(0.0)));
+  const float GAMMA = 1.5;
+  vec4 mn = m1 - GAMMA*sigma, mx = m1 + GAMMA*sigma;
+  vec4 ex = vec4(0.002);
 
   vec4 view = uInvProj*vec4(vUv*2.0 - 1.0, 1.0, 1.0);
   view /= view.w;

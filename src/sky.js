@@ -282,7 +282,8 @@ export const mix2 = (...o) => Object.assign({}, ...o);
 /* ── sky dome ────────────────────────────────────────────────────────── */
 export const skyMat = new THREE.RawShaderMaterial({
   glslVersion: THREE.GLSL3, side: THREE.BackSide, depthWrite: false, depthTest: false,
-  uniforms: mix2(SKY_U, { uCamPos:{ value: new THREE.Vector3() } }),
+  uniforms: mix2(SKY_U, { uCamPos:{ value: new THREE.Vector3() },
+                          uUnderSky:{ value: 0 }, uUnderBody:{ value: new THREE.Vector3(0.02, 0.14, 0.18) } }),
   vertexShader: `${GL_HEAD}
 in vec3 position;
 uniform mat4 modelViewMatrix, projectionMatrix, modelMatrix;
@@ -291,10 +292,16 @@ void main(){ vW = (modelMatrix*vec4(position,1.0)).xyz;
              gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
   fragmentShader: `${GL_HEAD}${GL_SKY}
 in vec3 vW;
-uniform vec3 uCamPos;
+uniform vec3 uCamPos, uUnderBody;
+uniform float uUnderSky;
 layout(location=0) out vec4 oC;
 void main(){
   vec3 dir = normalize(vW - uCamPos);
+  /* Seen from below the surface, every ray below the horizon ends in the
+     water body, never in the sky.  The ocean grid is finite (24 km) and
+     its rim let the bright dome through as a white band at the horizon
+     (underwater probe: HDR 2.9–3.9 where depth = far plane). */
+  if (uUnderSky > 0.5 && dir.y < 0.02){ oC = vec4(uUnderBody, 1.0); return; }
   vec3 c;
   if (uCloudMode > 0.5){
     /* volumetric backend: cloudless base sky + raymarched buffer.

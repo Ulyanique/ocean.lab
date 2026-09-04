@@ -54,6 +54,8 @@ export function renderRays(under, sceneTex){
     raysPrePass.u.uStrength.value = 0.34 * P.godRays * crep;
   }
   raysPrePass.u.uScene.value  = sceneTex;
+  raysPrePass.u.uDepth.value  = T.mainRT.depthTexture;
+  raysPrePass.u.uUnder.value  = under ? 1.0 : 0.0;
   raysPrePass.u.uAspect.value = T.RW / T.RH;
   raysPrePass.u.uTexel.value.set(1 / T.raysRTA.width, 1 / T.raysRTA.height);
   raysPrePass.to(T.raysRTA);

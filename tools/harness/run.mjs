@@ -839,5 +839,65 @@ console.log('── U: coupled weather (wind → sea state)');
         frameErrors[0] && String(frameErrors[0].message));
 }
 
+/* ── V: sea fog from condensation physics
+   seafog-check.mjs validates the thermodynamics numerically; this asserts
+   the WIRING — that the dew-point criterion actually reaches the fog pass,
+   and that the whole temperature/humidity envelope renders. */
+console.log('── V: sea fog (dew-point criterion)');
+{
+  const fogMod = await import('../../src/app/fog.js');
+  const a0 = P.airTemp, h0 = P.humidity, s0 = P.seaTemp;
+  const w0 = P.windSpeed, c0 = P.weatherCoupled;
+
+  P.weatherCoupled = true;
+  /* warm humid air over a cold sea inside the wind window → fog */
+  P.airTemp = 18; P.humidity = 96; P.seaTemp = 12; P.windSpeed = 7;
+  clearFrameErrors(); frames(4);
+  const foggy = fogMod.SEAFOG_STATE;
+  check('humid air over cold water is diagnosed as fog',
+        foggy && foggy.extinction > 0 && foggy.type === 'advection',
+        foggy && `${foggy.type} σ=${foggy.extinction.toFixed(4)}`);
+  check('foggy frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+
+  /* the SAME air in a gale must be clear — the property a slider gets wrong */
+  P.windSpeed = 22; clearFrameErrors(); frames(4);
+  check('the same air in a gale is clear (turbulence mixes it out)',
+        fogMod.SEAFOG_STATE.extinction === 0,
+        'σ=' + fogMod.SEAFOG_STATE.extinction);
+  check('gale frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+
+  /* warm tropical sea cannot fog however humid */
+  P.airTemp = 29; P.humidity = 99; P.seaTemp = 28; P.windSpeed = 7; frames(3);
+  check('tropical water makes no sea fog',
+        fogMod.SEAFOG_STATE.extinction === 0);
+
+  /* dry air cannot fog however cold the sea */
+  P.airTemp = 18; P.humidity = 30; P.seaTemp = 4; frames(3);
+  check('dry air over cold water stays clear',
+        fogMod.SEAFOG_STATE.extinction === 0);
+
+  /* envelope sweep: every combination must render */
+  for (const [t, h, sst] of [[-10, 80, 2], [5, 95, 3], [20, 60, 18],
+                             [30, 99, 29], [12, 99, 8]]){
+    P.airTemp = t; P.humidity = h; P.seaTemp = sst;
+    clearFrameErrors(); frames(2);
+    check(`envelope T=${t} RH=${h} SST=${sst} frames clean`,
+          frameErrors.length === 0,
+          frameErrors[0] && String(frameErrors[0].message));
+  }
+
+  P.weatherCoupled = false; frames(2);
+  check('coupling off restores the slider-driven fog',
+        fogMod.SEAFOG_STATE === null);
+
+  P.airTemp = a0; P.humidity = h0; P.seaTemp = s0;
+  P.windSpeed = w0; P.weatherCoupled = c0;
+  clearFrameErrors(); frames(3);
+  check('restored fog frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);
