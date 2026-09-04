@@ -46,6 +46,9 @@ void main(){
   vec3 rt = normalize(cross(up, vec3(0.0, 0.0, 1.0)));
   vec3 fw = cross(rt, up);
   vec3 anchorPos = vec3(uAnchor.x, 0.0, uAnchor.y) + disp;
+  /* Mooring cable tension physics: anchored cable restrains buoy on high wave crests */
+  float waveLift = max(0.0, disp.y);
+  anchorPos += vec3(-disp.x * 0.15, -waveLift * 0.22, -disp.z * 0.15);
   vec3 local = mat3(rt, up, fw)*position;
   vW = anchorPos + local + vec3(0.0, 0.35, 0.0);
   vN = normalize(mat3(rt, up, fw)*normal);
