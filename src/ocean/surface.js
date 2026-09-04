@@ -246,8 +246,19 @@ void main(){
     vec2 sq = wakeCoords(vW.xz);
     float arm = exp(-pow((abs(sq.y) - 0.36397*sq.x)*0.30, 2.0));
     float stern = exp(-sq.x*0.04)*exp(-sq.y*sq.y*0.06);
-    if (sq.x > 1.0 && sq.x < 420.0)
-      wakeF = sat(uWakeAmp*(arm*0.5*exp(-sq.x*0.007) + stern*1.4))*wakeFade;
+    /* Propeller wash: the screw leaves a band of aerated water astern that
+       spreads slowly with distance, distinct from the Kelvin wedge itself.
+       Beam grows ~3.5 cm per metre run; the bubbles outlive the wedge foam
+       close in but decay faster than the arms. Adopted from
+       arena/01a056eb, which had it and this branch did not. */
+    float propBeam = 2.4 + sq.x*0.035;
+    float propWash = exp(-sq.y*sq.y/(propBeam*propBeam))*exp(-sq.x*0.022);
+    /* Smooth head/tail, not a hard window: the previous range test on sq.x
+       clipped the foam abruptly, which is visible as a straight edge where
+       the trail ends. */
+    float fFade = smoothstep(0.0, 10.0, sq.x)*(1.0 - smoothstep(320.0, 420.0, sq.x));
+    wakeF = sat(uWakeAmp*(arm*0.5*exp(-sq.x*0.007) + stern*1.4 + propWash*1.2))
+            *fFade*wakeFade;
   }
   /* ---- micro-ripples: capillary tail below the grid's resolution -----
      The coarsest cascade (cell ~1.5 m) resolves nothing shorter than

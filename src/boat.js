@@ -30,7 +30,11 @@ export function updateBoat(dt, speed){
   if (dt <= 0) boatState.radius = targetR;
   else boatState.radius += (targetR - boatState.radius)*(1 - Math.exp(-dt*0.35));
   boatState.angle += (speed / Math.max(boatState.radius, 1)) * dt;
-  if (boatState.angle > TWO_PI) boatState.angle -= TWO_PI;   // keep shader mod() precise
+  /* Modulo, not a single subtract: one subtraction only unwinds ONE lap, so
+     a large dt (tab refocus, high timeScale) left the angle above 2π and the
+     shader's mod() lost precision. At angle 15 the old code returned 8.717.
+     Adopted from arena/01a056eb. */
+  boatState.angle = (boatState.angle % TWO_PI + TWO_PI) % TWO_PI;
   const a = boatState.angle, r = boatState.radius;
   boatState.x  =  Math.cos(a) * r;
   boatState.z  =  Math.sin(a) * r;
