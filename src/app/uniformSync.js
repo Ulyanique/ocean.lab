@@ -125,7 +125,7 @@ export function syncUniforms(t){
   oceanMat.wireframe        = P.wire;
 
   _c.set(P.scatter);
-  finalPass.u.uUWColor.value.set(_c.r * 0.30, _c.g * 0.30, _c.b * 0.30);
+  finalPass.u.uUWColor.value.set(_c.r * 0.85, _c.g * 1.05, _c.b * 1.10);
   finalPass.u.uCamPosW.value.copy(cp);
   finalPass.u.uUWDensity.value = 0.030 * inv;
   finalPass.u.uUWAbsorb.value  = (P.absorbR + P.absorbG + P.absorbB) / 3 * inv;

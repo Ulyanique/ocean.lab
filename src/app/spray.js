@@ -83,7 +83,7 @@ void main(){
     sp = uCamPos.xz + vec2(cos(ang), sin(ang))*rad;
     /* breaking gate: only crests that are actually foaming shed spray */
     float foam = texture(uF0, sp/uL0).r + texture(uF1, sp/uL1).r;
-    gate = sat((foam*1.4 - 0.35)*uAmount)*smoothstep(4.0, 9.0, wind);
+    gate = sat((foam*1.6 - 0.50)*uAmount)*smoothstep(6.0, 12.0, wind);
     /* ballistic flight, blown downwind (spray drifts at ~60% of U10) */
     vec2 wdir = wind > 1e-3 ? uWind/wind : vec2(1.0, 0.0);
     float v0 = 1.2 + 2.2*h21(vec2(id, 7.7));
@@ -99,7 +99,7 @@ void main(){
   vec4 mv = viewMatrix*vec4(p, 1.0);
   gl_Position = projectionMatrix*mv;
   float d = max(-mv.z, 0.8);
-  gl_PointSize = clamp(uPixRatio*(10.0 + 12.0*h21(vec2(id, 2.2)))/d, 1.0, 10.0);
+  gl_PointSize = clamp(uPixRatio*(2.0 + 3.0*h21(vec2(id, 2.2)))/sqrt(d), 1.0, 4.0);
   if (vA < 0.004) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);   // clip away
 }`,
   fragmentShader: `${GL_HEAD}

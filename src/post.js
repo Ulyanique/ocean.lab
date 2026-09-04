@@ -302,15 +302,14 @@ void main(){
   if (uUnder > 0.5){
     float raw = texture(uDepth, vUv).r;
     float d = linearZ(raw);
-    if (raw < 0.99999) col *= exp(-uUWAbsorbRGB*d);
+    if (raw < 0.99999) col *= exp(-uUWAbsorbRGB*d*0.40);
     float f = raw >= 0.99999 ? 1.0 : 1.0 - exp(-d*uUWDensity);
-    /* depth-graded water colour: looking down is darker and bluer than
-       looking up toward the bright surface (light comes from above). */
+    /* depth-graded water colour: smooth, continuous aqua-turquoise transition */
     vec4 vray = uProjInv*vec4(vUv*2.0 - 1.0, 1.0, 1.0);
     vec3 wray = normalize((uViewInv*vec4(vray.xyz/vray.w, 0.0)).xyz);
     float up = sat(wray.y*0.5 + 0.5);
-    vec3 fog = uUWColor*(0.45 + 1.05*up);
-    fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.55);   // deeper = darker overall
+    vec3 fog = uUWColor*(0.70 + 0.45*up);
+    fog *= exp(-max(uCamDepth, 0.0)*uUWAbsorb*0.35);   // deeper = darker overall
     col = mix(col, fog, sat(f));
     if (uRaysOn > 0.5) col += texture(uRays, vUv).rgb;
     /* ── Marine snow: matter suspended IN THE WATER, anchored to world space ── */
