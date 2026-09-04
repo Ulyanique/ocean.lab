@@ -206,8 +206,17 @@ buildUI({
 setOnSwitched(() => { scheduleSave(); refreshUI(); });
 if (hadSaved){ SIM.markDirty(); syncSceneToggles(); scheduleTerrainRebuild(); }
 allocTargets();
-addEventListener('resize', allocTargets);
-if (window.visualViewport) visualViewport.addEventListener('resize', allocTargets);
+/* Reallocating sceneRT + mainRT + depth + 5 bloom + 2 rays + fog targets on
+   EVERY resize event froze window dragging and fragmented the driver on
+   mobile keyboard/URL-bar toggles.  150 ms debounce: the canvas CSS-stretches
+   the old buffer for the interim — invisible next to the allocation storm. */
+let resizeTimer = 0;
+function onResizeDebounced(){
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(allocTargets, 150);
+}
+addEventListener('resize', onResizeDebounced);
+if (window.visualViewport) visualViewport.addEventListener('resize', onResizeDebounced);
 /* WebGPU water backend: bootstrap LAZILY — only if the user actually picked
    'webgpu' (persisted). On the default 'fft' path we must NOT create a real
    WebGPU device + compute pipelines at boot: on some GPU drivers a WebGPU
@@ -366,6 +375,7 @@ function loop(now){
   const wasUnder = under;
   under = camera.position.y < waterY - 0.06 ? 1 : 0;
   oceanU.uUnderwater.value = under;
+  oceanU.uNight.value = SUN.night;   // night branch of the water shader (see oceanU note)
   finalPass.u.uUnder.value = under;
   finalPass.u.uCamDepth.value = under ? Math.max(0, waterY - camera.position.y) : 0;
   /* wet lens: droplets cling to the camera for ~3 s after surfacing */

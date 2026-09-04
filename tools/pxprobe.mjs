@@ -105,6 +105,7 @@ let failed=false;
 try{
   browser=await launchBrowser();
   for(const id of ids){
+    try{
     const page=await browser.newPage({viewport:{width,height}});
     const errors=[];
     page.on('pageerror',e=>errors.push('pageerror: '+e.message));
@@ -126,7 +127,7 @@ try{
     await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:90_000});
     await page.waitForFunction(()=>{
       const s=window.__OCEAN_REPRO__?.status();return !!(s&&(s.ready||s.error));
-    },null,{timeout:180_000});
+    },null,{timeout:Number(process.env.PROBE_TIMEOUT||180_000)});
     let status=await page.evaluate(()=>window.__OCEAN_REPRO__.status());
     if(status.error)throw new Error(status.error);
     for(let i=0;i<20&&status.gpu?.pending;i++){
@@ -168,6 +169,14 @@ try{
     console.log(`   swash memory: foam cover ${(sm.foamCoverage*100).toFixed(2)}% (max ${sm.maxFoam.toFixed(3)}), wet cover ${(sm.wetCoverage*100).toFixed(2)}% (max ${sm.maxWet.toFixed(3)})`);
     if(errors.length){failed=true;console.error('   browser errors:',errors.slice(0,5));}
     await page.close();
+    }catch(e){
+      /* One scene failing (GPU context loss, timeout, a navigation that kills
+         the execution context) must not abandon the scenes still queued —
+         especially under --all, where a late crash used to discard every
+         capture that had not been written yet. Report and continue. */
+      failed=true;
+      console.error(`   FAILED ${id}: ${e && e.message ? e.message : e}`);
+    }
   }
 }finally{
   if(browser) await browser.close();

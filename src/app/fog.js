@@ -23,6 +23,7 @@ defineComponent('fog', {
 
 const _amb = new THREE.Vector3();
 const _fogSun = new THREE.Vector3();
+let fogFrame = 0;
 
 export function renderFog(under, simTime){
   /* underwater has its own depth fog; the marine bank lives above water */
@@ -73,6 +74,15 @@ export function renderFog(under, simTime){
   fogPass.u.uG.value = 0.4;
   fogPass.u.uSunShadow.value = 10.0;
   fogPass.u.uTime.value = simTime;
+  /* frame-varying march jitter (post.js): static offsets survive every
+     temporal filter and read as scene detail */
+  fogPass.u.uFrame.value = fogFrame++ & 63;
+  /* In-scatter energy ceiling: the bank must never outshine the sky it sits
+     in.  Estimated horizon-sky luminance from the SAME uniforms the pass
+     uses (ambient fill + direct/twilight sun), soft-kneed in-shader. */
+  const ambL = 0.2126*_amb.x + 0.7152*_amb.y + 0.0722*_amb.z;
+  const sunL = 0.2126*_fogSun.x + 0.7152*_fogSun.y + 0.0722*_fogSun.z;
+  fogPass.u.uCeiling.value = Math.max(0.55, 0.9*(ambL*1.6 + sunL*0.35) + 0.25);
   /* the banks drift downwind, slowly */
   const wa = P.windDir * Math.PI / 180;
   fogPass.u.uWind.value.set(Math.cos(wa)*P.windSpeed*0.15, Math.sin(wa)*P.windSpeed*0.15);

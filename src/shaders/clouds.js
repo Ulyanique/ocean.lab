@@ -77,7 +77,7 @@ uniform float uFrame, uDetail, uDetailScale, uSteps, uMaxSpan, uLightStepSize,
               uAniso, uAmbient, uSunStrength;
 
 /* full density (view march): 4 octaves + a detail octave that frays edges */
-float cdensFull(vec3 p, out float yl){
+float cdensFull(vec3 p, out float yl, float t){
   float prof = cprof(p, yl);
   if (prof <= 0.0) return 0.0;
   vec3 q = p*uNoiseScale + uDrift;
@@ -88,8 +88,15 @@ float cdensFull(vec3 p, out float yl){
   float cov = uCoverage*(1.0 - uHeightFalloff*yl) + (macro - 0.5)*0.12;
   float th = 1.0 - cov;
   float d = smoothstep(th - uCoverageEdge, th + uCoverageEdge, n);
-  if (d > 0.001 && uDetail > 0.0)
-    d = clamp(d - (1.0 - d)*cfbm(q*uDetailScale + uDrift*2.0 + 19.0, 3)*uDetail, 0.0, 1.0);
+  if (d > 0.001 && uDetail > 0.0){
+    /* The detail octave's ~17 m billows alias below one texel of the
+       half-res volume buffer past ~1.5 km — sub-pixel noise that neither
+       the cloud resolve nor TAA can average out (it drifts with the wind).
+       Fade it with march distance: distant sheets keep their macro shape
+       and read as smooth stratus instead of static grain. */
+    float dFade = 1.0 - smoothstep(1200.0, 5000.0, t);
+    d = clamp(d - (1.0 - d)*cfbm(q*uDetailScale + uDrift*2.0 + 19.0, 3)*uDetail*dFade, 0.0, 1.0);
+  }
   d = max(d, uOvercast*(0.48 + 0.16*cvn(q*1.7 + 29.0)));
   return d*prof*uDensity;
 }
@@ -147,7 +154,7 @@ vec4 marchCloud(vec3 ro, vec3 rd, float dither){
     if (float(i) >= uSteps || t > tF) break;
     vec3 p = ro + rd*t;
     float yl;
-    float d = cdensFull(p, yl);
+    float d = cdensFull(p, yl, t);
     if (d > 0.001){
       float tau = ctau(p, uSunDir);
       float single = ph0*exp(-tau);
@@ -180,16 +187,28 @@ vec4 marchCloud(vec3 ro, vec3 rd, float dither){
   return vec4(scat, trans);
 }`;
 
-/* Screen-space entry point. The radiance integrator above is also used by
+/* Screen-space entry point. The radiance integrator is also used by
    the world-direction environment cube, preventing a second cloud model. */
 export const GL_CLOUD_VOL = `
 in vec2 vUv;
 layout(location=0) out vec4 oC;
+/* Interleaved-gradient noise (Jimenez): adjacent pixels get WELL-SPREAD
+   offsets instead of independent random ones. At 1 sample/pixel the white
+   hash produced full-variance grain that the temporal resolve can only
+   random-walk inside its own clamp envelope (measured HF grain ~53/255);
+   IGN turns the same 1 spp budget into a low-variance high-frequency
+   pattern the upscale and the eye average out. Frame offset progresses by
+   the golden ratio so successive frames decorrelate without a visible
+   period. */
+float volIgn(vec2 px, float frame){
+  return fract(52.9829189*fract(dot(px + frame*vec2(5.588238, 5.958377),
+                                      vec2(0.06711056, 0.00583715))));
+}
 void main(){
   vec4 view = uInvProj*vec4(vUv*2.0 - 1.0, 1.0, 1.0);
   view /= view.w;
   vec3 rd = normalize((uInvView*view).xyz - uCamPos);
-  float dither = ch13(vec3(gl_FragCoord.xy, mod(uFrame, 64.0)));
+  float dither = volIgn(gl_FragCoord.xy, mod(uFrame, 64.0));
   oC = marchCloud(uCamPos, rd, dither);
 }`;
 
@@ -238,13 +257,23 @@ uniform float uMidY, uBlend;
 layout(location=0) out vec4 oC;
 void main(){
   vec4 cur = texture(tCurrent, vUv);
-  vec4 c1 = texture(tCurrent, vUv + vec2( uTexel.x, 0.0));
-  vec4 c2 = texture(tCurrent, vUv + vec2(-uTexel.x, 0.0));
-  vec4 c3 = texture(tCurrent, vUv + vec2(0.0,  uTexel.y));
-  vec4 c4 = texture(tCurrent, vUv + vec2(0.0, -uTexel.y));
-  vec4 mn = min(cur, min(min(c1, c2), min(c3, c4)));
-  vec4 mx = max(cur, max(max(c1, c2), max(c3, c4)));
-  vec4 ex = (mx - mn)*0.25 + 0.002;
+  /* 3×3 statistics: with a 1-spp jittered march every tap is an independent
+     noisy estimate, and a tight envelope around them turns the history into
+     a random walk that NEVER converges (the frozen grain measured in the
+     reference frames). A 9-tap envelope is a far more stable percentile
+     pair, and the widened margin lets the history actually average toward
+     the mean; the midplane reprojection carries motion, and clouds drift
+     slowly, so ghosting stays invisible. */
+  vec3 mn = cur.rgb, mx = cur.rgb;
+  float amn = cur.a, amx = cur.a;
+  for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++){
+      if (x == 0 && y == 0) continue;
+      vec4 c = texture(tCurrent, vUv + vec2(float(x), float(y))*uTexel);
+      mn = min(mn, c.rgb); mx = max(mx, c.rgb);
+      amn = min(amn, c.a); amx = max(amx, c.a);
+    }
+  vec4 ex = (vec4(mx, amx) - vec4(mn, amn))*0.5 + 0.004;
 
   vec4 view = uInvProj*vec4(vUv*2.0 - 1.0, 1.0, 1.0);
   view /= view.w;
@@ -257,6 +286,6 @@ void main(){
   vec2 puv = pc.xy/max(pc.w, 1e-4)*0.5 + 0.5;
   float blend = uBlend;
   if (pc.w <= 0.0 || puv.x < 0.0 || puv.x > 1.0 || puv.y < 0.0 || puv.y > 1.0) blend = 0.0;
-  vec4 hist = clamp(texture(tHistory, puv), mn - ex, mx + ex);
+  vec4 hist = clamp(texture(tHistory, puv), vec4(mn, amn) - ex, vec4(mx, amx) + ex);
   oC = mix(cur, hist, blend);
 }`;

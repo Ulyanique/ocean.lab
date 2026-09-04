@@ -43,6 +43,11 @@ export function renderRays(under, sceneTex){
       SUN.color.y * Math.exp(-P.absorbG * inv * d),
       SUN.color.z * Math.exp(-P.absorbB * inv * d));
     raysPrePass.u.uStrength.value = 0.8 * P.godRays;
+    /* the whole window is the source: lower the bright-pass gate and keep
+       the radial blur centre inside the frame (a high sun projects outside
+       the viewport and the shafts would fan out of a clamped corner). */
+    raysPrePass.u.uGate.value = 0.10;
+    raysPrePass.u.uSunUV.value.clampScalar(0.06, 0.94);
   } else {
     /* golden crepuscular beams, tinted by the actual sun colour.
        SUN.color is a Vector3 (.x/.y/.z) — .r/.g/.b are undefined and
@@ -52,6 +57,7 @@ export function renderRays(under, sceneTex){
       0.45 * SUN.color.y * 0.25 + 0.22,
       0.30 * SUN.color.z * 0.25 + 0.14);
     raysPrePass.u.uStrength.value = 0.34 * P.godRays * crep;
+    raysPrePass.u.uGate.value = 0.30;
   }
   raysPrePass.u.uScene.value  = sceneTex;
   raysPrePass.u.uAspect.value = T.RW / T.RH;

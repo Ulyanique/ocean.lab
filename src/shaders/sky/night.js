@@ -23,6 +23,14 @@ vec3 nightSky(vec3 sky, vec3 dir){
   vec3 cd = uStarRot*dir;
 
   if (uNight >= 0.003){
+  /* Limiting-magnitude wash: a point source competes with the scattered
+     twilight/moonlit radiance behind it.  Without this term thousands of
+     mid-rank catalog stars pop through the dusk band as a dense 1-2 px
+     speckle (measured HF grain 3.4/255 in the sunset reference vs 1.1
+     with the stars gated) — the real limiting magnitude at civil twilight
+     is ~1-2, not the full catalog.  Deep night (sky lum ~0.005) keeps
+     ~92%, bright dusk (~0.026) ~58%, daylight kills the layer entirely. */
+  float wash = sat(1.0 - dot(sky, vec3(0.30, 0.55, 0.15))*16.0);
   if (uStarsCat > 0.001){
     /* REAL stars, fully procedural: look up the (ra,dec) cell for this
        view ray and draw every catalog star in it as an analytic
@@ -49,7 +57,7 @@ vec3 nightSky(vec3 sky, vec3 dir){
       /* dusk gate by rank: brightest appear first */
       float g = smoothstep((1.0 - s1.a)*0.72, (1.0 - s1.a)*0.72 + 0.24, nl);
       float amp = min(2.2, s0.w*0.18);
-      res += s1.rgb*pt*amp*g*uStarsCat;
+      res += s1.rgb*pt*amp*g*uStarsCat*wash;
     }
   }
   if (uStarsProc > 0.001){
@@ -62,7 +70,7 @@ vec3 nightSky(vec3 sky, vec3 dir){
     float mag = 0.4 + 0.6*shash3(cell + 7.31);
     star *= smoothstep((1.0 - mag)*0.75, (1.0 - mag)*0.75 + 0.22, nl);
     vec3 scol = mix(vec3(0.75, 0.82, 1.0), vec3(1.0, 0.92, 0.78), shash3(cell + 3.7));
-    res += scol*star*mag*2.2*uStarsProc;
+    res += scol*star*mag*2.2*uStarsProc*wash;
     float dust = smoothstep(0.962, 1.0, shash3(floor(cd*900.0)))*0.22;
     res += vec3(0.8, 0.85, 1.0)*dust*smoothstep(0.55, 0.95, nl)*uStarsProc;
   }

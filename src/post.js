@@ -80,6 +80,7 @@ uniform vec2  uSunUV;
 uniform vec2  uTexel;
 uniform float uSunVis, uStrength, uAspect;
 uniform vec3  uTint;
+uniform float uGate;
 layout(location=0) out vec4 oC;
 vec3 tap(vec2 o){ return texture(uScene, clamp(vUv + o*uTexel, vec2(0.001), vec2(0.999))).rgb; }
 void main(){
@@ -87,15 +88,19 @@ void main(){
   vec3 c = (tap(vec2(-0.5,-0.5)) + tap(vec2(0.5,-0.5))
           + tap(vec2(-0.5, 0.5)) + tap(vec2(0.5, 0.5)))*0.25;
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
-  /* keep only bright transmission through the surface (Snell window, sun) */
-  vec3 b = c*smoothstep(0.30, 1.5, lum);
+  /* keep only bright transmission through the surface (Snell window, sun).
+     uGate: underwater the whole window is the light source, so the gate
+     must sit below its p50 luminance (~0.7 measured) or the shafts starve;
+     above water the sky/fog already saturate, 0.30 keeps them out. */
+  vec3 b = c*smoothstep(uGate, uGate + 1.2, lum);
   float dist = length((uSunUV - vUv)*vec2(uAspect, 1.0));
   float fall = exp(-dist*0.8);
   oC = vec4(b*uTint*(fall*uSunVis*uStrength*2.2), 1.0);
 }`, { uScene:{ value: null }, uSunUV:{ value: new THREE.Vector2(0.5, 0.8) },
       uTexel:{ value: new THREE.Vector2() }, uSunVis:{ value: 0 },
       uStrength:{ value: 0.8 }, uAspect:{ value: 1 },
-      uTint:{ value: new THREE.Vector3(0.25, 0.65, 0.7) } });
+      uTint:{ value: new THREE.Vector3(0.25, 0.65, 0.7) },
+      uGate:{ value: 0.30 } });
 
 export const raysBlurPass = makePass(`${GL_HEAD}
 in vec2 vUv;
@@ -132,7 +137,7 @@ uniform sampler2D uDepth;
 uniform vec2  uTexel;
 uniform vec3  uCamPos, uSunDir, uSunColor, uAmbient;
 uniform mat4  uProjInv, uViewInv;
-uniform float uDensity, uFalloff, uMaxDist, uG, uTime, uSteps, uSunShadow, uMode;
+uniform float uDensity, uFalloff, uMaxDist, uG, uTime, uSteps, uSunShadow, uMode, uFrame, uCeiling;
 uniform vec2  uWind;              // horizontal drift of the fog banks
 layout(location=0) out vec4 oC;
 
@@ -141,6 +146,21 @@ vec3 worldRay(vec2 uv){
   vec4 v = uProjInv*ndc;
   v.xyz /= v.w;
   return normalize((uViewInv*vec4(v.xyz, 0.0)).xyz);
+}
+
+/* Hue-preserving soft knee on the integrated in-scatter (same shape as the
+   sky core's circumsolar roll-off).  The march integrates sun radiance with
+   a Henyey-Greenstein lobe; a thick bank lit by a low bright sun could push
+   the horizon band past the sky's own radiance, which reads as a torn white
+   stripe instead of mist.  uCeiling is derived on the CPU from the same
+   ambient/sun uniforms, so the fog can never outshine the sky it sits in. */
+vec3 knee(vec3 c, float lim){
+  float pk = max(c.r, max(c.g, c.b));
+  if (pk > lim){
+    float d = pk - lim;
+    c *= (lim + d/(1.0 + d/1.2))/max(pk, 1e-5);
+  }
+  return c;
 }
 
 /* density: exponential height falloff above sea level, modulated by
@@ -171,15 +191,18 @@ void main(){
     float phase = 0.35 + 0.65*hg;
     vec3 L = uSunColor * phase + uAmbient;
     vec3 acc = (1.0 - T) * L;
-    oC = vec4(acc, T);
+    oC = vec4(knee(acc, uCeiling), T);
     return;
   }
 
   /* Aperiodic hash jitter breaks marching banding.  The old interleaved
      gradient noise is periodic in x (~15 px) and, at high fog density,
      that lattice surfaced as a visible grid over the whole frame; a 3D
-     hash has no such period. */
-  vec3 h3 = vec3(gl_FragCoord.xy, 0.0);
+     hash has no such period.  The jitter advances with uFrame: a STATIC
+     per-pixel offset is indistinguishable from scene detail and survives
+     every temporal filter; a frame-varying one is high-frequency noise
+     the eye and the post chain average out. */
+  vec3 h3 = vec3(gl_FragCoord.xy, mod(uFrame, 64.0));
   h3 = fract(h3*0.1031);
   h3 += dot(h3, h3.zyx + 31.32);
   float jit = fract((h3.x + h3.y)*h3.z);
@@ -213,7 +236,7 @@ void main(){
     }
     t += dt;
   }
-  oC = vec4(acc, T);
+  oC = vec4(knee(acc, uCeiling), T);
 }`, { uDepth:{ value: null }, uTexel:{ value: new THREE.Vector2() },
       uCamPos:{ value: new THREE.Vector3() }, uSunDir:{ value: new THREE.Vector3(0,1,0) },
       uSunColor:{ value: new THREE.Vector3(1,1,1) }, uAmbient:{ value: new THREE.Vector3() },
@@ -221,6 +244,7 @@ void main(){
       uDensity:{ value: 0.0 }, uFalloff:{ value: 6.0 }, uMaxDist:{ value: 1200.0 },
       uG:{ value: 0.4 }, uTime:{ value: 0.0 }, uSteps:{ value: 32.0 },
       uSunShadow:{ value: 10.0 }, uWind:{ value: new THREE.Vector2() }, uMode:{ value: 0.0 },
+      uFrame:{ value: 0.0 }, uCeiling:{ value: 1.4 },
       uNear:{ value: camera.near }, uFar:{ value: camera.far } });
 
 /* tonemapping backends: shaders/tonemap.js (registry component "tonemap").
@@ -325,7 +349,10 @@ void main(){
   if (uNightVision > 0.003){
     float rodLum = dot(col, vec3(0.104, 0.655, 0.241));  // scotopic weighting
     vec3  rodCol = rodLum*vec3(0.62, 0.78, 1.08);
-    float cone   = sat(rodLum*9.0);                      // mesopic re-entry
+    /* re-entry: rodLum*9 kept the cones off until the highlight was nearly
+       white on screen — the lunar glitter path stayed colourless sludge.
+       4.5 lets bright specular re-engage the cones as soon as it reads. */
+    float cone   = sat(rodLum*4.5);                      // mesopic re-entry
     col = mix(col, mix(rodCol, col, cone*0.55), uNightVision);
   }
   col = tonemap(col);

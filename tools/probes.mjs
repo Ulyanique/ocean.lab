@@ -286,9 +286,11 @@ check('ocean: fresnel used for blend / specular / SSR gates',
 check('ocean: spectral water indices WATER_N (blue > green > red)',
       /const vec3 WATER_N = vec3\(1\.336, 1\.340, 1\.344\)/.test(surfSrc));
 check('ocean: three chromatic refraction taps (R/G/B offset)',
-      /col\.r = texture\(uSceneColor, clamp\(ruv \+ disp/.test(surfSrc)
+      /col\.r = texture\(uSceneColor, clamp\(ruv \+ disp\*sFac\.r/.test(surfSrc)
       && /col\.g = texture\(uSceneColor, ruv\)/.test(surfSrc)
-      && /col\.b = texture\(uSceneColor, clamp\(ruv - disp/.test(surfSrc));
+      && /col\.b = texture\(uSceneColor, clamp\(ruv \+ disp\*sFac\.b/.test(surfSrc));
+check('ocean: refraction offsets derive from the spectral indices WATER_N',
+      /vec3 sFac = \(vec3\(1\.340\) - WATER_N\)/.test(surfSrc));
 check('ocean: dispersion amplifies the refraction offset (uDispersion)',
       /vec2 disp = off\*uDispersion/.test(surfSrc)
       && /uDispersion:\{ value: 0\.6 \}/.test(surfSrc));

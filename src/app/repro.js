@@ -19,6 +19,7 @@ import {
   REPRO_SCENES, DEFAULT_REPRO_SCENE, DEFAULT_REPRO_FRAME, REPRO_FIXED_DT
 } from './reproScenes.js';
 import { updateSun, SUN, SKY_U } from '../sky.js';
+import { oceanU } from '../ocean/surface.js';
 import { setBackend } from './backends.js';
 import { shoreTarget } from '../ocean/shore.js';
 
@@ -158,8 +159,11 @@ function lookTarget(spec){
   if (Array.isArray(spec)) return new THREE.Vector3(...spec);
   updateSun();
   const d = spec === 'moon' ? SUN.moonDir : SUN.trueDir;
-  if (spec === 'sun-horizon'){
-    const h = new THREE.Vector3(d.x, Math.max(d.y, 0.025), d.z).normalize();
+  if (spec === 'sun-horizon' || spec === 'moon-horizon'){
+    /* Keep the horizon (and the glitter path on the water) inside the
+       frame: aiming straight at the disc points the camera above the
+       water, leaving the ocean out of the frustum entirely. */
+    const h = new THREE.Vector3(d.x, Math.max(d.y, 0.035), d.z).normalize();
     return camera.position.clone().addScaledVector(h, 2000);
   }
   return camera.position.clone().addScaledVector(d, 2000);
@@ -478,7 +482,15 @@ function cpuProfile(){
 }
 function status(){
   return {
-    enabled:REPRO_MODE, ready:captured, error:captureError,
+    /* A lost GPU context can never produce the capture — report it as a
+       normal error so the harness fails fast with the real reason instead
+       of waiting out its timeout. */
+    enabled:REPRO_MODE, ready:captured,
+    sun:{ night:+SUN.night.toFixed(4), color:SUN.color.toArray().map(v=>+v.toFixed(4)),
+          moon:SUN.moonColor.toArray().map(v=>+v.toFixed(4)), dirY:+SUN.dir.y.toFixed(3),
+          elev:P.sunElev, nightAmt:P.nightAmount },
+    water:{ uNight:+oceanU.uNight.value.toFixed(4), uGlitter:+oceanU.uGlitter.value.toFixed(3),
+            sunIsColor:oceanU.uSunColor.value === SUN.color },    error:captureError || (typeof window !== 'undefined' && window.__OCEAN_CONTEXT_LOST__) || '',
     scene:sceneId, label:scene.label, frame, captureFrame, seed,
     fixedDt:REPRO_FIXED_DT, simulationTime:scene.time,
     width:T.RW, height:T.RH,
@@ -741,7 +753,10 @@ function shorePersistence(){
     shorelineMeanFoam: innerN ? inner/innerN : 0,
     midWaterMeanFoam: midN ? mid/midN : 0,
     openWaterMeanFoam: farN ? far/farN : 0,
-    shorelineToOpenWater: (farN && far) ? (inner/innerN)/(far/farN) : 0,
+    /* Guard BOTH bins: the numerator needs innerN too. Views with open
+       water but no shoreline pixels (e.g. the underwater scene) divided
+       0/0 and reported NaN, which propagates into the JSON metrics. */
+    shorelineToOpenWater: (innerN && farN && far) ? (inner/innerN)/(far/farN) : 0,
     validPixels: innerN + midN + farN,
     shoreFoam:P.shoreFoam, shoreDecay:P.shoreDecay
   };

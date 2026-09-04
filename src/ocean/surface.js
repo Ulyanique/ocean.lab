@@ -66,6 +66,11 @@ export const oceanU = mix2(SKY_U, {
   uSSR:{ value: 1.0 }, uSSRSteps:{ value: 40 },
   uUnderwater:{ value: 0.0 },
   uGlitter:{ value: 1.0 },
+  /* night factor — MUST be fed from SUN.night every frame (main loop).  The
+     FS reads it for the night roughness/energy of the sun(moon) specular and
+     the absorption scaling; declared by the shared sky chunk, so a missing
+     entry here silently reads 0 and every night-water branch stays dead. */
+  uNight:{ value: 0.0 },
   /* sub-grid capillary ripples (see FS micro-ripple block) */
   uWindSpeed:{ value: P.windSpeed },
   uMicro:{ value: [ new THREE.Vector4(), new THREE.Vector4(),
@@ -302,18 +307,19 @@ void main(){
     float zr = linearZ(texture(uSceneDepth, ruv).r);
     if (zr < vViewZ){ ruv = suv; zr = z0; }
     float path = max(zr - vViewZ, 0.0);
-    /* Chromatic refraction (G2): three screen-space taps with the water's
-       spectral indices.  Blue (higher n) bends the ray closer to the
-       normal, so its image shifts *less* than red's — the two outer taps
-       sit a fraction of the refraction offset apart and fringe red/blue on
-       crests and along the Snell-window edge.  The physical index spread is
-       ~0.6% (sub-pixel at screen scale), so uDispersion is the angular
-       amplification that lifts it to a visible rim (0 = monochromatic). */
+    /* Chromatic refraction (G2): three screen-space taps whose RELATIVE
+       offsets come from water's spectral indices WATER_N.  Blue (higher n)
+       bends the ray closer to the normal, so its image shifts *less* than
+       red's: sFac = (n_G − n_c)/0.004 maps R→+1, G→0, B→−1 physically (not
+       by convention).  The physical 0.6% spread is sub-pixel at screen
+       scale, so uDispersion remains the angular amplification that lifts
+       the rim to visibility (0 = monochromatic). */
     vec2 disp = off*uDispersion;
+    vec3 sFac = (vec3(1.340) - WATER_N)*(1.0/0.004);   // R:+1, G:0, B:−1
     vec3 col;
-    col.r = texture(uSceneColor, clamp(ruv + disp, vec2(0.0015), vec2(0.9985))).r;
+    col.r = texture(uSceneColor, clamp(ruv + disp*sFac.r, vec2(0.0015), vec2(0.9985))).r;
     col.g = texture(uSceneColor, ruv).g;
-    col.b = texture(uSceneColor, clamp(ruv - disp, vec2(0.0015), vec2(0.9985))).b;
+    col.b = texture(uSceneColor, clamp(ruv + disp*sFac.b, vec2(0.0015), vec2(0.9985))).b;
     behind = col;
     vec3 T = exp(-uAbsorb*min(path, 600.0));
     refracted = behind*T + inScat*(vec3(1.0) - T);
@@ -342,15 +348,22 @@ void main(){
     /* path through the crest: grows with crest height and when the sun is
        edge-on (low sun → light crosses the crest at a shallow angle) */
     float path = (0.25 + 1.4*crest)*(1.0 + 0.6*(1.0 - sat(dot(N, uSunDir))));
-    /* Henyey–Greenstein forward lobe replacing the old pow4 */
+    /* Henyey–Greenstein forward lobe.  The raw lobe peaks ×7.65 at g=0.55
+       — sun-facing crests flared far past the sky's own radiance and the
+       open sea read brighter than the horizon (measured 3.7× in HDR).
+       g=0.50 + the energy bound below keep the jade/gold gradient while
+       bounding the peak to the water's radiance budget. */
     float mu = sat(dot(V, -rd));
-    float g  = 0.55;
+    float g  = 0.50;
     float hg = (1.0 - g*g)/pow(1.0 + g*g - 2.0*g*mu, 1.5);
     vec3  T  = exp(-uAbsorb*path);                // spectral transmittance
     /* back-lit gate: only the far (sun-shadowed) side of the crest glows */
     float back  = sat(1.0 - dot(N, uSunDir));
     float sunUp = sat(uSunDir.y*4.0);
     sssCol = sunC*T*hg*crest*back*sunUp*uSSSStrength;
+    /* Energy bound: hue-preserving cap on the flare — the crest glow may
+       reach ~1.5× the direct-sun transmittance but never a multiple of it. */
+    sssCol = min(sssCol, sunC*T*crest*(1.15 + 0.35*back)*uSSSStrength);
   }
 
   /* ---- reflection: sky + screen-space ray march ---------------------- */
@@ -405,8 +418,13 @@ void main(){
   vec3 spec = vec3(0.0);
   if (uGlitter > 0.001){
     /* under moonlight widen the lobe and clamp the energy: with a razor
-       roughness single facets flash like sparks and bloom blows them up */
-    float aF = 0.013 + uNight*0.045;
+       roughness single facets flash like sparks and bloom blows them up.
+       NOTE the shader's convention: a is squared again inside D (a*a both
+       in the numerator and the (a*a-1) denominator term), so the EFFECTIVE
+       roughness is a² — a nominal aF of 0.088 is an α_eff ≈ 0.008 razor.
+       The night width needs aF ≈ 0.3 (α_eff ≈ 0.09) for the lunar glitter
+       path to spread off the specular point into a visible stripe. */
+    float aF = 0.013 + uNight*0.30;
     float a  = max(rough, aF) + 0.0047; a *= a;
     vec3  H  = normalize(uSunDir + V);
     float nh = sat(dot(N, H)), nv = max(dot(N, V), 1e-3), nl = sat(dot(N, uSunDir));
@@ -415,7 +433,7 @@ void main(){
     float G  = (nv/(nv*(1.0-kk)+kk))*(nl/(nl*(1.0-kk)+kk));
     float Fs = fresnel(sat(dot(H, V)));
     spec = min(sunC*(D*G*Fs)/(4.0*nv)*uGlitter,
-               vec3(600.0)*mix(1.0, 0.02, uNight));
+               vec3(600.0)*mix(1.0, 0.05, uNight));
   }
 
   /* ---- composite ----------------------------------------------------- */

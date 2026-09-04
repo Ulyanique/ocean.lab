@@ -209,6 +209,9 @@ const rw0 = T.RW;
 env.win.visualViewport.width = 1280; env.win.visualViewport.height = 720;
 env.win.dispatch('resize');
 check('resize handled without errors', frameErrors.length === 0 && true, frameErrors[0] && String(frameErrors[0].message));
+/* allocTargets is debounced (150 ms) so window-drag storms don't realloc
+   per event — give the timer a chance to fire before asserting. */
+await new Promise(r => setTimeout(r, 250));
 check('targets realloced', T.RW !== rw0, `RW ${rw0} → ${T.RW}`);
 clearFrameErrors();
 frames(10);
@@ -581,9 +584,10 @@ console.log('── O: calibrated celestial sources + gaze adaptation');
     /* chromatic refraction (G2): three taps, blue shifts less than red */
     check('water: chromatic refraction (WATER_N + R/G/B taps)',
           fs.includes('WATER_N = vec3(1.336, 1.340, 1.344)') &&
-          fs.includes('col.r = texture(uSceneColor, clamp(ruv + disp') &&
+          fs.includes('vec3 sFac = (vec3(1.340) - WATER_N)') &&
+          fs.includes('col.r = texture(uSceneColor, clamp(ruv + disp*sFac.r') &&
           fs.includes('col.g = texture(uSceneColor, ruv)') &&
-          fs.includes('col.b = texture(uSceneColor, clamp(ruv - disp'));
+          fs.includes('col.b = texture(uSceneColor, clamp(ruv + disp*sFac.b'));
     const dispSaved = P.dispersion;
     P.dispersion = 0.75; syncUniforms(1234.0);
     check('water: uDispersion follows P.dispersion', oceanU.uDispersion.value === 0.75,
@@ -639,6 +643,16 @@ console.log('── Q: second-order Stokes nonlinearity (H2, G12)');
   check('fft keeps the Jacobian on the linear field (h, not ht)',
         fftSrc.includes('cmul(h,  vec2(kn.y, -kn.x))') &&
         fftSrc.includes('cmul(h,  vec2(k.x*k.x/kl, k.y*k.y/kl))'));
+  /* Pack2 = Dy + i·dDx/dz carries TWO different fields through one complex
+     IFFT: the real half is the height (ht, with the Stokes harmonic), the
+     imaginary half is a Jacobian term and must stay linear (h). A cmul() on
+     ht builds both halves from ht and leaks h2 into dDx/dz, biasing λmin. */
+  check('fft: dDx/dz half of Pack2 stays linear (no h2 leak via cmul(ht))',
+        fftSrc.includes('vec2(ht.x - kxz*h.y, ht.y + kxz*h.x)') &&
+        !/cmul\(ht,\s*vec2\(1\.0/.test(fftSrc));
+  check('wgsl: dDx/dz half of Pack2 stays linear too',
+        WGSL_SPEC.includes('vec2<f32>(ht.x - kxz*h.y, ht.y + kxz*h.x)') &&
+        !/cmul\(ht,\s*vec2<f32>\(1\.0/.test(WGSL_SPEC));
   /* toggling the strength is crash-free on the live pipeline */
   P.h2Strength = 0.0; clearFrameErrors(); frames(5);
   check('h2=0 frames clean (linear ocean)', frameErrors.length === 0,
