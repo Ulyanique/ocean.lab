@@ -230,7 +230,21 @@ export function syncUniforms(t){
   const heur = P.exposure * adaptGain;
   finalPass.u.uExposure.value  = heur;
   finalPass.u.uAEKey.value     = 0.18*P.autoExposureKey*(P.exposure/0.82);
-  finalPass.u.uAEBounds.value.set(heur/3.0, heur*2.0, 1.0 - 0.45*glare);
+  /* Night must not be metered UP. At night almost the whole frame is near
+     black, so log2(Y) pins to EV_MIN and the meter asks for ~46x gain; the
+     old ceiling of heur*2.0 let it take a full doubling. That lifts the
+     tone curve's toe and collapses the star field: the Yale catalogue
+     spans 384x in flux between Sirius and magnitude 5, but after a 2x lift
+     the mag 4-5 crowd (1117 of the 1630 stars) rises to the same visual
+     level as the bright ones — which is exactly the flat "semolina" sky in
+     the user's night captures.
+
+     A real night sky is DARK with a few bright points. So the upper bound
+     is pulled toward 1.0 (no lift at all) as SUN.night goes to 1, leaving
+     the heuristic's own level in charge. The lower bound is left alone:
+     metering down a night frame is still legitimate. */
+  const aeCeil = 2.0 - 1.0*SUN.night;      // 2.0 by day → 1.0 at full night
+  finalPass.u.uAEBounds.value.set(heur/3.0, heur*aeCeil, 1.0 - 0.45*glare);
   /* scotopic factor: rods dominate in deep night, cones return in
      moonlight — scale Purkinje by night depth and moon absence */
   const moonLift = 0.35 * Math.max(0, Math.min(1, SUN.moonDir.y * 3)) * P.moonPhase;

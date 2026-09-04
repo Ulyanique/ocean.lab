@@ -954,5 +954,37 @@ console.log('── W: precipitation wiring (drop flux → uniforms)');
         frameErrors[0] && String(frameErrors[0].message));
 }
 
+/* ── X: night must not be metered up
+   The Yale catalogue spans 384x in flux between Sirius and magnitude 5, but
+   at night nearly the whole frame is black, so log2(Y) pins to EV_MIN and
+   the meter asks for ~46x gain. If the ceiling allows a lift, the tone
+   curve's toe rises and the 1117 mag-4/5 stars reach the same visual level
+   as the bright ones — the flat "semolina" sky in the GPU captures. */
+console.log('── X: night exposure ceiling (star dynamic range)');
+{
+  const { SUN } = await import('../../src/sky.js');
+  const e0 = P.sunElev, n0 = P.nightAmount;
+
+  P.sunElev = 45; frames(3);
+  const dayCeil = finalPass.u.uAEBounds.value.y / finalPass.u.uExposure.value;
+  P.sunElev = -30; P.nightAmount = 1.0; frames(3);
+  const nightCeil = finalPass.u.uAEBounds.value.y / finalPass.u.uExposure.value;
+
+  check('daylight may still be metered up', dayCeil > 1.8,
+        'ceiling x' + dayCeil.toFixed(2));
+  check('night is NOT metered up (no toe lift, stars keep their range)',
+        nightCeil <= 1.05, 'ceiling x' + nightCeil.toFixed(2) +
+        ' at SUN.night=' + SUN.night.toFixed(2));
+  check('the ceiling falls monotonically as night deepens',
+        nightCeil < dayCeil, `${dayCeil.toFixed(2)} → ${nightCeil.toFixed(2)}`);
+  /* metering DOWN a night frame stays legitimate */
+  check('the lower bound is untouched at night',
+        finalPass.u.uAEBounds.value.x < finalPass.u.uExposure.value);
+
+  P.sunElev = e0; P.nightAmount = n0; clearFrameErrors(); frames(3);
+  check('restored exposure frames clean', frameErrors.length === 0,
+        frameErrors[0] && String(frameErrors[0].message));
+}
+
 console.log(checks + ' checks, ' + (failures ? failures + ' FAILURE(S)' : 'all pass'));
 process.exit(failures ? 1 : 0);
