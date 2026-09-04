@@ -7,8 +7,14 @@ import { terrainMat } from '../terrain.js';
 import { buoyMeshes } from '../buoys.js';
 import { rippleTexture, ripCenter, ripplesActive } from '../ocean/ripples.js';
 import { oceanU, oceanMat } from '../ocean/surface.js';
+import { jerlovAt } from '../ocean/jerlov.js';
 import { raysPrePass, finalPass } from '../post.js';
 import { T } from './targets.js';
+
+/* Shipped absorption defaults (config.js). Used only to detect whether the
+   user has hand-authored a water colour, in which case jerlovAt() supplies
+   the spectral SHAPE of the clarity change and their hue is preserved. */
+const ABSORB_DEFAULT = [0.34, 0.085, 0.048];
 
 const _c = new THREE.Color();
 const _viewDir = new THREE.Vector3();
@@ -79,8 +85,32 @@ export function syncUniforms(t){
   oceanU.uTime.value = t;
   if (F.buoys) buoyMeshes.forEach(m => m.material.uniforms.uCamPos.value.copy(cp));
 
-  const inv = 1.0 / Math.max(0.15, P.clarity);
-  oceanU.uAbsorb.value.set(P.absorbR * inv, P.absorbG * inv, P.absorbB * inv);
+  /* Water colour from measured optics (ocean/jerlov.js) rather than a flat
+     multiplier.  The old model was `uAbsorb = absorbRGB / clarity`, which
+     scales every channel equally — but turbidity is CDOM and chlorophyll,
+     and those absorb almost only in the blue.  Measured across the Jerlov
+     scale, clear ocean → coastal multiplies red by 1.03x, green by 1.23x
+     and blue by 5.83x, so a uniform factor can never turn murky water
+     green-brown; it just dims the same blue.  jerlovAt() reproduces those
+     three multipliers exactly.
+
+     P.absorbR/G/B remain a manual override: when the user (or a preset)
+     moves them off the shipped defaults we honour their vector and only
+     apply the physical SHAPE of the clarity change, so hand-authored
+     looks are not silently overridden. */
+  const jer = jerlovAt(P.clarity);
+  const manual = Math.abs(P.absorbR - ABSORB_DEFAULT[0]) > 1e-6
+              || Math.abs(P.absorbG - ABSORB_DEFAULT[1]) > 1e-6
+              || Math.abs(P.absorbB - ABSORB_DEFAULT[2]) > 1e-6;
+  if (manual){
+    /* preserve the authored hue, apply the measured spectral tilt */
+    const ref = jerlovAt(1.0).absorb;
+    oceanU.uAbsorb.value.set(P.absorbR * jer.absorb[0]/ref[0],
+                             P.absorbG * jer.absorb[1]/ref[1],
+                             P.absorbB * jer.absorb[2]/ref[2]);
+  } else {
+    oceanU.uAbsorb.value.set(jer.absorb[0], jer.absorb[1], jer.absorb[2]);
+  }
   _c.set(P.scatter);   oceanU.uScatter.value.set(_c.r, _c.g, _c.b);
   /* SSS is now spectral (sun spectrum × exp(−uAbsorb·d)); the flat
      uSSSColor is gone, only the strength and feature toggle remain. */
@@ -126,8 +156,17 @@ export function syncUniforms(t){
 
   _c.set(P.scatter);
   finalPass.u.uUWColor.value.set(_c.r * 0.30, _c.g * 0.30, _c.b * 0.30);
-  finalPass.u.uUWDensity.value = 0.030 * inv;
-  finalPass.u.uUWAbsorb.value  = (P.absorbR + P.absorbG + P.absorbB) / 3 * inv;
+  /* Underwater fog follows the SAME measured absorption as the surface
+     shading (ocean/jerlov.js) instead of the old flat 1/clarity factor, so
+     the view from below and the view from above agree on how murky the
+     water is. uUWAbsorb is a single scalar, so take the luminance-weighted
+     mean of the spectral vector rather than a flat average — the eye's
+     response to the green channel is what sets perceived visibility. */
+  const aVec = oceanU.uAbsorb.value;
+  const aMean = 0.2126*aVec.x + 0.7152*aVec.y + 0.0722*aVec.z;
+  const aRef = 0.2126*ABSORB_DEFAULT[0] + 0.7152*ABSORB_DEFAULT[1] + 0.0722*ABSORB_DEFAULT[2];
+  finalPass.u.uUWDensity.value = 0.030 * (aMean/aRef);
+  finalPass.u.uUWAbsorb.value  = aMean;
   finalPass.u.uSnow.value      = P.marineSnow;
   finalPass.u.uExposure.value  = P.exposure * adaptGain;
   /* scotopic factor: rods dominate in deep night, cones return in
