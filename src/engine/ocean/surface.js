@@ -220,7 +220,7 @@ void main(){
      in reflections even where the vertex grid is coarse */
   vec2 wakeG = vec2(0.0);
   float wakeF = 0.0;
-  /* Radius from the first real-GPU profile (docs/GPU-BASELINE-2026-09-04.md):
+  /* Radius from the first real-GPU profile:
      the regatta preset — the one that turns the wake up — is the most
      expensive scene at 22.8 ms, and this block is 3 wakeH taps per water
      pixel, each with an atan and an exp.
@@ -508,7 +508,7 @@ void main(){
        HDR ≈ 12× the moonlit sky (real moon roads: F(grazing)·L_moon·
        Ω_moon/Ω_lobe ≈ 0.05·2500 cd/m²·6e-5/0.05 ≈ 0.15 cd/m² against a
        0.003–0.01 cd/m² sky, i.e. 15–50×) while the body stays where the
-       old calibration had it.  Measured: docs/CROSS-REVIEW §6.3. */
+       old calibration had it. */
     float moonGain = mix(1.0, 7.0, uNight);
     spec = min(sunC*(D*G*Fs)/(4.0*nv)*uGlitter*moonGain, discRad);
   }

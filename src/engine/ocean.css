@@ -36,10 +36,11 @@
   #panel::-webkit-scrollbar-thumb{background:rgba(120,180,210,.22);border-radius:4px}
   .grp{border-top:1px solid var(--line);margin-top:8px;padding-top:6px}
   .grp:first-child{border-top:0;margin-top:2px}
-  .grp>b{display:block;color:var(--acc);font-size:10px;letter-spacing:.16em;
+  .grp>.grphd{display:block;width:100%;padding:0;border:0;background:none;text-align:left;
+    font:inherit;color:var(--acc);font-size:10px;letter-spacing:.16em;
     text-transform:uppercase;cursor:pointer;user-select:none;opacity:.85;margin-bottom:5px}
-  .grp>b:before{content:"▾ ";font-size:9px}
-  .grp.closed>b:before{content:"▸ "}
+  .grp>.grphd:before{content:"▾ ";font-size:9px}
+  .grp.closed>.grphd:before{content:"▸ "}
   .grp.closed .body{display:none}
   .row{display:flex;align-items:center;gap:7px;margin:3px 0}
   .row label{flex:1 1 auto;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -58,6 +59,9 @@
     padding:2px 4px;font:inherit;font-size:11px;max-width:130px}
   .chk{display:flex;align-items:center;gap:6px;margin:4px 0;cursor:pointer;color:var(--dim)}
   .chk input{accent-color:var(--acc)}
+  .btnrow{width:100%;padding:0;border:0;background:none;font:inherit;text-align:left}
+  .btnrow:hover{color:var(--txt)}
+  .btnrow .ic{color:var(--acc)}
   .note{color:var(--dim);font-size:10px;margin:4px 0;opacity:.8}
 
   /* ── unobtrusive status line ────────────────────────────────────────── */

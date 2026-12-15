@@ -2,7 +2,7 @@
    UI — минималистичная панель: всё скрыто за «☰», картинку не закрывает.
    Группы: пресеты, компоненты (вкл/выкл), качество, камера, физика, свет.
    ══════════════════════════════════════════════════════════════════════ */
-import { P, F, Q, C, ISL, ASTRO, B, PRESETS, QUALITY_PRESETS, N, IS_PHONE } from './config.js';
+import { P, F, Q, C, ISL, ASTRO, B, PRESETS, QUALITY_PRESETS, N } from './config.js';
 import { astroNow } from './astro.js';
 import { markDirty } from './ocean/sim.js';
 import { listBackends, setBackend } from './app/backends.js';
@@ -19,11 +19,24 @@ let refreshAstroUI_impl = () => {};
 const SUN_SLIDER_REFRESH = [];
 export function refreshAstroUI(){ refreshAstroUI_impl(); }
 
+/* Live weather readout: driven from the HUD tick (~0.4 s) while the panel is
+   open, instead of an unconditional 500 ms setInterval that used to update a
+   hidden node forever (and never stopped). */
+let liveWeather_impl = null;
+export function refreshLive(){
+  if (liveWeather_impl && document.body.classList.contains('panel-open')) liveWeather_impl();
+}
+
 function group(title, build, closed){
   const g = document.createElement('div'); g.className = 'grp' + (closed ? ' closed' : '');
-  const b = document.createElement('b'); b.textContent = title;
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'grphd'; b.textContent = title;
+  b.setAttribute('aria-expanded', String(!closed));
   const body = document.createElement('div'); body.className = 'body';
-  b.addEventListener('click', () => g.classList.toggle('closed'));
+  b.addEventListener('click', () => {
+    const closedNow = g.classList.toggle('closed');
+    b.setAttribute('aria-expanded', String(!closedNow));
+  });
   g.appendChild(b); g.appendChild(body); uiRoot.appendChild(g); build(body);
 }
 function slider(par, obj, key, label, min, max, stp, unit, opts){
@@ -55,7 +68,6 @@ function slider(par, obj, key, label, min, max, stp, unit, opts){
     w.style.opacity = off ? '0.45' : '';
     inp.title = off ? 'Задаётся эфемеридами — выключите «Реальные эфемериды», чтобы менять вручную' : '';
   };
-  applyDisabled();
   const sync = () => { inp.value = obj[key]; fmt(); applyDisabled(); };
   applyDisabled();
   REFRESH.push(sync);
@@ -99,10 +111,13 @@ function backendRow(par, comp, label){
   return selectRow(par, label, opts, () => B[comp], id => setBackend(comp, id));
 }
 function buttonRow(par, label, fn){
-  const btn = document.createElement('div');
-  btn.className = 'chk'; btn.style.cursor = 'pointer';
-  btn.innerHTML = '<span style="color:var(--acc)">▸</span><span>' + label + '</span>';
-  btn.addEventListener('click', fn);
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'chk btnrow';
+  const ic = document.createElement('span'); ic.className = 'ic'; ic.textContent = '▸';
+  const tx = document.createElement('span'); tx.textContent = label;
+  btn.appendChild(ic); btn.appendChild(tx);
+  /* blur only after a pointer click: keyboard activation keeps focus */
+  btn.addEventListener('click', e => { fn(); if (e.detail > 0) btn.blur(); });
   par.appendChild(btn);
 }
 
@@ -118,6 +133,7 @@ export function buildUI(hooks){
     Object.keys(PRESETS).forEach(name => buttonRow(b, name, () => {
       Object.assign(P, PRESETS[name]);
       markDirty(); refreshUI();
+      if (anyChange) anyChange();
     }));
   });
 
@@ -126,6 +142,7 @@ export function buildUI(hooks){
       const qp = QUALITY_PRESETS[name];
       Object.assign(Q, qp.Q); Object.assign(F, qp.F);
       onScaleChange(); onMeshChange(); onBloomChange(); refreshUI();
+      if (anyChange) anyChange();
     }));
     check(b, Q, 'auto', 'Автокачество (держать FPS)');
     slider(b, Q, 'targetFps', 'Целевой FPS', 30, 120, 5, '', { dig: 0 });
@@ -143,7 +160,11 @@ export function buildUI(hooks){
     n.textContent = '0 Гц = каждый кадр';
     b.appendChild(n);
     selectRow(b, 'Размер FFT', [[128, '128²'], [256, '256²'], [512, '512²'], [1024, '1024²']],
-      () => N, v => { location.search = '?n=' + v; });
+      () => N, v => {
+        const sp = new URLSearchParams(location.search);
+        sp.set('n', v);
+        location.search = sp.toString();
+      });
     backendRow(b, 'water', 'Вода (реализация)');
     const wn = document.createElement('div'); wn.className = 'note';
     wn.textContent = 'WebGPU compute — IFFT в вычислительном пайплайне; без WebGPU — авто-фолбэк на FFT';
@@ -152,7 +173,7 @@ export function buildUI(hooks){
 
   group('Компоненты', b => {
     check(b, F, 'waves',      'Волновая физика (FFT)');
-    check(b, F, 'ripples',    'Интерактивная рябь');
+    check(b, F, 'ripples',    'Интерактивная рябь (и дождь)');
     check(b, F, 'foam',       'Пена');
     check(b, F, 'swell2',     'Второй свелл', () => markDirty());
     check(b, F, 'island',     'Остров (выкл = открытый океан)', onIslandChange);
@@ -198,7 +219,7 @@ export function buildUI(hooks){
     /* Coupled weather: derive the dependent quantities (foam coverage,
        spindrift, rain ripple energy) from wind + fetch + rain via the
        published relations in ocean/weather.js, instead of letting them be
-       set independently. See docs/WEATHER-2026-09-04.md. */
+       set independently. */
     check(b, P, 'weatherCoupled', 'Связная погода (физика)');
     /* Marine thermodynamics: with coupling on these three drive sea fog via
        the dew-point criterion (ocean/seafog.js) instead of the fog slider. */
@@ -222,6 +243,7 @@ export function buildUI(hooks){
     buttonRow(b, 'Случайный остров 🎲', () => {
       ISL.seed = (Math.random() * 0x7fffffff) | 0;
       onTerrainRebuild(); refreshUI();
+      if (anyChange) anyChange();
     });
     slider(b, ISL, 'seed', 'Сид', 0, 99999, 1, '', { dig: 0, onchange: onTerrainRebuild });
     slider(b, ISL, 'size', 'Размер', 0.5, 1.6, 0.05, '×', { onchange: onTerrainRebuild });
@@ -247,6 +269,7 @@ export function buildUI(hooks){
   group('Погода', b => {
     Object.keys(WEATHER_PRESETS).forEach(name => buttonRow(b, name, () => {
       applyWeatherPreset(name); markDirty(); refreshUI();
+      if (anyChange) anyChange();
     }));
     slider(b, P, 'rain', 'Осадки', 0, 100, 0.5, ' мм/ч', { dig: 1 });
     slider(b, P, 'airTemp', 'Температура воздуха', -30, 45, 0.5, ' °C', { dig: 1 });
@@ -260,7 +283,8 @@ export function buildUI(hooks){
         + ` · видимость ${vis} · Бофорт ${WX.beaufort}`
         + (WX.rain > 0 ? ` · капли ≥0.8 мм: ${WX.dropFluxVisible.toFixed(0)} /м²·с · v ${WX.fallSpeed.toFixed(1)} м/с` : '');
     };
-    REFRESH.push(fmtWx); setInterval(fmtWx, 500);
+    REFRESH.push(fmtWx);
+    liveWeather_impl = fmtWx;
     b.appendChild(wx);
   }, true);
 

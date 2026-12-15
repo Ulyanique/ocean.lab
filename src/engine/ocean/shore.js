@@ -17,7 +17,7 @@
    `uv = p/SHORE_SIZE + 0.5` for the life of the session. */
 import * as THREE from 'three';
 import { CASC_L, TERRAIN_SIZE, SHORE_N, SHORE_SIZE, P } from '../config.js';
-import { makePass, renderer } from '../gfx.js';
+import { makePass, renderer, SIM_RT_TYPE } from '../gfx.js';
 import { GL_HEAD } from '../shaders/chunks.js';
 import { GL_SURF } from '../shaders/surf.js';
 import { terrainTex } from '../terrain.js';
@@ -28,7 +28,7 @@ export const SHORE_TAU_WET = 30.0;
 
 function shoreRT(){
   const rt = new THREE.WebGLRenderTarget(SHORE_N, SHORE_N, {
-    type: THREE.FloatType, format: THREE.RGBAFormat,
+    type: SIM_RT_TYPE, format: THREE.RGBAFormat,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping,
     depthBuffer: false, stencilBuffer: false, generateMipmaps: false

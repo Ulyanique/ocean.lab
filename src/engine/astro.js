@@ -122,10 +122,23 @@ export const astroNow = {
 /* UTC instant from the panel state: local date + hour scrubber − zone
    (approximated by longitude: 15° per hour — solar time, so 12:00 puts
    the mean sun near the meridian, which is what users expect) */
+/* Cached: starMatrix() (sky.js) calls this every frame from refreshSkyUniforms.
+   The key is the full panel state plus the UTC day, so a date/hour/longitude
+   change recomputes immediately and the wall clock still rolls at midnight
+   when no dateISO is pinned. */
+let _dateKey = '', _dateVal = null;
 export function astroDate(){
-  const base = ASTRO.dateISO ? new Date(ASTRO.dateISO + 'T00:00:00Z') : new Date();
-  const utcH = ASTRO.timeH - ASTRO.lon / 15;
-  return new Date(base.getTime() + utcH * 3600000);
+  /* Date.now() allocates nothing; with no pinned date the key rolls over
+     once a minute, so the live sky still drifts without per-frame Dates */
+  const day = ASTRO.dateISO || ('~' + Math.floor(Date.now() / 60000));
+  const key = day + '|' + ASTRO.timeH + '|' + ASTRO.lon;
+  if (key !== _dateKey || !_dateVal){
+    _dateKey = key;
+    const base = ASTRO.dateISO ? new Date(ASTRO.dateISO + 'T00:00:00Z') : new Date();
+    const utcH = ASTRO.timeH - ASTRO.lon / 15;
+    _dateVal = new Date(base.getTime() + utcH * 3600000);
+  }
+  return _dateVal;
 }
 
 /* ── planets: Keplerian mean elements (Standish, JPL, 1800–2050 AD) ──

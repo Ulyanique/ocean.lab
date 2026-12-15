@@ -10,7 +10,7 @@
    gesture (browser autoplay policy). F.audio master-gates everything.
    ══════════════════════════════════════════════════════════════════════ */
 
-let ctx = null, master = null, ready = false;
+let ctx = null, master = null, ready = false, lastOn = false;
 const L = {};                    // layers: {src, filt, gain}
 
 function noiseBuffer(c, seconds){
@@ -52,6 +52,15 @@ export function initAudio(){
     L.rain = layer(buf, 'highpass', 2400, 0.5);
     L.buf = buf;
     ready = true;
+    /* background tab: suspend the graph so a hidden page makes no sound
+       and burns no CPU; updateAudio() resumes it on the next audible frame */
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden){
+        if (ctx && ctx.state === 'running') ctx.suspend();
+      } else if (ctx && ctx.state === 'suspended' && lastOn){
+        ctx.resume();
+      }
+    });
   } catch (e) { /* no audio available — stay silent */ }
 }
 
@@ -64,7 +73,8 @@ let surfPhase = 0;
 export function updateAudio(dt, s){
   /* s = { on, volume, wind, rain, island, under, night, camH, boatDist } */
   if (!ready){ return; }
-  if (ctx.state === 'suspended' && s.on) ctx.resume();
+  lastOn = !!s.on;
+  if (ctx.state === 'suspended' && s.on && !document.hidden) ctx.resume();
   set(master.gain, s.on ? s.volume * 0.9 : 0, 0.4);
   if (!s.on) return;
 

@@ -31,6 +31,12 @@ export const WEATHER_OUT = { foamAmount: 0.90, sprayAmount: 1.0, rippleAmp: 1.0 
 
 const _c = new THREE.Color();
 const _viewDir = new THREE.Vector3();
+/* the four analytic capillary streaks (angle offset, k, slope) — static */
+const _MICRO_B = [0, 0.14, -0.10, Math.PI / 2];
+const _MICRO_K = [14.0, 31.4, 62.8, 34.9];
+const _MICRO_S = [0.050, 0.034, 0.020, 0.012];
+const _MICRO_D = new Float64Array(4), _MICRO_D2 = new Float64Array(4);
+let _microAng = NaN, _microCos = 1, _microSin = 0;
 
 /* ── eye adaptation ─────────────────────────────────────────────────────
    This is a gaze-aware photopic/mesopic exposure model rather than the old
@@ -182,18 +188,24 @@ export function syncUniforms(t){
      ∂h/∂x maxima, sized so the combined micro-tilt is ~0.1 rad at the
      default wind — visible sparkle without disturbing the diffuse look. */
   {
-    const a  = P.windDir * Math.PI / 180;
-    const r  = (b) => [ Math.cos(a + b), Math.sin(a + b) ];
-    const defs = [ [r(0),      14.0, 0.050],
-                   [r(0.14),   31.4, 0.034],
-                   [r(-0.10),  62.8, 0.020],
-                   [r(Math.PI/2), 34.9, 0.012] ];
+    /* directions recomputed only when the wind direction changes */
+    const a = P.windDir * Math.PI / 180;
+    if (a !== _microAng){
+      _microAng = a;
+      _microCos = Math.cos(a); _microSin = Math.sin(a);
+      for (let i = 0; i < 4; i++){
+        const c = Math.cos(_MICRO_B[i]), s = Math.sin(_MICRO_B[i]);
+        _MICRO_D[i] = _microCos * c - _microSin * s;
+        _MICRO_D2[i] = _microSin * c + _microCos * s;
+      }
+    }
     /* "rain calms the sea": the rain-induced eddy viscosity (Tsimplis 1992)
        damps exactly this 10–45 cm band; each analytic ripple's steady
        slope is reduced by 1/(1 + 2ν_E k²/γ_w) — see app/precip.js */
     for (let i = 0; i < 4; i++){
-      const [d, k, s] = defs[i];
-      oceanU.uMicro.value[i].set(d[0], d[1], k, s * rainDampingFactor(WX.rain, k, P.windSpeed));
+      const k = _MICRO_K[i];
+      oceanU.uMicro.value[i].set(_MICRO_D[i], _MICRO_D2[i], k,
+        _MICRO_S[i] * rainDampingFactor(WX.rain, k, P.windSpeed));
     }
   }
   /* Rain frosting: the impact-ring field adds mean-square slope, widening

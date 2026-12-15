@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { WX } from './weather.js';
 import { rainU, rainMesh } from './rain.js';
 import { P, F, Q, C, B, ASTRO, QS, REPRO_MODE } from '../config.js';
-import { camera, ctl, renderer, makePass } from '../gfx.js';
+import { camera, ctl, renderer, makePass, SIM_RT_TYPE } from '../gfx.js';
 import { T } from './targets.js';
 import { GL_HEAD } from '../shaders/head.js';
 import { GL_SKY } from '../shaders/chunks.js';
@@ -116,7 +116,7 @@ void main(){
 
 function floatRT(w, h){
   const rt = new THREE.WebGLRenderTarget(w, h, {
-    type: THREE.FloatType, format: THREE.RGBAFormat,
+    type: SIM_RT_TYPE, format: THREE.RGBAFormat,
     minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
     wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping,
     depthBuffer: false, stencilBuffer: false, generateMipmaps: false

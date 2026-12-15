@@ -182,7 +182,7 @@ export function updateSun(){
        and Colour in the Open Air", §13: the road is longest and brightest
        for a moon under ~15°.  Found by 01a068a6 5ab6bca, adopted through
        01a068a2 955e4d0; verified here with a night capture before/after
-       (docs/CROSS-REVIEW §6.3). */
+       */
     const mEl = Math.max(0.09, Math.min(1.1, 0.42 + el * 1.1));
     const mAz = az + Math.PI;
     SUN.moonDir.set(Math.cos(mEl) * Math.cos(mAz), Math.sin(mEl), Math.cos(mEl) * Math.sin(mAz)).normalize();
@@ -219,7 +219,7 @@ export function updateSun(){
      sea.  Kept at 0.045 for the diffuse terms; the ROAD, which is what the
      eye actually sees at night, gets its own night gain in the specular
      term (ocean/surface.js moonGain) and the back-lit SSS glow is faded at
-     scotopic levels.  Verified by three captures (docs/CROSS-REVIEW §6.3). */
+     scotopic levels.  Verified by three captures. */
   const phase = ASTRO.enabled ? astroNow.moonPhase : P.moonPhase;
   const moonUp = Math.max(0, Math.min(1, (SUN.moonDir.y + 0.02) * 12));
   const moonI = 0.045 * phase * SUN.night * P.sunPower * moonUp;

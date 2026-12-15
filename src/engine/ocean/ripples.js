@@ -5,7 +5,7 @@
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { RIP_N, RIP_SIZE, P } from '../config.js';
-import { makePass, renderer } from '../gfx.js';
+import { makePass, renderer, COLOR_RT_TYPE } from '../gfx.js';
 import { GL_HEAD } from '../shaders/chunks.js';
 import { random } from '../app/random.js';
 import { WX } from '../app/weather.js';
@@ -13,7 +13,7 @@ import { WX } from '../app/weather.js';
 /* rg = (height, velocity) — half-float, linear, clamped */
 function ripRT(){
   const rt = new THREE.WebGLRenderTarget(RIP_N, RIP_N, {
-    type: THREE.HalfFloatType, format: THREE.RGBAFormat,
+    type: COLOR_RT_TYPE, format: THREE.RGBAFormat,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping,
     depthBuffer: false, stencilBuffer: false, generateMipmaps: false

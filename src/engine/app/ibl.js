@@ -15,7 +15,7 @@
    full Preetham evaluations, so this is also CHEAPER in the FS. */
 import * as THREE from 'three';
 import { P } from '../config.js';
-import { renderer } from '../gfx.js';
+import { renderer, COLOR_RT_TYPE } from '../gfx.js';
 import { SKY_U, SUN, mix2 } from '../sky.js';
 import { GL_HEAD } from '../shaders/head.js';
 import { GL_SKY } from '../shaders/chunks.js';
@@ -32,7 +32,7 @@ export const IBL_GAIN = new THREE.Vector3(0.22, 0.42, 0.65);
 
 function cubeRT(){
   return new THREE.WebGLCubeRenderTarget(IBL_SIZE, {
-    type: THREE.HalfFloatType, format: THREE.RGBAFormat,
+    type: COLOR_RT_TYPE, format: THREE.RGBAFormat,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
   });

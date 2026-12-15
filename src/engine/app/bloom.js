@@ -8,7 +8,7 @@ import { T, MAX_BLOOM } from './targets.js';
 export function renderBloom(sceneTex){
   const n = F.bloom && P.bloom > 0.001
     ? Math.max(1, Math.min(MAX_BLOOM, Q.bloomLevels | 0)) : 0;
-  if (n <= 0) return 0;
+  if (n <= 0 || T.bloomRT.length < n) return 0;
   brightPass.u.uTex.value = sceneTex;
   brightPass.u.uTexel.value.set(1 / T.RW, 1 / T.RH);
   brightPass.to(T.bloomRT[0]);

@@ -21,13 +21,13 @@
    only for the HUD (autoExposureState). */
 import * as THREE from 'three';
 import { P, REPRO_MODE } from '../config.js';
-import { makePass, renderer } from '../gfx.js';
+import { makePass, renderer, COLOR_RT_TYPE } from '../gfx.js';
 import { GL_HEAD } from '../shaders/head.js';
 
 const RED = 32;
 function smallRT(w, h){
   return new THREE.WebGLRenderTarget(w, h, {
-    type: THREE.HalfFloatType, format: THREE.RGBAFormat,
+    type: COLOR_RT_TYPE, format: THREE.RGBAFormat,
     minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
     depthBuffer: false, stencilBuffer: false, generateMipmaps: false });
 }

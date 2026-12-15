@@ -171,7 +171,8 @@ export function startDemo(h){
   snapshot = {
     P: JSON.parse(JSON.stringify(P)), F: { ...F },
     astro: ASTRO.enabled, mode: C.mode, fov: C.fov,
-    pos: camera.position.clone(), yaw: ctl.yaw, pitch: ctl.pitch
+    pos: camera.position.clone(), yaw: ctl.yaw, pitch: ctl.pitch,
+    orbitTarget: ctl.orbitTarget.clone()
   };
   ASTRO.enabled = false;              // the demo drives the sun itself
   C.mode = 'fly';
@@ -187,6 +188,7 @@ export function stopDemo(){
   Object.assign(P, snapshot.P); Object.assign(F, snapshot.F);
   ASTRO.enabled = snapshot.astro; C.mode = snapshot.mode; C.fov = snapshot.fov;
   camera.position.copy(snapshot.pos);
+  ctl.orbitTarget.copy(snapshot.orbitTarget);
   ctl.yaw = ctl.sYaw = snapshot.yaw; ctl.pitch = ctl.sPitch = snapshot.pitch;
   ctl.vel.set(0, 0, 0);
   if (hooks){ hooks.markDirty(); hooks.syncScene(); hooks.refreshUI(); }
