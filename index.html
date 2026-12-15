@@ -1,121 +1,14 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
-<meta name="theme-color" content="#05080c">
-<title>OCEAN.LAB — Spectral FFT Ocean</title>
-<style>
-  :root{
-    --bg:#05080c; --panel:rgba(8,13,18,.66); --line:rgba(140,200,230,.15);
-    --txt:#cfe3ee; --dim:#7d95a4; --acc:#5fd0e8;
-  }
-  *{box-sizing:border-box}
-  html,body{margin:0;height:100%;height:100dvh;width:100%;background:var(--bg);overflow:hidden;
-    font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--txt);
-    overscroll-behavior:none;-webkit-text-size-adjust:100%;color-scheme:dark}
-  canvas{display:block;width:100%;height:100%;touch-action:none;-webkit-user-select:none;user-select:none}
-
-  /* ── minimal chrome: two small chips, everything else hidden ───────── */
-  #chips{position:fixed;top:max(10px, env(safe-area-inset-top));right:max(10px, env(safe-area-inset-right));
-    display:flex;gap:6px;align-items:center;z-index:20}
-  .chip{display:flex;align-items:center;justify-content:center;min-width:34px;height:28px;
-    padding:0 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);
-    backdrop-filter:blur(10px);color:var(--acc);font:inherit;font-size:11px;cursor:pointer;
-    -webkit-tap-highlight-color:transparent;touch-action:manipulation;opacity:.75;transition:opacity .2s}
-  .chip:hover{opacity:1}
-  #chip-fps{cursor:default;color:var(--dim);font-variant-numeric:tabular-nums}
-  #chip-fps b{color:var(--acc);font-weight:600;margin-right:3px}
-  body.panel-open #chip-menu{opacity:1;background:rgba(95,208,232,.16)}
-
-  /* ── settings panel (hidden unless opened) ─────────────────────────── */
-  #panel{
-    position:fixed;top:calc(max(10px, env(safe-area-inset-top)) + 34px);
-    right:max(10px, env(safe-area-inset-right));width:256px;
-    max-height:calc(100dvh - 56px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-    overflow-y:auto;background:var(--panel);backdrop-filter:blur(12px);
-    border:1px solid var(--line);border-radius:10px;padding:6px 11px 12px;
-    box-shadow:0 18px 50px rgba(0,0,0,.5);z-index:15;display:none;
-    -webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain
-  }
-  body.panel-open #panel{display:block}
-  #panel::-webkit-scrollbar{width:6px}
-  #panel::-webkit-scrollbar-thumb{background:rgba(120,180,210,.22);border-radius:4px}
-  .grp{border-top:1px solid var(--line);margin-top:8px;padding-top:6px}
-  .grp:first-child{border-top:0;margin-top:2px}
-  .grp>b{display:block;color:var(--acc);font-size:10px;letter-spacing:.16em;
-    text-transform:uppercase;cursor:pointer;user-select:none;opacity:.85;margin-bottom:5px}
-  .grp>b:before{content:"▾ ";font-size:9px}
-  .grp.closed>b:before{content:"▸ "}
-  .grp.closed .body{display:none}
-  .row{display:flex;align-items:center;gap:7px;margin:3px 0}
-  .row label{flex:1 1 auto;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:16px;background:none;margin:0}
-  input[type=range]::-webkit-slider-runnable-track{height:2px;background:rgba(140,200,230,.24);border-radius:2px}
-  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;margin-top:-4px;
-    border-radius:50%;background:var(--acc);box-shadow:0 0 8px rgba(95,208,232,.7);cursor:pointer}
-  input[type=range]::-moz-range-track{height:2px;background:rgba(140,200,230,.24)}
-  input[type=range]::-moz-range-thumb{width:10px;height:10px;border:0;border-radius:50%;background:var(--acc)}
-  .rowfull{display:block;margin:5px 0 8px}
-  .rowfull .hd{display:flex;justify-content:space-between;color:var(--dim);margin-bottom:1px}
-  .rowfull .hd span:last-child{color:var(--txt);font-variant-numeric:tabular-nums}
-  input[type=color]{width:34px;height:20px;padding:0;border:1px solid var(--line);
-    border-radius:4px;background:none;cursor:pointer}
-  select{background:#0c141b;color:var(--txt);border:1px solid var(--line);border-radius:4px;
-    padding:2px 4px;font:inherit;font-size:11px;max-width:130px}
-  .chk{display:flex;align-items:center;gap:6px;margin:4px 0;cursor:pointer;color:var(--dim)}
-  .chk input{accent-color:var(--acc)}
-  .note{color:var(--dim);font-size:10px;margin:4px 0;opacity:.8}
-
-  /* ── unobtrusive status line ────────────────────────────────────────── */
-  #hud{position:fixed;left:max(10px, env(safe-area-inset-left));
-    bottom:max(8px, env(safe-area-inset-bottom));z-index:10;color:var(--dim);
-    font-size:10px;line-height:1.5;opacity:.5;pointer-events:none;
-    text-shadow:0 1px 3px rgba(0,0,0,.9)}
-  #hud kbd{color:var(--txt)}
-
-  body.ui-hidden #chips, body.ui-hidden #panel, body.ui-hidden #hud, body.ui-hidden #pads{display:none}
-
-  #boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
-    flex-direction:column;gap:12px;background:#05080c;z-index:50;transition:opacity .6s}
-  #boot .t{letter-spacing:.4em;color:var(--acc);font-size:13px}
-  #boot .s{color:var(--dim);font-size:11px}
-  #boot.gone{opacity:0;pointer-events:none}
-  #err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;
-    padding:40px;text-align:center;color:#ff9a9a;background:#05080c;z-index:60;line-height:1.8}
-
-  /* ── touch pads (coarse pointers only) ─────────────────────────────── */
-  #pads{display:none}
-  .cluster{display:flex;flex-direction:column;align-items:center;gap:5px;pointer-events:auto}
-  .cluster>span{font-size:9px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim)}
-  .dpad{display:grid;grid-template-areas:". n ." "w c e" ". s .";
-    grid-template-columns:40px 40px 40px;grid-template-rows:40px 40px 40px;gap:4px}
-  .heave{display:flex;flex-direction:column;gap:4px}
-  #pads button{
-    width:40px;height:40px;padding:0;border:1px solid var(--line);border-radius:9px;
-    background:var(--panel);color:var(--acc);font:700 13px/1 ui-monospace,Menlo,Consolas,monospace;
-    backdrop-filter:blur(10px);touch-action:none;opacity:.7;
-    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;cursor:pointer
-  }
-  #pads button:active,#pads button.held{background:rgba(95,208,232,.22);border-color:rgba(95,208,232,.45);opacity:1}
-  #pads button[data-slot=n]{grid-area:n}
-  #pads button[data-slot=s]{grid-area:s}
-  #pads button[data-slot=w]{grid-area:w}
-  #pads button[data-slot=e]{grid-area:e}
-  @media (pointer:coarse){
-    #hud{display:none}
-    #pads{display:flex;align-items:flex-end;gap:8px;position:fixed;z-index:12;
-      left:max(8px, env(safe-area-inset-left));
-      bottom:max(12px, env(safe-area-inset-bottom));pointer-events:none}
-    input[type=range]{height:28px}
-    input[type=range]::-webkit-slider-thumb{width:18px;height:18px;margin-top:-8px}
-  }
-  @media (max-width:640px){
-    #panel{left:max(10px, env(safe-area-inset-left));width:auto}
-  }
-</style>
-</head>
-<body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1" />
+    <meta name="theme-color" content="#05080c" />
+    <meta name="description" content="OCEAN.LAB — реалтайм-океан на WebGL2: спектральная FFT-симуляция, физическое небо, погода, подводный мир." />
+    <title>OCEAN.LAB — Spectral FFT Ocean</title>
+    <style>html,body{margin:0;height:100%;background:#05080c}</style>
+  </head>
+  <body>
 <canvas id="c"></canvas>
 
 <div id="chips">
@@ -127,7 +20,8 @@
 
 <div id="hud">
   <div id="stat"></div>
-  <div><kbd>drag</kbd> обзор · <kbd>WASD</kbd> полёт · <kbd>Space/Ctrl</kbd> верх/низ · <kbd>Shift</kbd> ускорение · <kbd>колесо</kbd> скорость · <kbd>2×клик</kbd> всплеск · <kbd>O</kbd> орбита · <kbd>P</kbd> пауза · <kbd>H</kbd> скрыть UI</div>
+  <div id="sherr" hidden></div>
+  <div><kbd>drag</kbd> обзор · <kbd>WASD</kbd> полёт · <kbd>Space/Ctrl</kbd> верх/низ · <kbd>Shift</kbd> ускорение · <kbd>колесо</kbd> скорость · <kbd>2×клик</kbd> всплеск · <kbd>O</kbd> орбита · <kbd>P</kbd> пауза · <kbd>H</kbd> скрыть UI · <kbd>G</kbd> демо · <kbd>F2</kbd> скриншот</div>
 </div>
 
 <div id="pads" aria-label="Camera controls">
@@ -161,6 +55,8 @@
 <div id="boot"><div class="t">OCEAN.LAB</div><div class="s" id="bootmsg">initialising…</div></div>
 <div id="err"></div>
 
-<script type="module" src="/src/main.js"></script>
-</body>
+    <!-- React shell: supervises the engine (error overlay, lifecycle) -->
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>
