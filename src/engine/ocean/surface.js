@@ -12,7 +12,7 @@ import { terrainTex } from '../terrain.js';
 import { GL_HEAD, GL_SKY, GL_NOISE, GL_DEPTH, GL_RIPPLE, GL_WAKE } from '../shaders/chunks.js';
 import { GL_SURF } from '../shaders/surf.js';
 
-step('building ocean grid…');
+step('building ocean grid…', 0.55);
 
 /* rebuildable radial grid — quality knob can change density at runtime */
 export function buildOceanGeo(rings, segs){
@@ -306,21 +306,39 @@ void main(){
     rough = clamp(sqrt(rough*rough + footVar + ripVar + 2.0*uRainMSS), rough, 0.42);
   }
 
-  /* ---- foam: whitecaps (Jacobian) + ambient breakup + shoreline ------ */
+  /* ---- foam: whitecaps (Jacobian) + ambient breakup + shoreline ------
+     The raw whitecap field is a SOFT coverage map (binary recharge blurred
+     over 9 taps, then summed across three cascades): it says "how much
+     foam is here", not "which pixel is foam". Used directly as alpha it
+     saturates to a flat cream plateau with a soft edge and combed
+     streaks — the «белёсое» look. The block below thresholds it against a
+     multi-scale breakup field so every patch resolves into cells, lace and
+     gaps; the threshold is chosen so the mean alpha tracks the field
+     (calibrated in JS: cov 0.3 → 0.21, 0.5 → 0.43, 0.8 → 0.79). */
   float foam = 0.0;
   if (uFoamAmount > 0.001){
-    foam = texture(uF0, vW.xz/uL0).r*0.7;
-    if (uCasc > 1) foam += texture(uF1, vW.xz/uL1).r*n1;
-    if (uCasc > 2) foam += texture(uF2, vW.xz/uL2).r*n2*0.85;
-    float fn = fbm(vW.xz*0.85 + vec2(uTime*0.04, -uTime*0.03), 4);
-    foam = sat(foam*uFoamAmount*(0.45 + 1.05*fn));
+    float cov = texture(uF0, vW.xz/uL0).r*0.7;
+    if (uCasc > 1) cov += texture(uF1, vW.xz/uL1).r*n1;
+    if (uCasc > 2) cov += texture(uF2, vW.xz/uL2).r*n2*0.85;
+    cov = sat(cov*uFoamAmount);
     if (uIsland > 0.5){
       float bed = vBed;
       if (bed > -200.0){
+        /* ── waterline wash ──────────────────────────────────────────────
+           Foam belongs to the SWASH ZONE: water shallow enough to run up
+           (the wd gate, riding the wave face) AND fenced to the beach by
+           seabed height. The previous «beach» factor was 1 under water, so
+           on a flat reef shelf (bed −0.5…−2.6 spanning hundreds of metres)
+           the depth gate alone laid a noisy cream film over the whole flat
+           in ANY weather — this term carries no wave energy of its own, so
+           its extent has to be structural. face dies offshore over the
+           shelf/lagoon and above the runup line on dry sand. */
         float wd = max(0.0, vW.y - bed);
         float shore = 1.0 - smoothstep(0.0, uShoreWidth, wd);
-        shore *= 0.5 + 0.5*sin(wd*2.7 - uTime*1.7 + fbm(vW.xz*0.22, 3)*7.0);
-        foam = sat(foam + shore*1.25);
+        shore *= smoothstep(-0.9, -0.25, bed) * (1.0 - smoothstep(0.15, 0.6, bed));
+        shore *= max(0.0, 0.45 + 0.55*sin(wd*2.7 - uTime*1.7 + fbm(vW.xz*0.22, 3)*7.0));
+        shore *= 0.55 + 0.75*fbm(vW.xz*0.55 + vec2(uTime*0.05, -uTime*0.04), 3);
+        cov = min(1.15, cov + shore*1.05);
       }
       /* ── breaker foam: whitewater rides the surf crest ──────────────
          vSurf = (phase, amplitude, breaking). Foam is born just ahead
@@ -331,16 +349,36 @@ void main(){
         float face = smoothstep(0.15, 0.95, cph);      // spilling front face
         float wash = smoothstep(-0.6, 0.4, cph)*0.45;  // trailing whitewater
         float stk  = 0.55 + 0.75*fbm(vW.xz*0.9 + vec2(uTime*0.10, -uTime*0.07), 3);
-        foam = sat(foam + vSurf.z*(face*1.6 + wash)*stk);
+        cov = min(1.15, cov + vSurf.z*(face*1.6 + wash)*stk*0.85);
       }
       /* persistent swash trail (G13): the receding-water foam memory — shows
-         where the wave JUST pulled back, fading over ~6 s */
-      foam = sat(foam + vShoreTrail*uShoreFoam);
+         where the wave JUST pulled back, fading over ~6 s.  shore.js now
+         recharges only the flickering waterline band (the shelf can no
+         longer saturate it), so this gate just fades the trail off the dry
+         beach where the water surface is occluded anyway. */
+      cov = min(1.15, cov + vShoreTrail*uShoreFoam*0.75*(1.0 - smoothstep(0.1, 0.7, bed)));
     }
     /* splash rings whiten slightly */
-    foam = sat(foam + abs(rip.x)*rw*4.5);
+    cov = min(1.15, cov + abs(rip.x)*rw*2.5);
     /* propeller wash + wedge-arm whitening */
-    foam = sat(foam + wakeF*(0.55 + 0.45*fbm(vW.xz*0.7 + vec2(uTime*0.05), 3)));
+    cov = min(1.15, cov + wakeF*(0.55 + 0.45*fbm(vW.xz*0.7 + vec2(uTime*0.05), 3))*0.85);
+
+    /* ── multi-scale breakup: clumps → wind-combed strands → cells ──────
+       Wind-aligned coordinates (pa along the wind, pc across it) so the
+       streaks stretch downwind. The finest octaves are kept only near
+       the camera, where their cells exceed a pixel; far field falls back to
+       clump+lace so foam stays coherent instead of shimmering. */
+    vec2  wDir = normalize(uMicro[0].xy);    // wind-aligned (first capillary streak)
+    float pa = dot(vW.xz, wDir), pc = dot(vW.xz, vec2(-wDir.y, wDir.x));
+    float nB  = fbm(vec2(pa*0.045 + uTime*0.010, pc*0.130 - uTime*0.006), 3);
+    float nM  = fbm(vec2(pa*0.250 - uTime*0.050 + 7.3, pc*0.640 + uTime*0.030), 3);
+    float detail = 1.0 - smoothstep(60.0, 260.0, dist);
+    float lace = 1.0 - abs(2.0*nM - 0.92);
+    float pat = 0.5 + 1.30*(nB - 0.4375) + 0.60*detail*(lace - 0.795);
+    float nF  = fbm(vec2(pa*0.950 + uTime*0.090 - 3.1, pc*2.100 - uTime*0.060), 2);
+    pat += 0.80*detail*(nF - 0.375);
+    float thr = 0.86 - 0.70*cov;             // cov→coverage: 0.3→0.21, 0.5→0.43, 0.8→0.79
+    foam = smoothstep(thr - 0.09, thr + 0.09, pat)*(0.80 + 0.20*min(cov, 1.0));
   }
 
   /* ---- refraction, absorption, in-scattering ------------------------- */

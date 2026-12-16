@@ -67,8 +67,13 @@ void main(){
   if (uSurf > 0.001) surfDisplace(wp, bed, disp);
   float wd = disp.y - bed;
 
-  /* covered = water currently over the shallow swash zone (waterline band) */
-  float runup = smoothstep(-1.2, -0.2, bed)*(1.0 - smoothstep(0.5, 1.4, bed));
+  /* covered = water currently over the shallow swash zone (waterline band).
+     The lower bound stays above the permanently-submerged shelf: on a flat
+     reef floor (bed −1…−2.6) the old −1.2 edge was always under water, so
+     covered saturated to 1 and the foam trail re-painted the whole shelf
+     even in a flat calm. The band now only flickers where waves actually
+     draw the waterline back and forth. */
+  float runup = smoothstep(-0.6, -0.15, bed)*(1.0 - smoothstep(0.5, 1.4, bed));
   float covered = step(0.0, wd)*runup;
 
   vec2 prev = textureLod(uPrev, uv, 0.0).rg;
