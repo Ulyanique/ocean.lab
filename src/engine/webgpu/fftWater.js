@@ -17,23 +17,33 @@
    wgpuActive() stays false → the WebGL2 FFT path is used (default). */
 import * as THREE from 'three';
 import { N, CASC, CASC_L, CUT_LO, CUT_HI, P, F, LOG2N } from '../config.js';
-import { gpu, initWebGPU } from './device.js';
-import { WGSL_SPEC, WGSL_BF, WGSL_ASM } from './wgsl.js';
+/* device.js and the ~15 KB of WGSL kernels are only needed once the WebGPU
+   backend is actually selected, so _boot() imports them on demand. */
+let gpu = () => null, initWebGPU = async () => false;
+let WGSL_SPEC = '', WGSL_BF = '', WGSL_ASM = '';
 
 export const wgpuState = { active: false, ready: false, init: false };
 
-/* ── output DataTextures (HalfFloat, matching the WebGL2 resRT) ──────── */
+/* ── output DataTextures (HalfFloat, matching the WebGL2 resRT) ────────
+   Allocated lazily on first use: at module load they would cost 2 cascades'
+   worth of CPU RAM (up to 48 MB at N=1024) for every visitor on the default
+   WebGL2 'fft' path, where they are never read. */
 export const webDisp = [], webDeriv = [];
-for (let c = 0; c < CASC; c++){
-  const mk = () => {
-    const t = new THREE.DataTexture(new Uint16Array(N * N * 4), N, N,
-      THREE.RGBAFormat, THREE.HalfFloatType);
-    t.minFilter = t.magFilter = THREE.LinearFilter;
-    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
-    t.needsUpdate = true;
-    return t;
-  };
-  webDisp.push(mk()); webDeriv.push(mk());
+let webTexReady = false;
+function ensureWebTextures(){
+  if (webTexReady) return;
+  webTexReady = true;
+  for (let c = 0; c < CASC; c++){
+    const mk = () => {
+      const t = new THREE.DataTexture(new Uint16Array(N * N * 4), N, N,
+        THREE.RGBAFormat, THREE.HalfFloatType);
+      t.minFilter = t.magFilter = THREE.LinearFilter;
+      t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+      t.needsUpdate = true;
+      return t;
+    };
+    webDisp.push(mk()); webDeriv.push(mk());
+  }
 }
 
 /* ── CPU mirrors of the GPU spectrum + butterfly LUT ─────────────────── */
@@ -191,6 +201,20 @@ function h16(x){
 const R = { bufs: null, pipes: null, bg: null };
 
 
+let _wgpuLoaded = false;
+async function loadWgpuModules(){
+  if (_wgpuLoaded) return;
+  _wgpuLoaded = true;
+  try {
+    const [dev, wg] = await Promise.all([import('./device.js'), import('./wgsl.js')]);
+    gpu = dev.gpu; initWebGPU = dev.initWebGPU;
+    WGSL_SPEC = wg.WGSL_SPEC; WGSL_BF = wg.WGSL_BF; WGSL_ASM = wg.WGSL_ASM;
+  } catch (e){
+    console.warn('[webgpu] modules failed to load:', e?.message || e);
+    _wgpuLoaded = false;
+  }
+}
+
 let _initing = null;
 export function initWater(){
   if (R.bufs) return Promise.resolve(true);
@@ -202,9 +226,11 @@ export function initWater(){
 }
 async function _boot(){
   if (R.bufs) return true;
+  await loadWgpuModules();
   if (!gpu()) await initWebGPU();
   const dev = gpu();
   if (!dev) return false;
+  ensureWebTextures();   /* only once a real device exists */
   try {
     const U_UNIFORM = 1, U_STORAGE = 0x80, U_MAP_READ = 0x2, READ = 1;
     R._READ = READ;

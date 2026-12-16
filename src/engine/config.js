@@ -115,8 +115,7 @@ export const Q = {
   fogSteps:   IS_PHONE ? 32 : 48,     // low-fog screen-space ray-march steps
   bloomLevels:5,                      // bloom mip chain depth 1..5
   meshRings:  IS_PHONE ? 320 : 480,   // ocean grid rings
-  meshSegs:   IS_PHONE ? 480 : 720,   // ocean grid segments
-  anisotropy: 1
+  meshSegs:   IS_PHONE ? 480 : 720    // ocean grid segments
 };
 
 /* ── ASTRO : real celestial mechanics (sun + moon from lat/lon/time) ── */
@@ -149,7 +148,7 @@ export const P = {
      visibility, rain ripple energy) are DERIVED from wind + fetch + rain by
      ocean/weather.js instead of being set independently. Off by default so
      existing presets and hand-authored looks behave exactly as before; the
-     UI exposes it as «Связная погода». See docs/WEATHER-2026-09-04.md. */
+     UI exposes it as «Связная погода». */
   weatherCoupled: false,
   /* Marine thermodynamics — the causes sea fog derives from (ocean/seafog.js).
      Defaults are a mild temperate coast: 17 °C air at 75% RH over a 16 °C sea,
@@ -190,9 +189,6 @@ export const P = {
   fog: 0.45, fogFalloff: 6.0, haze: 1.0,
   nightAmount: 1.0, moonPhase: 1.0, starsCatGain: 1.0, starsProcGain: 1.0,
   eyeAdapt: true, purkinje: 0.7,
-  // measured auto-exposure (app/exposure.js): log-average luminance metering
-  // on top of the solar-elevation heuristic; key = mid-grey target multiplier
-  autoExposure: true, autoExposureKey: 1.0,
   // water optics — clear tropical water: low red absorption (red is
   // absorbed first in the visible band) and a bright blue-green scatter that
   // makes shallow white sand glow turquoise and deep water stay blue.

@@ -11,8 +11,9 @@
      app/persist.js      localStorage settings
      app/screenshot.js   F2 capture
    ══════════════════════════════════════════════════════════════════════ */
+import './ocean.css';
 import * as THREE from 'three';
-import { P, F, Q, C, CASC, B, QS } from './config.js';
+import { P, F, Q, C, CASC, B, QS, REPRO_MODE } from './config.js';
 import {
   renderer, camera, viewSize, updateCamera, setSplashHandler, hotkeys, ctl,
   step, bootDone
@@ -22,11 +23,10 @@ import { updateAstro } from './astro.js';
 import { terrainMat, terrainMesh, rebuildTerrain } from './terrain.js';
 import { buoyMeshes } from './buoys.js';
 import { boatMeshes, boatU, boatState, BOAT_DIMENSIONS, updateBoat } from './boat.js';
-import { simulate, resRT, foamRT, clearFoam, probeHeight, waterDispTex, waterDerivTex } from './ocean/sim.js';
+import { simulate, resRT, foamRT, clearFoam, probeHeight, waterDispTex } from './ocean/sim.js';
 import * as SIM from './ocean/sim.js';
 import { probePass } from './ocean/probe.js';
 import { webDisp, webDeriv, wgpuActive, initWater } from './webgpu/fftWater.js';
-import { initWebGPU, webgpuSupported } from './webgpu/device.js';
 import { stepRipples, rippleTexture, ripCenter, addDrop, clearRipples } from './ocean/ripples.js';
 import { stepShore, shoreTexture, clearShore } from './ocean/shore.js';
 import { oceanU, oceanMesh, rebuildOceanMesh } from './ocean/surface.js';
@@ -37,12 +37,9 @@ import { birdsMesh, birdsU } from './app/birds.js';
 import { startDemo, stopDemo, updateDemo, demoActive } from './app/demo.js';
 import { initAudio, updateAudio } from './app/audio.js';
 import { blitPass, finalPass } from './post.js';
-import { buildUI, refreshUI, refreshAstroUI } from './ui.js';
-import { T, allocTargets as allocTargetsBase } from './app/targets.js';
-import { taaJitter, taaResolve, taaResize, taaResolveTarget } from './app/taa.js';
-
-/* target realloc + TAA history + cloud buffers always go together */
-function allocTargets(){ allocTargetsBase(); taaResize(); cloudsResize(); }
+import { buildUI, refreshUI, refreshAstroUI, refreshLive } from './ui.js';
+import { T, allocTargets as allocTargetsBase, syncOptionalTargets } from './app/targets.js';
+import { taaJitter, taaResolve, taaResize } from './app/taa.js';
 import { syncUniforms, eyeAdaptation, WEATHER_OUT } from './app/uniformSync.js';
 import { measureExposure } from './app/exposure.js';
 import { renderZenith, zenithRT } from './app/zenith.js';
@@ -60,9 +57,27 @@ import { setOnSwitched, defineComponent } from './app/backends.js';
 import { renderClouds, cloudsResize } from './clouds.js';
 import { requestShot, grabIfPending } from './app/screenshot.js';
 import { random } from './app/random.js';
-import {
-  initRepro, reproFixedDt, reproStartTime, reproFrameBegin, reproFrameComplete
-} from './app/repro.js';
+
+/* preloader: the static module graph is in — the body now wires scenes,
+   render targets and UI (boot stage "scene") */
+step('preparing scene…', 0.62);
+
+/* The reference harness (?repro=1) is ~30 KB of capture/probe code that the
+   interactive app never runs. It must still apply its scene/camera/RNG
+   state BEFORE settings load and the first frame, so it is loaded with a
+   top-level await only in repro mode: interactive visits never fetch it
+   (the conditional await is not evaluated, so module evaluation stays
+   synchronous), while ?repro=1 waits for it once before booting. */
+const _repro = REPRO_MODE ? await import('./app/repro.js') : null;
+const _noop = () => {};
+const initRepro           = _repro ? _repro.initRepro           : () => false;
+const reproFixedDt        = _repro ? _repro.reproFixedDt        : (d => d);
+const reproStartTime      = _repro ? _repro.reproStartTime      : () => 0;
+const reproFrameBegin     = _repro ? _repro.reproFrameBegin     : _noop;
+const reproFrameComplete  = _repro ? _repro.reproFrameComplete  : _noop;
+
+/* target realloc + TAA history + cloud buffers always go together */
+function allocTargets(){ allocTargetsBase(); taaResize(); cloudsResize(); }
 
 /* ── static uniform wiring ───────────────────────────────────────────── */
 for (let c = 0; c < CASC; c++){
@@ -184,7 +199,11 @@ let terrainTimer = 0;
 function scheduleTerrainRebuild(){
   /* debounce: the 768² heightfield rebuild is ~100 ms */
   clearTimeout(terrainTimer);
-  terrainTimer = setTimeout(() => { rebuildTerrain(); }, 180);
+  terrainTimer = setTimeout(() => {
+    /* rebuildTerrain is chunked (async): swallow a failed rebuild here so it
+       surfaces through the normal error channels instead of a bare rejection */
+    Promise.resolve(rebuildTerrain()).catch(e => console.error('terrain rebuild failed:', e));
+  }, 180);
 }
 /* Reference mode owns all state and deliberately ignores localStorage. */
 const reproEnabled = initRepro();
@@ -238,6 +257,7 @@ clearShore();
 /* ── main loop ───────────────────────────────────────────────────────── */
 let simTime = reproStartTime(), last = performance.now();
 let waterY = 0, under = 0, ready = false, simAccum = 0, probeCounter = 0, wetLens = 0;
+let lastAutoAlloc = 0;   // cooldown: an auto-quality change reallocates all targets
 
 /* surface a per-frame exception in the HUD (throttled) instead of letting it
    silently skip the composite → black canvas with a live UI and no clue. */
@@ -257,7 +277,8 @@ function loop(now){
   try {
   shaderWatch.tick();
   reproFrameBegin();
-  const realDt = Math.min(0.05, Math.max(0.0005, (now - last) / 1000));
+  const rawDt = Math.max(0, (now - last) / 1000);
+  const realDt = Math.min(0.05, Math.max(0.0005, rawDt));
   const dt = reproFixedDt(realDt);
   last = now;
   const running = F.waves && !ctl.paused;
@@ -267,10 +288,14 @@ function loop(now){
   /* demo autopilot: any user input exits; otherwise it owns the camera */
   if (demoActive()){
     const k = ctl.keys;
-    if (ctl.drag || k.KeyW || k.KeyA || k.KeyS || k.KeyD || k.Space ||
+    /* ctl.movedByHover: one pointermove on the canvas is a gesture too — the
+       caption promises «ДВИЖЕНИЕ ИЛИ МЫШЬ — ВЫХОД»; the flag is consumed
+       here so a single hover exits exactly once */
+    if (ctl.drag || ctl.movedByHover || k.KeyW || k.KeyA || k.KeyS || k.KeyD || k.Space ||
         k.ControlLeft || k.KeyC || k.ArrowUp || k.ArrowDown) stopDemo();
     else updateDemo(dt);
   }
+  ctl.movedByHover = false;
   if (updateAstro(dt)) refreshAstroUI();
   eyeAdaptation(dt);
   /* weather first: WX (precipitation, visibility, sun dimming, lightning)
@@ -455,10 +480,13 @@ function loop(now){
 
   gpuPassBegin('post');
   /* ---- post chain ---- */
+  /* rainRT follows the weather, not the camera: going under water must not
+     free it (and force a realloc on surfacing) */
+  syncOptionalTargets(F.ripples && WX.rain > 0.05);
   const sceneTex = taaResolve();       // TAA history (or mainRT when off)
   /* precipitation layer AFTER temporal AA (app/rain.js header explains
      why): its own premultiplied target, main depth for occlusion */
-  const rainOn = rainMesh.visible;
+  const rainOn = rainMesh.visible && !!T.rainRT;
   if (rainOn){
     renderer.setRenderTarget(T.rainRT);
     renderer.setClearColor(0x000000, 0);
@@ -466,7 +494,7 @@ function loop(now){
     renderer.render(rainScene, camera);
     renderer.setClearColor(0x000000, 1);   // restore the global clear (gfx.js)
   }
-  finalPass.u.uRain.value = T.rainRT.texture;
+  finalPass.u.uRain.value = rainOn ? T.rainRT.texture : null;
   finalPass.u.uRainOn.value = rainOn ? 1.0 : 0.0;
   renderRays(under, sceneTex);
   const fogOn = renderFog(under, simTime);
@@ -494,18 +522,42 @@ function loop(now){
   gpuFrameEnd();
   grabIfPending();
 
-  hudTick(dt, {
+  hudTick(rawDt, {
     casc: oceanU.uCasc.value, rw: T.RW, rh: T.RH,
     paused: ctl.paused, under, waterY, wx: WX
   }, fps => {
-    if (autoQualityTick(fps)){ allocTargets(); refreshUI(); }
+    refreshLive();           // weather readout, only while the panel is open
+    /* The governor nudges Q.scale every 0.4 s while it settles, and every
+       nudge disposes and recreates every render target synchronously. Rate-
+       limit the reallocation to one per second so the scale converges without
+       a visible hitch on each step; persist the settled scale. */
+    const t = performance.now();
+    if (t - lastAutoAlloc > 1000 && autoQualityTick(fps)){
+      lastAutoAlloc = t;
+      allocTargets(); refreshUI(); scheduleSave();
+    }
   });
 
   if (!ready){ ready = true; bootDone(); }
   } catch (e){ loopErr(e); }
 }
 
-step('compiling shaders…');
+step('compiling shaders…', 0.75);
+/* Pre-link every scene-graph program while the overlay is still up so the
+   first frame does not stall on compilation.  compileAsync() polls
+   KHR_parallel_shader_compile where available and degrades to a plain
+   compile() otherwise.  Fullscreen makePass programs (clouds/ibl/post) and
+   the quad passes are not in either scene — they still compile on the
+   first frame, which is why bootDone() fires only after a complete frame. */
+try {
+  await renderer.compileAsync(sceneA, camera);
+  await renderer.compileAsync(sceneO, camera);
+} catch (e) {
+  /* never block boot on a precompile failure — the frame loop compiles
+     whatever is left and reports it through loopErr/onShaderError */
+  console.warn('compileAsync:', e);
+}
+step('first frame…', 0.96);
 requestAnimationFrame(loop);
 
 /* Surface EVERY uncaught error (not just pre-first-frame) in the #sherr HUD
@@ -515,8 +567,8 @@ addEventListener('error', e => {
   if (!ready){
     const errBox = document.getElementById('err');
     if (errBox){
+      errBox.textContent = 'Startup failed: ' + (e.message || e);
       errBox.style.display = 'flex';
-      errBox.innerHTML = 'Startup failed:<br><code style="color:#ffb">' + (e.message || e) + '</code>';
     }
   }
 });

@@ -4,29 +4,77 @@
 import * as THREE from 'three';
 import { C, REPRO_MODE } from './config.js';
 import { shaderWatch } from './app/shaderWatch.js';
+import { GL_HEAD } from './shaders/chunks.js';
 
-const boot    = document.getElementById('boot');
-const bootmsg = document.getElementById('bootmsg');
-const errBox  = document.getElementById('err');
+const boot   = document.getElementById('boot');
+const errBox = document.getElementById('err');
+/* preloader widgets — static markup in index.html (styled inline in <head>).
+   Cached because gfx.js evaluates after the DOM is parsed; bootDone()
+   detaches the subtree, so step() bails once the overlay is gone. */
+const bootMsg    = document.getElementById('bootmsg');
+const bootBar    = document.getElementById('bootbar');
+const bootPct    = document.getElementById('bootpct');
+const bootStages = Array.from(document.querySelectorAll('#bootstages li'));
+let bootFrac = 0;
 
 export function fatal(msg){
-  errBox.style.display = 'flex'; errBox.innerHTML = msg;
-  boot.classList.add('gone');
+  if (errBox){ errBox.textContent = msg; errBox.style.display = 'flex'; }
+  if (boot) boot.classList.add('gone');
+  document.documentElement.dataset.state = 'error';
   throw new Error(msg);
 }
-export const step = (m) => { bootmsg.textContent = m; };
+/* Boot progress: message + optional fraction 0…1 → bar, percent counter and
+   stage list.  The fraction is monotonic (a late/rough caller can never pull
+   the bar backwards); without it only the message updates. */
+export const step = (m, frac) => {
+  if (!boot || !boot.isConnected) return;
+  if (bootMsg) bootMsg.textContent = m;
+  if (typeof frac !== 'number') return;
+  bootFrac = Math.max(bootFrac, Math.min(1, frac));
+  if (bootBar) bootBar.style.width = (bootFrac * 100).toFixed(1) + '%';
+  if (bootPct) bootPct.textContent = Math.round(bootFrac * 100) + '%';
+  let cur = -1;
+  for (let i = 0; i < bootStages.length; i++){
+    if (bootFrac >= parseFloat(bootStages[i].dataset.at)) cur = i;
+  }
+  for (let i = 0; i < bootStages.length; i++){
+    bootStages[i].classList.toggle('on', i === cur);
+    bootStages[i].classList.toggle('done', i < cur);
+  }
+};
 export function bootDone(){
-  boot.classList.add('gone');
-  setTimeout(() => boot.remove(), 800);
+  document.documentElement.dataset.state = 'ready';
+  const b = document.getElementById('boot');
+  if (!b) return;
+  if (bootBar) bootBar.style.width = '100%';
+  if (bootPct) bootPct.textContent = '100%';
+  for (const li of bootStages){ li.classList.remove('on'); li.classList.add('done'); }
+  b.classList.add('gone');
+  setTimeout(() => b.remove(), 800);
 }
 
 export const canvas = document.getElementById('c');
-export const renderer = new THREE.WebGLRenderer({
-  canvas, antialias: false, alpha: false,
-  powerPreference: 'high-performance', stencil: false
-});
-if (!renderer.capabilities.isWebGL2) fatal('WebGL2 is required.<br>Please use a recent desktop browser.');
-const gl = renderer.getContext();
+/* Create the WebGL2 context ourselves so a missing/failed context is a
+   handled startup failure in #err instead of an exception thrown out of
+   the WebGLRenderer constructor before any error box exists. */
+const glAttrs = {
+  antialias: false, alpha: false, depth: true, stencil: false,
+  powerPreference: 'high-performance', preserveDrawingBuffer: false,
+  failIfMajorPerformanceCaveat: false
+};
+let gl = null;
+try { gl = canvas.getContext('webgl2', glAttrs); } catch (e) { gl = null; }
+if (!gl)
+  fatal('WebGL2 is required. Please use a recent browser with hardware acceleration enabled.');
+export let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({
+    canvas, context: gl, antialias: false, alpha: false,
+    powerPreference: 'high-performance', stencil: false
+  });
+} catch (e){
+  fatal('WebGL renderer could not be created: ' + (e && e.message ? e.message : e));
+}
 /* Extensions are *advertised* by nearly every WebGL2 driver, but on a
    subset of hardware (software renderers, VMs, remote/headless GL, some
    integrated GPUs and buggy drivers) float color attachments silently
@@ -213,6 +261,8 @@ canvas.addEventListener('pointerup', e => {
 });
 canvas.addEventListener('pointercancel', e => { touches.delete(e.pointerId); ctl.drag = false; });
 canvas.addEventListener('pointermove', e => {
+  /* a plain hover is user input too: the demo caption promises exit on mouse */
+  ctl.movedByHover = true;
   if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (touches.size === 2){
     const [a, b] = [...touches.values()];
@@ -243,10 +293,31 @@ canvas.addEventListener('wheel', e => {
 }, { passive: false });
 
 export const hotkeys = {};          // code → fn, installed by main/ui
+/* keyboard routing: text fields own their keys; sliders/checkboxes/buttons
+   still let Space/Enter operate them, but the flight keys keep working
+   while a slider has focus (dragging a slider used to kill WASD). */
+const isTextEntry = el => {
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === 'TEXTAREA' || el.isContentEditable ||
+         (tag === 'INPUT' && !/^(range|checkbox|radio|button)$/i.test(el.type || ''));
+};
+const isFormControl = el => {
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === 'BUTTON' || tag === 'A' ||
+         (tag === 'INPUT' && !/^range$/i.test(el.type || '')) ||
+         tag === 'SELECT' || tag === 'TEXTAREA' || el.isContentEditable;
+};
 addEventListener('keydown', e => {
-  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
-  ctl.keys[e.code] = true;
-  if (e.code === 'Space') e.preventDefault();
+  const t = e.target;
+  if (isTextEntry(t)) return;
+  const form = isFormControl(t);
+  if (!form){
+    ctl.keys[e.code] = true;
+    if (e.code === 'Space') e.preventDefault();
+  }
+  if (e.repeat) return;                       // ignore auto-repeat for toggles
   if (hotkeys[e.code]) hotkeys[e.code]();
 });
 addEventListener('keyup',   e => { ctl.keys[e.code] = false; });
@@ -385,8 +456,6 @@ export function updateCamera(dt, waterY){
 /* ══════════════════════════════════════════════════════════════════════
    FULLSCREEN PASS HELPER
    ══════════════════════════════════════════════════════════════════════ */
-import { GL_HEAD } from './shaders/chunks.js';
-
 const QUAD_VS = `${GL_HEAD}
 in vec3 position;
 out vec2 vUv;

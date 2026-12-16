@@ -40,7 +40,7 @@
    this codebase's RawShaderMaterial/quad-pass conventions.
    ══════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { makePass, rtSmooth, renderer, camera } from './gfx.js';
+import { makePass, rtSmooth, renderer, camera, COLOR_RT_TYPE } from './gfx.js';
 import { GL_HEAD } from './shaders/head.js';
 import { GL_SKY } from './shaders/chunks.js';
 import { GL_IBL_FACE_DIRS } from './shaders/ibl.js';
@@ -166,7 +166,7 @@ function ensure(){
   rtCur = rtSmooth(rw, rh); rtA = rtSmooth(rw, rh); rtB = rtSmooth(rw, rh);
   rtShadow = rtSmooth(SHADOW_SIZE, SHADOW_SIZE);
   rtEnvironment = new THREE.WebGLCubeRenderTarget(CLOUD_ENV_SIZE, {
-    type: THREE.HalfFloatType, format: THREE.RGBAFormat,
+    type: COLOR_RT_TYPE, format: THREE.RGBAFormat,
     minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
     depthBuffer: false, stencilBuffer: false, generateMipmaps: true
   });

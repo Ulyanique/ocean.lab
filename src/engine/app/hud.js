@@ -29,6 +29,13 @@ function wxText(wx){
 }
 
 export function hudTick(dt, info, cb){
+  /* dt is wall-clock, NOT the clamped simulation step: the loop clamps
+     dt to 50 ms so a slow frame would otherwise never read below 20 fps
+     and the auto-quality governor could never react. A gap > 1 s (tab in
+     the background, debugger pause) restarts the window instead of
+     reporting one bogus fps sample. */
+  if (!(dt > 0)) return;
+  if (dt > 1){ acc = 0; frames = 0; return; }
   acc += dt; frames++;
   if (acc <= 0.4) return;
   const fps = frames / acc;

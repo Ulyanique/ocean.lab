@@ -14,11 +14,11 @@ import { SUN } from '../sky.js';
 import { fogPass, finalPass } from '../post.js';
 import { T } from './targets.js';
 import { deriveFog } from '../ocean/seafog.js';
+import { defineComponent } from './backends.js';
 
 /* Last derived sea-fog diagnosis, or null when coupling is off. Read by the
    HUD and by tools/harness assertions; never written from outside. */
 export let SEAFOG_STATE = null;
-import { defineComponent } from './backends.js';
 
 defineComponent('fog', {
   raymarch:   { label: 'Объёмный (raymarch)' },
