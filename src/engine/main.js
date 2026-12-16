@@ -57,6 +57,11 @@ import { setOnSwitched, defineComponent } from './app/backends.js';
 import { renderClouds, cloudsResize } from './clouds.js';
 import { requestShot, grabIfPending } from './app/screenshot.js';
 import { random } from './app/random.js';
+
+/* preloader: the static module graph is in — the body now wires scenes,
+   render targets and UI (boot stage "scene") */
+step('preparing scene…', 0.62);
+
 /* The reference harness (?repro=1) is ~30 KB of capture/probe code that the
    interactive app never runs. It must still apply its scene/camera/RNG
    state BEFORE settings load and the first frame, so it is loaded with a
@@ -194,7 +199,11 @@ let terrainTimer = 0;
 function scheduleTerrainRebuild(){
   /* debounce: the 768² heightfield rebuild is ~100 ms */
   clearTimeout(terrainTimer);
-  terrainTimer = setTimeout(() => { rebuildTerrain(); }, 180);
+  terrainTimer = setTimeout(() => {
+    /* rebuildTerrain is chunked (async): swallow a failed rebuild here so it
+       surfaces through the normal error channels instead of a bare rejection */
+    Promise.resolve(rebuildTerrain()).catch(e => console.error('terrain rebuild failed:', e));
+  }, 180);
 }
 /* Reference mode owns all state and deliberately ignores localStorage. */
 const reproEnabled = initRepro();
@@ -533,7 +542,22 @@ function loop(now){
   } catch (e){ loopErr(e); }
 }
 
-step('compiling shaders…');
+step('compiling shaders…', 0.75);
+/* Pre-link every scene-graph program while the overlay is still up so the
+   first frame does not stall on compilation.  compileAsync() polls
+   KHR_parallel_shader_compile where available and degrades to a plain
+   compile() otherwise.  Fullscreen makePass programs (clouds/ibl/post) and
+   the quad passes are not in either scene — they still compile on the
+   first frame, which is why bootDone() fires only after a complete frame. */
+try {
+  await renderer.compileAsync(sceneA, camera);
+  await renderer.compileAsync(sceneO, camera);
+} catch (e) {
+  /* never block boot on a precompile failure — the frame loop compiles
+     whatever is left and reports it through loopErr/onShaderError */
+  console.warn('compileAsync:', e);
+}
+step('first frame…', 0.96);
 requestAnimationFrame(loop);
 
 /* Surface EVERY uncaught error (not just pre-first-frame) in the #sherr HUD

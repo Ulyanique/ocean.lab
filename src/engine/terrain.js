@@ -170,7 +170,7 @@ function makeHeightFn(){
 }
 
 /* ── heightfield + GPU resources (allocated once, refilled on rebuild) ─ */
-step('generating island…');
+step('generating island…', 0.10);
 const TR = TERRAIN_RES;
 const heights = new Float32Array((TR + 1) * (TR + 1));
 const terrainTexData = new Uint16Array((TR + 1) * (TR + 1) * 4);
@@ -221,49 +221,83 @@ export function terrainSafeBoatRadius(){ return safeBoatRadius; }
 /* rebuildTerrain runs before terrainMat is declared on the first (module-level)
    call, so the palette switch is guarded by a ready flag and set directly once
    the material exists below. */
+/* The three passes are ~0.4 s of pure JS together, which would freeze the
+   preloader mid-island.  Each pass is sliced by rows and yields to the
+   browser between slices so the boot bar/waves keep painting (rAF in a
+   visible tab — guarantees a paint; a timer when hidden, where rAF does not
+   fire — plus a backstop so a stalled rAF can never hang the boot).  The
+   GPU-visible flags are only set once every pass is complete, so no frame
+   ever sees a half-updated island. */
+const yieldUI = () => new Promise(resolve => {
+  let done = false;
+  const go = () => { if (!done){ done = true; resolve(); } };
+  if (document.hidden){ setTimeout(go, 0); return; }
+  requestAnimationFrame(go);
+  setTimeout(go, 200);
+});
+const CHUNK_ROWS = 40;                    // ~20 ms of heightfield work per slice
+const PROGRESS = { h0: 0.10, h1: 0.34, t1: 0.40, m1: 0.46 };  // preloader bands
+
 let terrainMatReady = false;
-export function rebuildTerrain(){
+export async function rebuildTerrain(){
   if (terrainMatReady)
     terrainMat.uniforms.uTropic.value = ISL.type === 'tropical' ? 1.0 : 0.0;
   const terrainH = makeHeightFn();
   const stepW = TERRAIN_SIZE / TR, half = TERRAIN_SIZE * 0.5;
+  const rows = TR + 1;
   let outerShallow = 0;
-  for (let j = 0; j <= TR; j++){
-    const z = -half + j * stepW;
-    for (let i = 0; i <= TR; i++){
-      const x = -half + i * stepW;
-      const h = terrainH(x, z);
-      heights[j * (TR + 1) + i] = h;
-      /* Include the surf/reef shallows, not only dry land.  A 140 m sea
-         room keeps the 15.5 m yacht and its Kelvin wake off the beach. */
-      if (h > -2.5) outerShallow = Math.max(outerShallow, Math.hypot(x, z));
+  for (let j0 = 0; j0 < rows; j0 += CHUNK_ROWS){
+    const j1 = Math.min(rows, j0 + CHUNK_ROWS);
+    for (let j = j0; j < j1; j++){
+      const z = -half + j * stepW;
+      for (let i = 0; i <= TR; i++){
+        const x = -half + i * stepW;
+        const h = terrainH(x, z);
+        heights[j * (TR + 1) + i] = h;
+        /* Include the surf/reef shallows, not only dry land.  A 140 m sea
+           room keeps the 15.5 m yacht and its Kelvin wake off the beach. */
+        if (h > -2.5) outerShallow = Math.max(outerShallow, Math.hypot(x, z));
+      }
     }
+    step('generating island…', PROGRESS.h0 + (PROGRESS.h1 - PROGRESS.h0) * (j1 / rows));
+    await yieldUI();
   }
   safeBoatRadius = Math.max(650, outerShallow + 140);
-  for (let j = 0; j <= TR; j++) for (let i = 0; i <= TR; i++){
-    const o = (j * (TR + 1) + i) * 4;
-    const v = THREE.DataUtils.toHalfFloat(heights[j * (TR + 1) + i]);
-    terrainTexData[o] = v; terrainTexData[o + 1] = v; terrainTexData[o + 2] = v;
-    terrainTexData[o + 3] = THREE.DataUtils.toHalfFloat(1.0);
+  for (let j0 = 0; j0 < rows; j0 += CHUNK_ROWS){
+    const j1 = Math.min(rows, j0 + CHUNK_ROWS);
+    for (let j = j0; j < j1; j++) for (let i = 0; i <= TR; i++){
+      const o = (j * (TR + 1) + i) * 4;
+      const v = THREE.DataUtils.toHalfFloat(heights[j * (TR + 1) + i]);
+      terrainTexData[o] = v; terrainTexData[o + 1] = v; terrainTexData[o + 2] = v;
+      terrainTexData[o + 3] = THREE.DataUtils.toHalfFloat(1.0);
+    }
+    step('generating island…', PROGRESS.h1 + (PROGRESS.t1 - PROGRESS.h1) * (j1 / rows));
+    await yieldUI();
   }
-  terrainTex.needsUpdate = true;
 
   const pos = terrainGeo.getAttribute('position');
   const nor = terrainGeo.getAttribute('normal');
-  for (let j = 0; j <= TR; j++){
-    for (let i = 0; i <= TR; i++){
-      const o = (j * (TR + 1) + i) * 3, arrP = pos.array, arrN = nor.array;
-      arrP[o] = -half + i * stepW; arrP[o + 1] = heights[j * (TR + 1) + i]; arrP[o + 2] = -half + j * stepW;
-      const hl = sampleH(i - 1, j), hr = sampleH(i + 1, j), hd = sampleH(i, j - 1), hu = sampleH(i, j + 1);
-      const nx = (hl - hr), ny = 2.0 * stepW, nz = (hd - hu);
-      const inv = 1.0 / Math.hypot(nx, ny, nz);
-      arrN[o] = nx * inv; arrN[o + 1] = ny * inv; arrN[o + 2] = nz * inv;
+  for (let j0 = 0; j0 < rows; j0 += CHUNK_ROWS){
+    const j1 = Math.min(rows, j0 + CHUNK_ROWS);
+    for (let j = j0; j < j1; j++){
+      for (let i = 0; i <= TR; i++){
+        const o = (j * (TR + 1) + i) * 3, arrP = pos.array, arrN = nor.array;
+        arrP[o] = -half + i * stepW; arrP[o + 1] = heights[j * (TR + 1) + i]; arrP[o + 2] = -half + j * stepW;
+        const hl = sampleH(i - 1, j), hr = sampleH(i + 1, j), hd = sampleH(i, j - 1), hu = sampleH(i, j + 1);
+        const nx = (hl - hr), ny = 2.0 * stepW, nz = (hd - hu);
+        const inv = 1.0 / Math.hypot(nx, ny, nz);
+        arrN[o] = nx * inv; arrN[o + 1] = ny * inv; arrN[o + 2] = nz * inv;
+      }
     }
+    step('generating island…', PROGRESS.t1 + (PROGRESS.m1 - PROGRESS.t1) * (j1 / rows));
+    await yieldUI();
   }
+  /* one atomic publish: texture + mesh swap together */
+  terrainTex.needsUpdate = true;
   pos.needsUpdate = true; nor.needsUpdate = true;
   terrainGeo.computeBoundingSphere();
 }
-rebuildTerrain();
+await rebuildTerrain();
 
 /* ── material (unchanged shading: sand/rock/grass, caustics, fog) ────── */
 export const terrainMat = new THREE.RawShaderMaterial({

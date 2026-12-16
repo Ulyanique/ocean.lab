@@ -8,6 +8,56 @@
     <meta name="description" content="OCEAN.LAB — реалтайм-океан на WebGL2: спектральная FFT-симуляция, физическое небо, погода, подводный мир." />
     <title>OCEAN.LAB — Spectral FFT Ocean</title>
     <style>html,body{margin:0;height:100%;background:#05080c}</style>
+    <!-- Preloader: critical CSS lives here so #boot paints before the JS
+         bundle arrives (the rest of the chrome styles come with ocean.css).
+         Literal colours only — :root vars do not exist this early. -->
+    <style>
+      #boot{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;
+        align-items:center;justify-content:center;gap:14px;overflow:hidden;
+        padding-bottom:110px;background:#05080c;color:#cfe3ee;
+        font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+        transition:opacity .6s}
+      #boot.gone{opacity:0;pointer-events:none}
+      #boot>*:not(.waves){position:relative;z-index:1}
+      #boot .t{font-size:13px;letter-spacing:.4em;color:#5fd0e8}
+      #boot .bar{width:min(264px,64vw);height:3px;border-radius:2px;
+        background:rgba(140,200,230,.14);overflow:hidden}
+      #boot .bar i{display:block;width:0;height:100%;border-radius:2px;
+        transition:width .35s cubic-bezier(.25,.6,.3,1);
+        background-image:
+          linear-gradient(100deg,rgba(255,255,255,0) 22%,rgba(255,255,255,.5) 50%,rgba(255,255,255,0) 78%),
+          linear-gradient(90deg,#2e8fae,#5fd0e8);
+        background-size:210% 100%,100% 100%;
+        background-repeat:no-repeat;
+        animation:bootSheen 1.15s linear infinite}
+      @keyframes bootSheen{from{background-position:-105% 0,0 0}to{background-position:205% 0,0 0}}
+      #boot .m{display:flex;gap:12px;align-items:baseline;font-size:11px}
+      #boot .s{color:#7d95a4}
+      #boot .p{color:#5fd0e8;min-width:3.4em;text-align:right;font-variant-numeric:tabular-nums}
+      #bootstages{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 16px;
+        list-style:none;margin:0;padding:0;font-size:10px;letter-spacing:.1em}
+      #bootstages li{color:#33454f;transition:color .3s}
+      #bootstages li.done{color:rgba(95,208,232,.45)}
+      #bootstages li.on{color:#5fd0e8}
+      #boot .waves{position:absolute;left:0;right:0;bottom:0;height:120px;
+        overflow:hidden;pointer-events:none;z-index:0}
+      /* three swell layers, each a doubled strip whose tile period divides
+         the 1920 px viewBox exactly → translateX(-50%) loops seamlessly */
+      #boot .waves i{position:absolute;left:0;bottom:0;width:200%;
+        background-repeat:repeat-x;background-size:50% 100%;
+        animation-name:bootWave;animation-timing-function:linear;
+        animation-iteration-count:infinite;will-change:transform}
+      #boot .waves .w3{height:112px;opacity:.20;
+        background-image:url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%201920%20120'%20preserveAspectRatio='none'%3E%3Cpath%20d='M0%2052q60%20-12%20120%200t120%200t120%200t120%200t120%200t120%200t120%200t120%200t120%200t120%200t120%200t120%200t120%200t120%200t120%200t120%200V120H0Z'%20fill='%235fd0e8'/%3E%3C/svg%3E");
+        animation-duration:26s}
+      #boot .waves .w2{height:88px;opacity:.32;
+        background-image:url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%201920%20120'%20preserveAspectRatio='none'%3E%3Cpath%20d='M0%2068q120%20-20%20240%200t240%200t240%200t240%200t240%200t240%200t240%200t240%200V120H0Z'%20fill='%235fd0e8'/%3E%3C/svg%3E");
+        animation-duration:16s;animation-direction:reverse}
+      #boot .waves .w1{height:64px;opacity:.5;
+        background-image:url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%201920%20120'%20preserveAspectRatio='none'%3E%3Cpath%20d='M0%2088q80%20-30%20160%200t160%200t160%200t160%200t160%200t160%200t160%200t160%200t160%200t160%200t160%200t160%200V120H0Z'%20fill='%235fd0e8'/%3E%3C/svg%3E");
+        animation-duration:9.5s}
+      @keyframes bootWave{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+    </style>
   </head>
   <body>
 <canvas id="c"></canvas>
@@ -53,7 +103,19 @@
   </div>
 </div>
 
-<div id="boot"><div class="t">OCEAN.LAB</div><div class="s" id="bootmsg">загрузка…</div></div>
+<div id="boot">
+  <div class="waves" aria-hidden="true"><i class="w3"></i><i class="w2"></i><i class="w1"></i></div>
+  <div class="t">OCEAN.LAB</div>
+  <div class="bar"><i id="bootbar"></i></div>
+  <div class="m"><span class="s" id="bootmsg">загрузка…</span><span class="p" id="bootpct">0%</span></div>
+  <ol id="bootstages">
+    <li data-at="0.10">island</li>
+    <li data-at="0.55">ocean grid</li>
+    <li data-at="0.62">scene</li>
+    <li data-at="0.75">shaders</li>
+    <li data-at="0.96">first frame</li>
+  </ol>
+</div>
 <div id="err"></div>
 
     <script type="module" src="/src/engine/main.js"></script>

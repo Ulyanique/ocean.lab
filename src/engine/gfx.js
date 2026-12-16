@@ -8,6 +8,14 @@ import { GL_HEAD } from './shaders/chunks.js';
 
 const boot   = document.getElementById('boot');
 const errBox = document.getElementById('err');
+/* preloader widgets — static markup in index.html (styled inline in <head>).
+   Cached because gfx.js evaluates after the DOM is parsed; bootDone()
+   detaches the subtree, so step() bails once the overlay is gone. */
+const bootMsg    = document.getElementById('bootmsg');
+const bootBar    = document.getElementById('bootbar');
+const bootPct    = document.getElementById('bootpct');
+const bootStages = Array.from(document.querySelectorAll('#bootstages li'));
+let bootFrac = 0;
 
 export function fatal(msg){
   if (errBox){ errBox.textContent = msg; errBox.style.display = 'flex'; }
@@ -15,16 +23,32 @@ export function fatal(msg){
   document.documentElement.dataset.state = 'error';
   throw new Error(msg);
 }
-/* boot progress goes to the static #bootmsg in index.html (the overlay is
-   dismissed from main.js), so this module owns no DOM of its own */
-export const step = (m) => {
-  const el = document.getElementById('bootmsg');
-  if (el) el.textContent = m;
+/* Boot progress: message + optional fraction 0…1 → bar, percent counter and
+   stage list.  The fraction is monotonic (a late/rough caller can never pull
+   the bar backwards); without it only the message updates. */
+export const step = (m, frac) => {
+  if (!boot || !boot.isConnected) return;
+  if (bootMsg) bootMsg.textContent = m;
+  if (typeof frac !== 'number') return;
+  bootFrac = Math.max(bootFrac, Math.min(1, frac));
+  if (bootBar) bootBar.style.width = (bootFrac * 100).toFixed(1) + '%';
+  if (bootPct) bootPct.textContent = Math.round(bootFrac * 100) + '%';
+  let cur = -1;
+  for (let i = 0; i < bootStages.length; i++){
+    if (bootFrac >= parseFloat(bootStages[i].dataset.at)) cur = i;
+  }
+  for (let i = 0; i < bootStages.length; i++){
+    bootStages[i].classList.toggle('on', i === cur);
+    bootStages[i].classList.toggle('done', i < cur);
+  }
 };
 export function bootDone(){
   document.documentElement.dataset.state = 'ready';
   const b = document.getElementById('boot');
   if (!b) return;
+  if (bootBar) bootBar.style.width = '100%';
+  if (bootPct) bootPct.textContent = '100%';
+  for (const li of bootStages){ li.classList.remove('on'); li.classList.add('done'); }
   b.classList.add('gone');
   setTimeout(() => b.remove(), 800);
 }
